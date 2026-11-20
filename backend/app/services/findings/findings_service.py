@@ -1506,8 +1506,11 @@ def aggregate_merged_fields(group_items: list[dict], leader: dict) -> dict:
     all_evidence: list = []
     for it in group_items:
         sh = it.get("sheet")
-        if sh and sh not in all_sheets:
-            all_sheets.append(sh)
+        for sheet in sh if isinstance(sh, list) else [sh]:
+            if sheet is not None and sheet != "":
+                label = str(sheet)
+                if label not in all_sheets:
+                    all_sheets.append(label)
         pg = it.get("page")
         if pg:
             pgs = pg if isinstance(pg, list) else [pg]
@@ -1528,7 +1531,7 @@ def aggregate_merged_fields(group_items: list[dict], leader: dict) -> dict:
 
     fields: dict = {
         "sheet": ", ".join(all_sheets) if all_sheets else leader.get("sheet", ""),
-        "page": sorted(set(all_pages)) if all_pages else leader.get("page"),
+        "page": sorted(all_pages, key=lambda page: (isinstance(page, str), page)) if all_pages else leader.get("page"),
         "related_block_ids": all_block_ids,
         "evidence": all_evidence,
     }
