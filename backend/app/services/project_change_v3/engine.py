@@ -107,6 +107,7 @@ from .transport import TransportIntegrityError, plan_claude, plan_codex_mapper, 
 from .validate import (EvidenceTraceabilityError, MapperEmptyAnswerError, MinerStructuralError, validate_map,
                        validate_miner)
 from .verification import apply_verification_results, build_verification_batches, validate_verification_answer
+from . import verified_revision as verified_revision_mod
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,8 @@ V31_COMPACT_MINER_ENV = "PROJECT_COMPARISON_V31_COMPACT_MINER"
 UNMATCHED_REVIEW_ENV = "PROJECT_COMPARISON_V3_UNMATCHED_REVIEW"
 UNMATCHED_REVIEW_MAX_BATCHES_ENV = "PROJECT_COMPARISON_V3_UNMATCHED_MAX_BATCHES"
 SOURCE_VERIFICATION_ENV = "PROJECT_COMPARISON_V3_SOURCE_VERIFICATION"
+# 3.30.0, off by default: verdicts of the source verification reach the card (verified_revision.py).
+APPLY_VERIFICATION_ENV = verified_revision_mod.APPLY_VERIFICATION_ENV
 SOURCE_VERIFICATION_MAX_BATCHES_ENV = "PROJECT_COMPARISON_V3_SOURCE_VERIFICATION_MAX_BATCHES"
 # Пакеты разбора unmatched-страниц и проверки параметров: отказ провайдера, который
 # проходит сам (TRANSIENT — 429, перегрузка, обрыв потока), повторяется тем же
@@ -2121,6 +2124,7 @@ def _run_admitted(
             coverage=coverage,
             page_records=pages_by_key,
             review_all_parameters=subjects_mode,
+            **({"verify_all": True} if verified_revision_mod.verify_all_enabled() and not subjects_mode else {}),
         )
     except Exception as exc:  # noqa: BLE001
         raise fail("quality_build_failed", "V3: реестр качества результата не построен", exc) from exc
@@ -2195,6 +2199,21 @@ def _run_admitted(
                     if work["work_item_id"] in row["work_item_ids"]:
                         work["status"] = "FAILED"
     apply_verification_results(quality, verification_results)
+    # 3.30.0: verdicts become a new revision of every card (parameter by parameter, then the dependent
+    # statements).  The untouched cards are kept in their own artifact; every edit is in the history.
+    verification_applied = verified_revision_mod.apply_enabled()
+    verification_application: dict[str, Any] | None = None
+    if verification_applied:
+        try:
+            final_changes, verification_originals = verified_revision_mod.apply_verified_revisions(final_changes, quality)
+            verified_revision_mod.sync_quality_claims(quality, final_changes)
+            verification_application = verified_revision_mod.application_summary(final_changes)
+            _save_artifact(session_id, pair_id, "project_change_v3_verified_revision", {
+                "schema": verified_revision_mod.REVISION_SCHEMA, "pair_id": pair_id, "run_id": run_id,
+                "summary": verification_application, "original_projectchanges": verification_originals,
+            })
+        except Exception as exc:  # noqa: BLE001
+            raise fail("verification_application_failed", f"V3: вердикты проверки не применены к карточкам: {exc}", exc) from exc
     try:
         _save_artifact(session_id, pair_id, "project_change_v3_verification_results", {
             "schema": "projectchange_v3_verification_results/1",
@@ -2293,6 +2312,8 @@ def _run_admitted(
     }
     if source_checks is not None:
         final["source_checks"] = source_checks["summary"]
+    if verification_application is not None:  # absent unless the flag is on
+        final["verification_application"] = verification_application
     if dedupe_repairs:  # absent unless the Dedupe answer had to be repaired
         final["dedupe_repair"] = {**provenance["dedupe_repair"], "repairs": dedupe_repairs,
                                   "raw_answer_sha256": _canonical_sha256(dedupe_answer)}
@@ -2325,6 +2346,12 @@ def _run_admitted(
         summary['subject_search'] = provenance.get('subject_search')
     if source_checks is not None:
         summary["source_check_findings"] = source_checks["summary"]["findings_total"]
+    if verification_application is not None:
+        summary["verification_application"] = {
+            "publication_states": verification_application["publication_states"],
+            "cards_not_publishable": verification_application["cards_not_publishable"],
+            "cards_with_text_for_manual_review": verification_application["cards_with_text_for_manual_review"],
+        }
     if dedupe_repairs:
         summary["dedupe_repaired_decisions"] = provenance["dedupe_repair"]["repaired_decisions"]
     if donor is not None:
@@ -2357,6 +2384,8 @@ def _run_admitted(
         or quality["summary"].get("source_verification_pending")
         or bool(source_checks and source_checks["summary"]["findings_total"])
         or bool(dedupe_repairs)
+        or bool(verification_application and (verification_application["cards_not_publishable"]
+                                              or verification_application["cards_with_text_for_manual_review"]))
     )
     coverage_message = (
         f", {coverage['summary']['content_unmatched_pending']} unmatched content pages pending"

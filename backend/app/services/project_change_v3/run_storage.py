@@ -202,6 +202,9 @@ def finalize(session_id, pair_id, run_id, state):
     verification_path = directory / 'project_change_v3_verification_results.json'
     if verification_path.is_file():
         artifact_names.append('project_change_v3_verification_results')
+    # 3.30.0: the untouched cards of a verified revision are frozen with the run.
+    if (directory / 'project_change_v3_verified_revision.json').is_file():
+        artifact_names.append('project_change_v3_verified_revision')
     artifacts = {name: {'ref': name + '.json', 'sha256': sha(directory / (name + '.json'))}
                  for name in artifact_names}
     prov = result['provenance']

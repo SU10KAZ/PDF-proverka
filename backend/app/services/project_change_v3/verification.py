@@ -4,6 +4,19 @@ from __future__ import annotations
 from typing import Any
 
 
+def statement_parameter(change: dict[str, Any]) -> dict[str, Any]:
+    """The claim of a card without parameters, in the shape of a parameter (3.30.0, work item ordinal 0)."""
+    return {
+        "kind": "STATEMENT",
+        "name": "Утверждение карточки (параметров нет)",
+        "old_value": str(change.get("old_state") or ""),
+        "new_value": str(change.get("new_state") or ""),
+        "unit": "",
+        "location": "; ".join(str(x) for x in change.get("locations") or []),
+        "change_summary": str(change.get("change_summary") or ""),
+    }
+
+
 def build_verification_batches(
     *,
     work_items: list[dict[str, Any]],
@@ -26,7 +39,8 @@ def build_verification_batches(
             change = changes.get(str(work.get("projectchange_id")))
             if change is None:
                 raise ValueError(f"verification change missing: {work.get('projectchange_id')}")
-            parameter = (change.get("changed_parameters") or [])[int(work["parameter_ordinal"]) - 1]
+            parameter = statement_parameter(change) if int(work["parameter_ordinal"]) == 0 else (
+                change.get("changed_parameters") or [])[int(work["parameter_ordinal"]) - 1]
             sources = []
             refs = list(work.get("evidence") or [])
             for side, page in (context_pages or {}).get(str(work.get('projectchange_id')), []):

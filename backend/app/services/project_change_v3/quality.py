@@ -105,6 +105,7 @@ def build_quality_ledger(
     coverage: dict[str, Any],
     page_records: dict[tuple[str, int], dict[str, Any]] | None = None,
     review_all_parameters: bool = False,
+    verify_all: bool = False,
 ) -> dict[str, Any]:
     if len(unresolved_hints) != len(hint_identities):
         raise ValueError("hint identities do not cover every hint")
@@ -141,7 +142,7 @@ def build_quality_ledger(
                 side for side, field in (("OLD", "old_source_status"), ("NEW", "new_source_status"))
                 if parameter[field] in {"RASTER_REVIEW_REQUIRED", "SOURCE_BLOCK_UNAVAILABLE", "SOURCE_VALUE_NOT_FOUND"}
             ]
-            if review_sides or review_all_parameters:
+            if review_sides or review_all_parameters or verify_all:
                 verification_work_items.append({
                     "work_item_id": f"VERIFY-{change_id}-P{parameter['parameter_ordinal']:03d}",
                     "projectchange_id": change_id,
@@ -149,9 +150,25 @@ def build_quality_ledger(
                     "parameter_name": parameter["name"],
                     "review_sides": review_sides or ["OLD", "NEW"],
                     "status": "PENDING",
-                    "reason": "SUBJECT_COUNTEREVIDENCE_REVIEW" if review_all_parameters else "SOURCE_VALUE_NEEDS_INDEPENDENT_READ",
+                    # 3.30.0 (verify_all): a literal match with Markdown is a triage signal, not a
+                    # verification — such a parameter is read independently too.
+                    "reason": ("SUBJECT_COUNTEREVIDENCE_REVIEW" if review_all_parameters else
+                               "SOURCE_VALUE_NEEDS_INDEPENDENT_READ" if review_sides else
+                               "LITERAL_MATCH_IS_NOT_VERIFICATION"),
                     "evidence": [list(_evidence_key(item)) for item in evidence],
                 })
+        if verify_all and not parameters and evidence:
+            # A card without parameters is a claim too: its statement gets one work item (ordinal 0).
+            verification_work_items.append({
+                "work_item_id": f"VERIFY-{change_id}-S000",
+                "projectchange_id": change_id,
+                "parameter_ordinal": 0,
+                "parameter_name": "Утверждение карточки",
+                "review_sides": ["OLD", "NEW"],
+                "status": "PENDING",
+                "reason": "STATEMENT_NEEDS_INDEPENDENT_READ",
+                "evidence": [list(_evidence_key(item)) for item in evidence],
+            })
         change_evidence[change_id] = {_evidence_key(item) for item in evidence}
 
     hint_rows = []
