@@ -16,8 +16,9 @@ STAND = Path(__file__).resolve().parent
 EXPERIMENT_ID = "pcv3_models_20261127"
 DEFAULT_KIT = "/home/coder/projects/PDF-proverka/experiments/projectchange_v3_models_20261127/results"
 STAGE3_KIT = "/home/coder/projects/PDF-proverka/experiments/projectchange_v3_stage3_20261126/results"
-CLAUDE_BIN = "/home/coder/auditmanager/tools/claude-code/2.1.327/claude"
-CODEX_BIN = "/home/coder/auditmanager/shared/codex-cli/codex-0.170.0/codex"
+# Закреплённые CLI боевой службы. Переменные PCV3_MODELS_*_BIN нужны только тесту стенда с подставным CLI.
+CLAUDE_BIN = os.environ.get("PCV3_MODELS_CLAUDE_BIN", "/home/coder/auditmanager/tools/claude-code/2.1.327/claude")
+CODEX_BIN = os.environ.get("PCV3_MODELS_CODEX_BIN", "/home/coder/auditmanager/shared/codex-cli/codex-0.170.0/codex")
 
 # Запрошенные модели: порядок таблицы задания. Ключ — профиль движка.
 REQUESTED = [
