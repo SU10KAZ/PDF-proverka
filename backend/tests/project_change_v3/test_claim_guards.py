@@ -100,3 +100,59 @@ def test_findings_join_the_source_checks_of_the_run():
     merged = cg.merge_into_source_checks(existing, rows, pair_id="p", run_id="r")
     assert merged["summary"]["findings_total"] == 3 and merged["enabled"] == {"absence": True, "claim_guards": True}
     assert existing["summary"]["findings_total"] == 1                                 # исходный объект не изменён
+
+
+# Карточка повторяет реальный ответ боевого прогона (Sonnet 5.5, 24.11.2026): содержание NEW занимает две
+# страницы, прочитана первая, сделан вывод «доказано исчезновение листа из состава тома».
+SHEET_GONE = {
+    "projectchange_id": "PC-U-001-C001",
+    "engineering_subject": "Состав графической части тома — лист «Принципиальная схема системы заземления и молниезащиты»",
+    "change_summary": "В перечне графической части NEW (18 листов) такого листа нет. Доказано исчезновение листа из состава тома.",
+    "old_state": "В графической части OLD есть лист 2 «Принципиальная схема системы заземления и молниезащиты».",
+    "new_state": "В перечне графической части NEW (стр. 3) листа заземления и молниезащиты нет.",
+    "changed_parameters": [{"name": "Лист в составе графической части", "old_value": "присутствует (лист 2)",
+                            "new_value": "отсутствует в перечне листов 1–18", "unit": "", "location": ""}],
+    "old_pages": [30], "new_pages": [3],
+    "evidence_items": [{"side": "OLD", "physical_page": 30, "block_type": "GRAPHIC"},
+                       {"side": "NEW", "physical_page": 3, "block_type": "TABLE"}],
+}
+TWO_PAGE_CONTENTS = {
+    "OLD": {"complete": True, "toc_page_groups": [[3]], "sheets": [
+        {"sheet_no": "2", "title": "Принципиальная схема системы заземления и молниезащиты", "status": "ATTACHED", "pdf_page": 30}]},
+    "NEW": {"complete": True, "toc_page_groups": [[3, 4]], "sheets": [
+        {"sheet_no": "2", "title": "Принципиальная схема 1ГРЩ", "status": "LISTED_NOT_ATTACHED"},
+        {"sheet_no": "19", "title": "Схема заземления и молниезащиты", "status": "LISTED_NOT_ATTACHED"}]},
+}
+
+
+def test_sheet_claimed_gone_while_the_second_contents_page_lists_it():
+    rows = [r for r in cg.findings(projectchanges=[SHEET_GONE], page_records={}, registers=TWO_PAGE_CONTENTS)
+            if r["check"] == "CONTENTS_CLAIM_NOT_SUPPORTED"]
+    assert len(rows) == 2 and all(r["blocking"] for r in rows)
+    assert "NEW лист 19 «Схема заземления и молниезащиты» (в содержании есть, не приложен)" in rows[0]["message_ru"]
+    assert "содержание занимает стр. 3, 4, карточка ссылается без стр. 4" in rows[1]["message_ru"]
+
+
+def test_contents_claim_is_left_alone_when_the_whole_contents_is_cited_and_the_sheet_is_not_listed():
+    gone = {**SHEET_GONE, "new_pages": [3, 4]}
+    without = {**TWO_PAGE_CONTENTS, "NEW": {**TWO_PAGE_CONTENTS["NEW"], "sheets": TWO_PAGE_CONTENTS["NEW"]["sheets"][:1],
+                                            "toc_page_groups": [[3, 4]]}}
+    rows = cg.findings(projectchanges=[gone], page_records={}, registers=without)
+    assert [r for r in rows if r["check"] == "CONTENTS_CLAIM_NOT_SUPPORTED"] == []
+    # Карточка без вывода об отсутствии листа реестром не проверяется.
+    renamed = {**SHEET_GONE, "change_summary": "Лист переименован.", "new_state": "Лист 19 «Схема заземления и молниезащиты».",
+               "changed_parameters": []}
+    assert cg.findings(projectchanges=[renamed], page_records={}, registers=TWO_PAGE_CONTENTS) == []
+
+
+def test_part_of_the_contents_matters_only_on_the_side_claimed_empty():
+    # «В содержании OLD документа не было, в NEW появился»: пустой заявлена сторона OLD, её содержание — одна страница.
+    added = {"projectchange_id": "PC-A-001-C004", "engineering_subject": "Состав текстовой части тома — таблица отличий",
+             "change_summary": "В текстовую часть добавлен документ, которого не было в содержании OLD.",
+             "old_state": "Текстовая часть: четыре позиции.", "new_state": "Текстовая часть: пять позиций.",
+             "changed_parameters": [{"name": "Таблица основных отличий", "old_value": "отсутствует в содержании",
+                                     "new_value": "включена, на 4 листах", "unit": "", "location": ""}],
+             "old_pages": [3], "new_pages": [3],
+             "evidence_items": [{"side": "OLD", "physical_page": 3, "block_type": "TABLE"},
+                                {"side": "NEW", "physical_page": 3, "block_type": "TABLE"}]}
+    assert cg.findings(projectchanges=[added], page_records={}, registers=TWO_PAGE_CONTENTS) == []

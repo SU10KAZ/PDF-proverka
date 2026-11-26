@@ -18,6 +18,10 @@ card to the engineer (the verified revision becomes REVIEW), a non-blocking one 
 * ``EXCLUSION_BEYOND_THE_SHEET`` — an exclusion is claimed while (a) the designation of the excluded item
   is found on another page of that side, or (b) the contents of that side lists sheets that are not
   attached (or was not read in full): absence on the attached sheets proves no exclusion.  Blocking.
+* ``CONTENTS_CLAIM_NOT_SUPPORTED`` — a sheet is claimed absent from the volume (measured on a real answer:
+  «доказано исчезновение листа из состава тома», read from the first page of a two-page contents) while
+  (a) the contents of both sides list a sheet of that title, or (b) the card cites only a part of the
+  pages the contents of a side occupies.  Blocking.
 """
 from __future__ import annotations
 
@@ -25,13 +29,18 @@ import os
 import re
 from typing import Any
 
+from .toc_register import topic_stems
+
 CLAIM_GUARDS_ENV = "PROJECT_COMPARISON_V3_CLAIM_GUARDS"
-GUARDS_VERSION = "projectchange_v3_claim_guards/1"
+GUARDS_VERSION = "projectchange_v3_claim_guards/2"
 ABSENT = re.compile(
     r"не\s+(?:указ|предусм|показ|зада|обознач|примен|выполн|нормир|был|бы[лт]и|существ|приведен|определ)"
     r"|отсутств|^\s*(?:нет|—|-|–)?\s*$", re.I)
-EXCLUSION = re.compile(r"исключ[её]н|исключен|исключа|удал[её]н|удален|демонтир|отмен[её]н|отменен|упраздн"
-                       r"|больше\s+не\s+предусм|из\s+проекта", re.I)
+EXCLUSION = re.compile(r"исключ[её]н|исключен|исключа|удал[её]н|удален|демонтир|демонтаж|отмен[её]н|отменен|упраздн"
+                       r"|исчезнов|исчез(?:л|ает)|изъят|больше\s+не\s+предусм|из\s+проекта", re.I)
+SHEET_ABSENCE = re.compile(r"исчезнов|исчез(?:л|ает)|из\s+состава\s+тома|выбыл|не\s+вош[её]л|листа?\s+(?:больше\s+)?нет"
+                           r"|(?:нет|отсутству\w*)\s+в\s+(?:перечне|содержании|составе|ведомости)", re.I)
+QUOTED = re.compile(r"«([^«»]{8,200})»")
 TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁё]+(?:[.\-/][0-9A-Za-zА-Яа-яЁё]+)*")
 _LOOKALIKES = str.maketrans("ABCEHKMOPTXYaceopxyk", "АВСЕНКМОРТХУасеорхук")
 CONFIRMED = ("CONFIRMED", "CORRECTED")
@@ -151,9 +160,65 @@ def findings(*, projectchanges: list[dict[str, Any]], page_records: dict[tuple[s
                             "blocking": True, "claim": text[:300], "source": [],
                             "message_ru": f"Заявлено исключение, но {reason}. Отсутствие на приложенных листах "
                                           "не доказывает исключения из проекта."})
+        if registers and SHEET_ABSENCE.search(_card_text(change)):
+            out.extend(_contents_findings(change, registers))
     for index, finding in enumerate(out, start=1):
         finding["finding_id"] = f"CG-{index:03d}"
         finding["version"] = GUARDS_VERSION
+    return out
+
+
+def _card_text(change: dict[str, Any]) -> str:
+    parts = [str(change.get(k) or "") for k in ("engineering_subject", "change_summary", "old_state", "new_state")]
+    parts += [str(p.get(k) or "") for p in change.get("changed_parameters") or [] for k in ("name", "old_value", "new_value")]
+    return " ".join(parts)
+
+
+def _listed(title: str, register: dict[str, Any]) -> dict[str, Any] | None:
+    """A sheet of the register whose title is on the same topic (at least two topic words, all of them)."""
+    stems = topic_stems(title)
+    if len(stems) < 2:
+        return None
+    for sheet in register.get("sheets") or []:
+        if stems <= topic_stems(str(sheet.get("title") or "")):
+            return sheet
+    return None
+
+
+def _sheet_ru(side: str, sheet: dict[str, Any]) -> str:
+    where = f"стр. {sheet['pdf_page']}" if sheet.get("pdf_page") else "в содержании есть, не приложен"
+    return f"{side} лист {sheet['sheet_no']} «{sheet.get('title')}» ({where})"
+
+
+def _contents_findings(change: dict[str, Any], registers: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    cid, text = str(change.get("projectchange_id") or ""), _card_text(change)
+    out: list[dict[str, Any]] = []
+    for title in dict.fromkeys(QUOTED.findall(text)):
+        found = {side: _listed(title, reg) for side, reg in registers.items()}
+        if all(found.get(side) for side in ("OLD", "NEW")):
+            out.append({"check": "CONTENTS_CLAIM_NOT_SUPPORTED", "projectchange_id": cid, "parameter_ordinal": None,
+                        "blocking": True, "claim": text[:300],
+                        "source": [{"side": side, "sheet_no": found[side]["sheet_no"], "title": found[side].get("title"),
+                                    "status": found[side].get("status")} for side in ("OLD", "NEW")],
+                        "message_ru": f"Заявлено отсутствие листа «{title}», но лист этой темы есть в содержании обеих "
+                                      f"сторон: {_sheet_ru('OLD', found['OLD'])}; {_sheet_ru('NEW', found['NEW'])}."})
+            break
+    # The side claimed empty: only its contents has to be cited in full.
+    empty = {side for _ordinal, side, _value, _wording in _absence_claims(change)}
+    empty |= {side for side in ("OLD", "NEW") if SHEET_ABSENCE.search(str(change.get(side.lower() + "_state") or ""))}
+    for side, register in registers.items():
+        if empty and side not in empty:
+            continue
+        cited = set(_card_pages(change, side))
+        for group in register.get("toc_page_groups") or []:
+            if len(group) > 1 and cited & set(group) and not set(group) <= cited:
+                missing = sorted(set(group) - cited)
+                out.append({"check": "CONTENTS_CLAIM_NOT_SUPPORTED", "projectchange_id": cid, "parameter_ordinal": None,
+                            "blocking": True, "claim": text[:300],
+                            "source": [{"side": side, "contents_pages": group, "cited": sorted(cited & set(group))}],
+                            "message_ru": f"Вывод об отсутствии листа опирается на часть содержания {side}: содержание "
+                                          f"занимает стр. {', '.join(map(str, group))}, карточка ссылается без стр. "
+                                          f"{', '.join(map(str, missing))}."})
     return out
 
 
