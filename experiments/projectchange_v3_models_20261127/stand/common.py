@@ -75,3 +75,13 @@ def write_json(path: Path, value) -> None:
 
 def read_json(path: Path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def main_core_claims(markup: dict, cls: str = "ИЗМЕНЕНИЕ") -> set[str]:
+    """Основные утверждения единиц основного класса разметки (знаменатель показателя «основных утверждений»)."""
+    return {c["claim_id"] for cand in markup["candidates"] if cand["class"] == cls for c in cand["claims"] if c["core"]}
+
+
+def tp_claims(call: dict) -> set[str]:
+    """Утверждения разметки с меткой TP в одном вызове (по данным scores_<серия>.json)."""
+    return {g for card in call.get("card_details") or [] for claim in card["claims"] if claim["label"] == "TP" for g in claim.get("gold") or []}
