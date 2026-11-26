@@ -156,3 +156,21 @@ def test_part_of_the_contents_matters_only_on_the_side_claimed_empty():
              "evidence_items": [{"side": "OLD", "physical_page": 3, "block_type": "TABLE"},
                                 {"side": "NEW", "physical_page": 3, "block_type": "TABLE"}]}
     assert cg.findings(projectchanges=[added], page_records={}, registers=TWO_PAGE_CONTENTS) == []
+
+
+def test_a_word_is_matched_from_its_beginning_and_a_disclaimed_conclusion_is_not_a_claim():
+    # Измерено на реальных ответах: «дымоудаления» принималось за «удалён», «демонтирование … не установлено» — за
+    # вывод об исключении; карточки уходили инженеру без причины.
+    partial = {"NEW": {"complete": True, "sheets": [{"sheet_no": "4", "status": "LISTED_NOT_ATTACHED"}]}}
+    smoke = {"projectchange_id": "PC-1", "engineering_subject": "Питающая цепь установки дымоудаления ДВ1",
+             "change_summary": "Изменены расчётная мощность, защита и кабель.", "new_state": "40,7 кВт; автомат 100 А.",
+             "changed_parameters": [], "old_pages": [5], "new_pages": [7], "evidence_items": []}
+    assert cg.findings(projectchanges=[smoke], page_records={}, registers=partial) == []
+    hedged = {**smoke, "engineering_subject": "Питание вентиляции",
+              "new_state": "Изменён уровень распределения; физическое демонтирование старых щитов не установлено."}
+    assert cg.findings(projectchanges=[hedged], page_records={}, registers=partial) == []
+    claimed = {**hedged, "new_state": "Старые щиты демонтированы."}
+    assert [r["check"] for r in cg.findings(projectchanges=[claimed], page_records={}, registers=partial)] == ["EXCLUSION_BEYOND_THE_SHEET"]
+    # Оговорка в одном предложении не снимает вывод, сделанный в другом.
+    both = {**SHEET_GONE, "change_summary": "Доказано исчезновение листа из состава тома. Демонтаж решений эти страницы не доказывают."}
+    assert any(r["check"] == "CONTENTS_CLAIM_NOT_SUPPORTED" for r in cg.findings(projectchanges=[both], page_records={}, registers=TWO_PAGE_CONTENTS))

@@ -32,14 +32,26 @@ from typing import Any
 from .toc_register import topic_stems
 
 CLAIM_GUARDS_ENV = "PROJECT_COMPARISON_V3_CLAIM_GUARDS"
-GUARDS_VERSION = "projectchange_v3_claim_guards/2"
+GUARDS_VERSION = "projectchange_v3_claim_guards/3"
 ABSENT = re.compile(
     r"не\s+(?:указ|предусм|показ|зада|обознач|примен|выполн|нормир|был|бы[лт]и|существ|приведен|определ)"
     r"|отсутств|^\s*(?:нет|—|-|–)?\s*$", re.I)
-EXCLUSION = re.compile(r"исключ[её]н|исключен|исключа|удал[её]н|удален|демонтир|демонтаж|отмен[её]н|отменен|упраздн"
-                       r"|исчезнов|исчез(?:л|ает)|изъят|больше\s+не\s+предусм|из\s+проекта", re.I)
-SHEET_ABSENCE = re.compile(r"исчезнов|исчез(?:л|ает)|из\s+состава\s+тома|выбыл|не\s+вош[её]л|листа?\s+(?:больше\s+)?нет"
-                           r"|(?:нет|отсутству\w*)\s+в\s+(?:перечне|содержании|составе|ведомости)", re.I)
+# A word is matched from its beginning: «дымоудаления» is not «удалён» (measured on real answers, where every
+# card about smoke exhaust was taken for a claim of removal).
+EXCLUSION = re.compile(r"(?<![a-zа-яё])(?:исключ[её]н|исключен|исключа|удал[её]н|удален|демонтир|демонтаж|отмен[её]н"
+                       r"|отменен|упраздн|исчезнов|исчез(?:л|ает)|изъят|больше\s+не\s+предусм|из\s+проекта)", re.I)
+SHEET_ABSENCE = re.compile(r"(?<![a-zа-яё])(?:исчезнов|исчез(?:л|ает)|из\s+состава\s+тома|выбыл|не\s+вош[её]л"
+                           r"|листа?\s+(?:больше\s+)?нет"
+                           r"|(?:нет|отсутству\w*)\s+в\s+(?:перечне|содержании|составе|ведомости))", re.I)
+# A sentence that itself says the conclusion is NOT drawn is not a claim («демонтирование не установлено»).
+NOT_CLAIMED = re.compile(r"не\s+(?:установлен|доказ|утвержда|означа|подтвержд|следует|явля|свидетельств)"
+                         r"|нельзя\s+(?:считать|утверждать|установить|заключить)|без\s+вывода|не\s+вывод", re.I)
+SENTENCE = re.compile(r"(?<=[.;!?])\s+")
+
+
+def asserted(pattern: re.Pattern[str], text: str) -> bool:
+    """The pattern occurs in a sentence that does not disclaim the conclusion."""
+    return any(pattern.search(sentence) and not NOT_CLAIMED.search(sentence) for sentence in SENTENCE.split(text))
 QUOTED = re.compile(r"«([^«»]{8,200})»")
 TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁё]+(?:[.\-/][0-9A-Za-zА-Яа-яЁё]+)*")
 _LOOKALIKES = str.maketrans("ABCEHKMOPTXYaceopxyk", "АВСЕНКМОРТХУасеорхук")
@@ -135,7 +147,7 @@ def findings(*, projectchanges: list[dict[str, Any]], page_records: dict[tuple[s
                                           f"{empty_side} (стр. {', '.join(map(str, graphic_pages))}) то же могло быть "
                                           "показано обозначением, а проверка по источникам параметр не подтвердила."})
         text = " ".join(str(change.get(k) or "") for k in ("change_summary", "new_state", "engineering_subject"))
-        if EXCLUSION.search(text):
+        if asserted(EXCLUSION, text):
             # Excluded from NEW: the designation may live on another NEW page, or NEW may be incomplete.
             names = value_tokens(" ".join([str(change.get("engineering_subject") or ""),
                                            *[str(p.get(k) or "") for p in change.get("changed_parameters") or []
@@ -162,7 +174,7 @@ def findings(*, projectchanges: list[dict[str, Any]], page_records: dict[tuple[s
                             "blocking": True, "claim": text[:300], "source": [],
                             "message_ru": f"Заявлено исключение, но {reason}. Отсутствие на приложенных листах "
                                           "не доказывает исключения из проекта."})
-        if registers and SHEET_ABSENCE.search(_card_text(change)):
+        if registers and asserted(SHEET_ABSENCE, _card_text(change)):
             out.extend(_contents_findings(change, registers))
     for index, finding in enumerate(out, start=1):
         finding["finding_id"] = f"CG-{index:03d}"
@@ -207,7 +219,7 @@ def _contents_findings(change: dict[str, Any], registers: dict[str, dict[str, An
             break
     # The side claimed empty: only its contents has to be cited in full.
     empty = {side for _ordinal, side, _value, _wording in _absence_claims(change)}
-    empty |= {side for side in ("OLD", "NEW") if SHEET_ABSENCE.search(str(change.get(side.lower() + "_state") or ""))}
+    empty |= {side for side in ("OLD", "NEW") if asserted(SHEET_ABSENCE, str(change.get(side.lower() + "_state") or ""))}
     for side, register in registers.items():
         if empty and side not in empty:
             continue
