@@ -120,7 +120,10 @@ def application(card: dict, ordinal: int, work_item_id: str, result: dict) -> di
         row["sides_changed"].append(side)
         # Возможный остаток (эвристика, требует просмотра): слово прежнего значения, которого нет в проверенном,
         # осталось в описании состояния этой стороны или в сводке, хотя до исправления оно там было.
-        stale = [w for w in words(before) if w not in set(words(after)) and (len(w) >= 3 or re.fullmatch(r"[a-z]{2,}", w))]
+        # Сравниваются только слова с цифрой или латиницей (числа, марки, обозначения); слова прозы не учитываются.
+        after_words = words(after)
+        known = set(after_words) | {a + b for a, b in zip(after_words, after_words[1:])}
+        stale = [w for w in words(before) if w not in known and (re.search(r"\d", w) and len(w) >= 2 or re.fullmatch(r"[a-z]{2,}", w))]
         for name in (field, "change_summary"):
             text_before, text_after = set(words(card.get(name))), set(words(revised.get(name)))
             left = sorted({w for w in stale if w in text_after and w in text_before})
