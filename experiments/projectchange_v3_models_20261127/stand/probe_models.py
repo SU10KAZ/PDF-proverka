@@ -41,16 +41,22 @@ CASES = [
     ("img_1800x1273_f9", (1800, 1273), 9),
     ("img_1640x1801_f9", (1640, 1801), 9),
     ("img_2000x2000_f9", (2000, 2000), 9),
+    # Файл больше 512 000 байт: такие изображения CLI Claude перекодирует в JPEG (в G1 это 2 кадра из 36).
+    ("img_1640x1801_f12_over512kb", (1640, 1801), 12),
 ]
 QUICK = {"text_only", "img_512x512_f16"}
 _lock = threading.Lock()
 
 
-def make_image(path: Path, width: int, height: int, font_px: int, seed: int) -> list[list[str]]:
+def make_image(path: Path, width: int, height: int, font_px: int, seed: int, speckle: bool = False) -> list[list[str]]:
     from PIL import Image, ImageDraw, ImageFont
 
     rng = random.Random(seed)
     image = Image.new("RGB", (width, height), "white")
+    if speckle:
+        # Слабый случайный фон (как у отсканированного листа) делает PNG тяжелее порога перекодирования.
+        noise = Image.frombytes("L", (width, height), bytes(rng.randrange(236, 256) for _ in range(width * height)))
+        image = Image.merge("RGB", (noise, noise, noise))
     draw = ImageDraw.Draw(image)
     font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", font_px)
     cell_w, cell_h = font_px * 6, font_px * 3
@@ -76,7 +82,7 @@ def build_case(images_dir: Path, index: int, name: str, size, font_px):
     if size is None:
         return "Изображения нет. Верни JSON по схеме: codes = пустой список.", [], [], None
     path = images_dir / f"{name}.png"
-    grid = make_image(path, size[0], size[1], font_px, seed=20261127 + index)
+    grid = make_image(path, size[0], size[1], font_px, seed=20261127 + index, speckle=name.endswith("over512kb"))
     asked = positions(grid)
     where = "; ".join(f"строка {r + 1} столбец {c + 1}" for r, c in asked)
     prompt = ("На изображении сетка пятизначных кодов. Верни JSON по схеме: codes = коды в таком порядке: "
@@ -137,7 +143,8 @@ def probe_profile(row: dict, out: Path, images_dir: Path, journal: Journal, quic
             case.update({"image_px": list(px), "font_px": font_px, "expected": expected, "answered": got,
                          "read_correctly": sum(1 for a, b in zip(expected, got or []) if a == b), "asked": len(expected),
                          "image_tokens_estimated_by_engine": estimate.get("estimated_image_tokens"),
-                         "image_sha256": hashlib.sha256(Path(images[0]["path"]).read_bytes()).hexdigest()})
+                         "image_sha256": hashlib.sha256(Path(images[0]["path"]).read_bytes()).hexdigest(),
+                         "image_bytes": Path(images[0]["path"]).stat().st_size})
         # отказ по лимиту или перегрузке не считается окончательным ответом о доступности: случай повторится
         message = f"{(error or {}).get('code')} {(error or {}).get('message')}".lower()
         if error and any(mark in message for mark in ("429", "rate limit", "overloaded", "at capacity", "usage limit", "529")):
