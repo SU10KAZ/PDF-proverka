@@ -154,7 +154,9 @@ def findings(*, projectchanges: list[dict[str, Any]], page_records: dict[tuple[s
                             "message_ru": f"Заявлено исключение, но обозначение «{token}» найдено на NEW{page}: "
                                           "вывод об исключении из проекта не доказан, возможен перенос."})
             elif register is not None and (not register.get("complete") or not_attached):
-                reason = ("содержание NEW прочитано не полностью" if not register.get("complete") else
+                why = "; ".join(str(r) for r in register.get("incomplete_reasons") or [])
+                reason = ("содержание NEW прочитано не полностью" + (f" ({why})" if why else "")
+                          if not register.get("complete") else
                           f"в NEW не приложено листов содержания: {len(not_attached)}")
                 out.append({"check": "EXCLUSION_BEYOND_THE_SHEET", "projectchange_id": cid, "parameter_ordinal": None,
                             "blocking": True, "claim": text[:300], "source": [],

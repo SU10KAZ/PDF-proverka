@@ -91,3 +91,55 @@ def test_titles_without_a_counterpart_are_candidates_only():
            {"sheet_no": "7", "title": "План расположения насосной станции"}]
     new = [{"sheet_no": "19", "title": "Схема заземления и молниезащиты"}]
     assert [row["sheet_no"] for row in tr.titles_without_counterpart(old, new)] == ["7"]
+
+
+# Формат другого объекта (измерено на реальных томах): заголовок страницы без номера и названия листа, название —
+# в штампе и во внутреннем заголовке; содержание перечисляет документы тома, а не листы.
+def bare_volume(sheet_rows=False, stray_table=False):
+    stamp = "> **Stamp:** Code: {code} | Stage: П | Sheet: {sheet} | Object: ЖИЛОЙ ДОМ | Name: {name} | Organization: ООО"
+    lines = ["## Page 1", "Титульный лист",
+             "## Page 2", stamp.format(code="АБ-2.С", sheet=1, name="Содержание"), "##### Содержание",
+             "| Обозначение | Наименование | Примечание |", "|---|---|---|",
+             "| АБ-2.С | Содержание |  |", "| АБ-2.ТЧ | Текстовая часть | 12 |", "| АБ-2.ГЧ | Графическая часть | 9 |"]
+    if sheet_rows:
+        lines += ["| АБ-2 лист 1 | Схема сети | |", "| АБ-2 лист 2 | План этажа | |"]
+    lines += ["## Page 3", stamp.format(code="АБ-2.ТЧ", sheet=1, name="Текстовая часть"), "Текст"]
+    if stray_table:
+        lines += ["| Решение стадии 1 | Решение стадии 2 | Примечание |", "|---|---|---|",
+                  "| ГЧ лист 24 | Контур заменён шиной | изменено |"]
+    lines += ["## Page 4", stamp.format(code="АБ-2", sheet=1, name="Схема сети"), "Схема"]
+    return "\n".join(lines)
+
+
+def test_contents_is_found_by_the_stamp_and_a_contents_of_documents_gives_no_register_of_sheets():
+    register = tr.build_register(bare_volume())
+    assert register["toc_page_groups"] == [[2]] and register["sheets"] == [] and not register["complete"]
+    assert "перечисляет документы тома, а не листы (строк: 3)" in register["incomplete_reasons"][0]
+    assert not tr.absence_claim_allowed(register)                          # вывод об отсутствии листа запрещён
+    with_sheets = tr.build_register(bare_volume(sheet_rows=True))
+    assert with_sheets["complete"] and [s["status"] for s in with_sheets["sheets"]] == ["ATTACHED", "LISTED_NOT_ATTACHED"]
+
+
+def test_a_table_elsewhere_that_mentions_a_sheet_is_not_a_contents():
+    # Таблица отличий с «лист 24» в первой графе раньше давала «полный» реестр из одного листа.
+    register = tr.build_register(bare_volume(stray_table=True))
+    assert register["sheets"] == [] and not register["complete"]
+    no_contents = "\n".join(line for line in bare_volume(stray_table=True).splitlines()
+                            if "Содержание" not in line)
+    register = tr.build_register(no_contents)
+    assert register["toc_page_groups"] == [] and register["incomplete_reasons"] == ["страницы содержания тома не найдены"]
+
+
+def test_a_contents_inside_a_text_part_and_the_next_document_do_not_extend_the_volume_contents():
+    # Измерено на реальных томах: шифр в штампе один на весь том, за содержанием идёт «Заверение» (лист 2), а
+    # пояснительная записка открывается собственным содержанием.
+    stamp = "> **Stamp:** Code: АБ-3.С | Stage: П | Sheet: {sheet} | Object: ДОМ | Name: {name} | Organization: ООО"
+    md = "\n".join([
+        "## Page 1", "### BLOCK #1 [TEXT]: blk_1", stamp.format(sheet=1, name="Содержание"), "##### Содержание",
+        "| АБ-3.С | Содержание |  |", "| АБ-3.ТЧ | Текстовая часть | 12 |",
+        "## Page 2", "### BLOCK #2 [TEXT]: blk_2", stamp.format(sheet=2, name="Лист"), "##### Заверение проектной документации",
+        "## Page 3", "### BLOCK #3 [TEXT]: blk_3", stamp.format(sheet=1, name="Пояснительная записка"), "##### Содержание",
+        "| ГЧ лист 5 | Изменена трасса | изменено |",
+        "## Page 4", stamp.format(sheet=2, name=""), "| ГЧ лист 6 | Изменён кабель | изменено |"])
+    register = tr.build_register(md)
+    assert register["toc_page_groups"] == [[1]] and register["sheets"] == [] and not register["complete"]

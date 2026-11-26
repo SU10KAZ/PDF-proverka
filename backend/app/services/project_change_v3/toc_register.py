@@ -12,7 +12,12 @@ Rules (no object, cipher or page number is known here; every sign comes from the
 * the reading is INCOMPLETE when the contents says «на N листах» and rows were found on fewer pages, or
   when an attached sheet (its number is in a page stamp) is missing among the rows.  With an incomplete
   reading nobody may conclude that a sheet or a solution is absent;
-* a sheet listed in the contents but not attached is ``LISTED_NOT_ATTACHED`` — not «removed».
+* a sheet listed in the contents but not attached is ``LISTED_NOT_ATTACHED`` — not «removed»;
+* a contents page is recognised by its title in the page heading, in the stamp («Name: Содержание») or in a
+  heading inside the page; rows are read from the contents pages only — a table elsewhere in the volume
+  that happens to mention «лист N» is not a contents;
+* a contents that lists the documents of the volume and not its sheets gives no register of sheets: the
+  reading is INCOMPLETE and says so (measured on another object, where every volume is built this way).
 """
 from __future__ import annotations
 
@@ -22,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 TOC_INTEGRITY_ENV = "PROJECT_COMPARISON_V3_TOC_INTEGRITY"
-REGISTER_VERSION = "projectchange_v3_sheet_register/1"
+REGISTER_VERSION = "projectchange_v3_sheet_register/2"
 
 PAGE_RE = re.compile(r"^## Page (\d+)(?: — Sheet (\S+))?(?: — (.*))?$")
 ROW_RE = re.compile(r"^\|\s*([^|]*?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*$")
@@ -30,6 +35,8 @@ SHEET_IN_CIPHER_RE = re.compile(r"\bлист\s+(\d+(?:\.\d+)?)\b", re.IGNORECASE
 PAGES_NOTE_RE = re.compile(r"на\s+(\d+)\s+лист", re.IGNORECASE)
 STAMP_RE = re.compile(r"\*\*Stamp:\*\*\s*Code:\s*([^|]+?)\s*\|.*?\bSheet:\s*(\d+)")
 TOC_TITLE_RE = re.compile(r"^\s*(содержание|ведомость\s+(?:рабочих\s+)?чертежей|состав\s+тома)", re.IGNORECASE)
+STAMP_NAME_RE = re.compile(r"\*\*Stamp:\*\*.*?\bName:\s*([^|]+?)\s*(?:\||$)")
+INNER_HEADING_RE = re.compile(r"^#{3,6}\s+(.+?)\s*$")
 
 
 def enabled() -> bool:
@@ -43,13 +50,42 @@ def _pages(markdown: str) -> list[dict[str, Any]]:
         head = PAGE_RE.match(line)
         if head:
             page = {"page": int(head.group(1)), "sheet": head.group(2), "title": (head.group(3) or "").strip(),
-                    "code": None, "stamp_sheet": None}
+                    "code": None, "stamp_sheet": None, "stamp_name": "", "headings": []}
             pages.append(page)
             continue
-        stamp = STAMP_RE.search(line)
-        if stamp and page is not None and page["code"] is None:
-            page["code"], page["stamp_sheet"] = stamp.group(1).strip(), int(stamp.group(2))
+        if page is None:
+            continue
+        if "**Stamp:**" in line and page["code"] is None and not page["stamp_name"]:
+            name = STAMP_NAME_RE.search(line)                 # the name is read even when the sheet number is not
+            page["stamp_name"] = name.group(1).strip() if name else ""
+            stamp = STAMP_RE.search(line)
+            if stamp:
+                page["code"], page["stamp_sheet"] = stamp.group(1).strip(), int(stamp.group(2))
+            continue
+        inner = INNER_HEADING_RE.match(line)
+        if inner and not inner.group(1).startswith("BLOCK #") and len(page["headings"]) < 6:
+            page["headings"].append(inner.group(1).strip())
     return pages
+
+
+GENERIC_STAMP_NAME_RE = re.compile(r"^\s*(лист|листов)?\s*$", re.IGNORECASE)
+
+
+def _is_contents(item: dict[str, Any]) -> bool:
+    """The contents OF THE VOLUME: named so in the page heading or in the stamp; a heading inside the page
+    counts only when the stamp names no other document (a text part has a contents of its own)."""
+    if TOC_TITLE_RE.match(item["title"]) or TOC_TITLE_RE.match(item["stamp_name"]):
+        return True
+    return bool(GENERIC_STAMP_NAME_RE.match(item["stamp_name"])
+                and any(TOC_TITLE_RE.match(text) for text in item["headings"]))
+
+
+def _may_continue(item: dict[str, Any]) -> bool:
+    """A continuation page of a contents carries no title of another document."""
+    named = item["stamp_name"]
+    if not (GENERIC_STAMP_NAME_RE.match(named) or TOC_TITLE_RE.match(named)):
+        return False
+    return all(TOC_TITLE_RE.match(text) for text in item["headings"])
 
 
 def toc_page_groups(markdown: str) -> list[list[int]]:
@@ -58,27 +94,36 @@ def toc_page_groups(markdown: str) -> list[list[int]]:
     groups: list[list[dict[str, Any]]] = []
     current = None
     for item in _pages(markdown):
-        if TOC_TITLE_RE.match(item["title"]):
+        continues = bool(current and item["page"] == current[-1]["page"] + 1 and item["code"]
+                         and item["code"] == current[-1]["code"]
+                         and item["stamp_sheet"] == (current[-1]["stamp_sheet"] or 0) + 1
+                         and _may_continue(item))
+        if TOC_TITLE_RE.match(item["title"]) or (not continues and _is_contents(item)):
             current = [item]
             groups.append(current)
-        elif (current and item["page"] == current[-1]["page"] + 1 and item["code"]
-              and item["code"] == current[-1]["code"]
-              and item["stamp_sheet"] == (current[-1]["stamp_sheet"] or 0) + 1):
+        elif continues:
             current.append(item)
         else:
             current = None
     return [[item["page"] for item in group] for group in groups]
 
 
-def parse_rows(markdown: str, *, only_pages: set[int] | None = None) -> dict[str, Any]:
-    """Rows of the contents (``only_pages`` imitates an incomplete reading in tests)."""
-    page, rows, declared = 0, [], None
+def parse_rows(markdown: str, *, only_pages: set[int] | None = None,
+               contents_pages: set[int] | None = None) -> dict[str, Any]:
+    """Rows of the contents (``only_pages`` imitates an incomplete reading in tests).
+
+    ``contents_pages`` — the pages recognised as a contents; rows are read from them only.  ``other_rows``
+    counts the rows of the contents that name a document of the volume and no sheet.
+    """
+    page, rows, declared, other = 0, [], None, 0
     for line in markdown.splitlines():
         head = PAGE_RE.match(line)
         if head:
             page = int(head.group(1))
             continue
         if only_pages is not None and page not in only_pages:
+            continue
+        if contents_pages is not None and page not in contents_pages:
             continue
         row = ROW_RE.match(line)
         if not row:
@@ -93,7 +138,10 @@ def parse_rows(markdown: str, *, only_pages: set[int] | None = None) -> dict[str
         if sheet:
             rows.append({"sheet_no": sheet.group(1), "title": title.strip(), "toc_page": page,
                          "cipher": cipher[:sheet.start()].strip()})
-    return {"rows": rows, "toc_pages_read": sorted({r["toc_page"] for r in rows}), "declared_toc_pages": declared}
+        elif cipher.strip() and title.strip():
+            other += 1
+    return {"rows": rows, "toc_pages_read": sorted({r["toc_page"] for r in rows}), "declared_toc_pages": declared,
+            "other_rows": other}
 
 
 _LOOKALIKES = str.maketrans("ABCEHKMOPTXY", "АВСЕНКМОРТХУ")
@@ -139,7 +187,12 @@ def attached_sheets(markdown: str, toc_pages: set[int], rows: list[dict[str, Any
 def completeness(toc: dict[str, Any], attached: dict[str, int]) -> dict[str, Any]:
     listed = {r["sheet_no"] for r in toc["rows"]}
     reasons = []
-    if not toc["rows"]:
+    if not toc["rows"] and toc.get("contents_found") is False:
+        reasons.append("страницы содержания тома не найдены")
+    elif not toc["rows"] and toc.get("other_rows"):
+        reasons.append(f"содержание перечисляет документы тома, а не листы (строк: {toc['other_rows']}); "
+                       "реестр листов по нему не строится")
+    elif not toc["rows"]:
         reasons.append("строки содержания не найдены")
     if toc["declared_toc_pages"] and len(toc["toc_pages_read"]) < toc["declared_toc_pages"]:
         reasons.append(f"содержание объявлено на {toc['declared_toc_pages']} листах, строки прочитаны "
@@ -153,8 +206,9 @@ def completeness(toc: dict[str, Any], attached: dict[str, int]) -> dict[str, Any
 def build_register(markdown: str, *, only_pages: set[int] | None = None) -> dict[str, Any]:
     """Register of one side: every listed or attached sheet with its status."""
     groups = toc_page_groups(markdown)
-    toc = parse_rows(markdown, only_pages=only_pages)
-    toc_pages = {page for group in groups for page in group} | set(toc["toc_pages_read"])
+    toc_pages = {page for group in groups for page in group}
+    toc = parse_rows(markdown, only_pages=only_pages, contents_pages=toc_pages)
+    toc["contents_found"] = bool(groups)
     attached = attached_sheets(markdown, toc_pages, toc["rows"])
     state = completeness(toc, attached)
     titles = {row["sheet_no"]: row for row in toc["rows"]}
