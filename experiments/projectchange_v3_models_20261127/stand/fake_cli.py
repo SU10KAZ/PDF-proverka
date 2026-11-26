@@ -2,8 +2,9 @@
 """Подставной CLI для теста измерений: изображает потоки ``codex exec --json`` и ``claude -p stream-json``.
 
 К моделям не обращается. Поведение задаёт метка в тексте запроса: [[FAKE:ok]], [[FAKE:error]],
-[[FAKE:truncated]], [[FAKE:format_retry]], [[FAKE:fail_once:<ключ>]] (первый запуск с этим ключом — отказ,
-следующий — ответ; состояние хранится в папке ``FAKE_STATE`` рядом со скриптом либо в /tmp).
+[[FAKE:truncated]], [[FAKE:format_retry]], [[FAKE:limit_continue]] (ответ упёрся в предел выхода, CLI Claude сам
+просит модель продолжить вторым запросом той же сессии), [[FAKE:fail_once:<ключ>]] (первый запуск с этим ключом —
+отказ, следующий — ответ; состояние хранится в папке ``FAKE_STATE`` рядом со скриптом либо в /tmp).
 """
 import json
 import os
@@ -89,6 +90,23 @@ def claude(argv: list[str]) -> int:
         total = {"input_tokens": 22, "cache_creation_input_tokens": 560, "cache_read_input_tokens": 500, "output_tokens": 85}
         emit({"type": "result", "subtype": "success", "is_error": False, "structured_output": ANSWER, "stop_reason": "end_turn",
               "usage": total, "modelUsage": model_usage(22, 85, 560, 500), "total_cost_usd": 0.02, "num_turns": 2, "session_id": "fake"})
+        return 0
+    if kind == "limit_continue":
+        # Как в настоящем потоке: у событий assistant stop_reason пуст, счётчик выхода — снимок на начало ответа;
+        # итог сессии — сумма двух запросов, а iterations содержит только последний запрос.
+        emit({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "seven_day",
+                                                              "utilization": 0.33, "resetsAt": 1796256000}})
+        emit({"type": "assistant", "message": {"id": "msg_1", "model": model, "stop_reason": None, "usage": {**request, "output_tokens": 7},
+                                               "content": [{"type": "text", "text": "{\"ok\": tr"}]}})
+        emit({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Output token limit hit. Resume directly — "
+                                                                        "no apology, no recap of what you were doing."}]}})
+        last = {"input_tokens": 12, "cache_creation_input_tokens": 60, "cache_read_input_tokens": 500, "output_tokens": 45}
+        emit({"type": "assistant", "message": {"id": "msg_2", "model": model, "stop_reason": None, "usage": {**last, "output_tokens": 3},
+                                               "content": [{"type": "tool_use", "id": "t2", "name": "StructuredOutput", "input": ANSWER}]}})
+        total = {"input_tokens": 22, "cache_creation_input_tokens": 560, "cache_read_input_tokens": 500, "output_tokens": 128045,
+                 "iterations": [last]}
+        emit({"type": "result", "subtype": "success", "is_error": False, "structured_output": ANSWER, "stop_reason": "end_turn",
+              "usage": total, "modelUsage": model_usage(22, 128045, 560, 500), "total_cost_usd": 0.5, "num_turns": 2, "session_id": "fake"})
         return 0
     emit({"type": "assistant", "message": {"id": "msg_1", "model": model, "stop_reason": "tool_use", "usage": request,
                                            "content": [{"type": "tool_use", "id": "t1", "name": "StructuredOutput", "input": ANSWER}]}})

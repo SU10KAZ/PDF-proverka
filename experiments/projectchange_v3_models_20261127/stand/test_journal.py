@@ -67,6 +67,8 @@ def main() -> int:
     resumed = Journal(root, experiment_id="test", config_id="cfg", run_id="run1", series="test", blobs=kit / "blobs",
                       sample_load_s=0).start(reason="resume")
     outcomes["after_resume"] = call(claude(), "задание [[FAKE:ok]]", "c8")
+    # ответ упёрся в предел выхода, CLI сам продолжил вторым запросом — обращение принято, но обрезание должно быть видно
+    outcomes["claude_limit_continue"] = call(claude(), "задание [[FAKE:limit_continue]]", "c9")
     resumed.stop()
 
     data = normalize.build(kit)
@@ -74,27 +76,32 @@ def main() -> int:
     run = data["runs"][0]
     calls = {c["call_id"]: c for c in data["calls"]}
     attempts = data["attempts"]
+    limit = next(a for a in attempts if a["call_seq"] == calls["c9"]["call_seq"])
     checks = {
-        "все 9 обращений в сводке": run["calls"] == 9 and len(data["calls"]) == 9,
-        "все 9 запусков CLI в сводке": run["launches"] == 9 and len(attempts) == 9,
+        "все 10 обращений в сводке": run["calls"] == 10 and len(data["calls"]) == 10,
+        "все 10 запусков CLI в сводке": run["launches"] == 10 and len(attempts) == 10,
         "ошибки учтены (4 неуспешных обращения)": run["calls_error"] == 4
         and {k for k, v in outcomes.items() if v[1]} == {"codex_error", "codex_truncated", "claude_truncated", "retry_first"},
         "повтор виден двумя обращениями, первое — отказ": calls["c7_a1"]["status"] == "ERROR" and calls["c7_a2"]["status"] == "OK",
-        "обрезанный ответ Claude виден (truncated_requests = 1)": run["truncated_requests"] == 1,
+        "обрезанные ответы Claude видны (отказ по пределу + продолжение после предела = 2)": run["truncated_requests"] == 2,
+        "продолжение после предела выхода: обращение принято, 2 запроса, первый восстановлен вычитанием из итога сессии":
+            calls["c9"]["status"] == "OK" and limit["requests_visible"] == 2 and limit["output_limit_hits"] == 1
+            and limit["requests"][0]["output_tokens"] == 128000 and limit["requests"][1]["output_tokens"] == 45,
+        "снимок недельного лимита подписки из потока сохранён": limit["subscription_seven_day_utilization"] == 0.33,
         "исправление формата внутри сессии видно (1 отклонённая выдача, 2 запроса)": run["structured_output_rejected"] == 1
         and next(a for a in attempts if a["call_seq"] == calls["c6"]["call_seq"])["requests_visible"] == 2,
         "возобновление видно (2 старта процесса, нумерация продолжена)": run["process_starts"] == 2
         and calls["c8"]["call_seq"] == 9,
         # расход: Codex ok/truncated/retry_second дали turn.completed (3 × 1000/50); Codex error и первый повтор — без счётчика;
-        # Claude ok ×2 = 510/40, truncated = 510/40, format_retry = 1082/85
-        "расход входа сходится, включая неуспешные обращения": run["input_tokens"] == 3 * 1000 + 3 * 510 + 1082,
-        "расход выхода сходится": run["output_tokens"] == 3 * 50 + 3 * 40 + 85,
+        # Claude ok ×2 = 510/40, truncated = 510/40, format_retry = 1082/85, limit_continue = 1082/128045
+        "расход входа сходится, включая неуспешные обращения": run["input_tokens"] == 3 * 1000 + 3 * 510 + 2 * 1082,
+        "расход выхода сходится": run["output_tokens"] == 3 * 50 + 3 * 40 + 85 + 128045,
         "расход неуспешных обращений выделен": run["failed_calls_input_tokens"] == 1000 + 510
         and report["G_failed_call_tokens"]["input_tokens"] == 1510,
         "запуски с неизвестным расходом сосчитаны (2) и имеют причину": report["G_launches_usage_unknown"] == 2
         and all(row["reason"] for row in report["C_launches_usage_unknown"]),
-        "кэш и рассуждение не прибавлены второй раз": run["cached_input_tokens"] == 3 * 200 + 500
-        and run["reasoning_tokens"] == 3 * 30 + 4 * 15,
+        "кэш и рассуждение не прибавлены второй раз": run["cached_input_tokens"] == 3 * 200 + 2 * 500
+        and run["reasoning_tokens"] == 3 * 30 + 5 * 15,
         "сумма запросов внутри сессии Claude равна итогу сессии": not report["F_claude_request_sum_mismatch"],
         "сверка без необъяснённых расхождений": report["ok"],
         # отказавших запусков три (ошибка Codex, первая попытка повтора, обрезанный ответ Claude); уведомление Codex

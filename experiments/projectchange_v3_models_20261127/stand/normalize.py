@@ -22,7 +22,10 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+import gzip
+
 import common
+from journal import parse_claude_stream, parse_codex_stream
 
 TOKEN_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens")
 
@@ -137,6 +140,12 @@ def build(kit: Path) -> dict:
             if event.get("event") == "process_start":
                 process_starts[journal["dir"]] += 1
         for launch in journal["launches"]:
+            # Сырой поток разбирается заново текущим разборщиком: уточнения разбора действуют и на прежние запуски.
+            raw_path = kit / journal["dir"] / launch["stdout_file"] if launch.get("stdout_file") else None
+            if raw_path is not None and raw_path.exists() and (launch.get("stream") or {}).get("transport") in ("claude_cli_stream_json", "codex_exec_json"):
+                with gzip.open(raw_path, "rt", encoding="utf-8") as fh:
+                    text = fh.read()
+                launch["stream"] = (parse_claude_stream if launch["stream"]["transport"] == "claude_cli_stream_json" else parse_codex_stream)(text)
             usage = launch_usage(launch)
             stream = launch.get("stream") or {}
             # Отказ запуска: таймаут/отмена, ненулевой код возврата, нет итога сессии; элементы потока Codex типа
@@ -167,6 +176,10 @@ def build(kit: Path) -> dict:
                    "structured_output_calls": stream.get("structured_output_calls"),
                    "structured_output_rejected": stream.get("structured_output_rejected"),
                    "truncated_requests": stream.get("truncated_requests"),
+                   "output_limit_hits": stream.get("output_limit_hits"),
+                   "subscription_seven_day_utilization": next((e.get("utilization") for e in reversed(stream.get("rate_limit_events") or [])
+                                                               if e.get("rateLimitType") == "seven_day"), None),
+                   "subscription_rate_limit_status": next((e.get("status") for e in reversed(stream.get("rate_limit_events") or [])), None),
                    "completed_without_answer": completed_without_answer,
                    "stop_reason": (stream.get("result") or {}).get("stop_reason"),
                    "context_compactions": stream.get("context_compactions"),
@@ -184,13 +197,26 @@ def build(kit: Path) -> dict:
                 messages = stream.get("requests") or []
                 iterations = [it for it in ((stream.get("result") or {}).get("usage") or {}).get("iterations") or []
                               if isinstance(it, dict) and it.get("type", "message") == "message"]
-                if iterations:
-                    row["requests"] = [{"request_index": i, "message_id": (messages[i - 1].get("message_id") if i <= len(messages) else None),
-                                        "model": (messages[i - 1].get("model") if i <= len(messages) else None),
-                                        "stop_reason": (messages[i - 1].get("stop_reason") if i <= len(messages) else None),
+                if iterations and len(iterations) == len(messages):
+                    row["requests"] = [{"request_index": i, "message_id": messages[i - 1].get("message_id"), "model": messages[i - 1].get("model"),
                                         "usage_raw": it, "usage_source": "result.usage.iterations", "context_tokens": context(it),
                                         "output_tokens": int(it.get("output_tokens") or 0)}
                                        for i, it in enumerate(iterations, start=1)]
+                elif iterations and usage["input_tokens"] is not None:
+                    # CLI отдаёт итоговый счётчик только ПОСЛЕДНЕГО запроса сессии. Для сессии из двух запросов первый
+                    # получается вычитанием из итога сессии; при трёх и более — счётчики ранних запросов неизвестны.
+                    last = iterations[-1]
+                    earlier = len(messages) - 1
+                    rest_in, rest_out = usage["input_tokens"] - context(last), usage["output_tokens"] - int(last.get("output_tokens") or 0)
+                    row["requests"] = [{"request_index": i + 1, "message_id": m.get("message_id"), "model": m.get("model"), "usage_raw": None,
+                                        "usage_source": "итог сессии минус последний запрос" if earlier == 1 else "неизвестно: CLI сообщает только последний запрос",
+                                        "context_tokens": rest_in if earlier == 1 else None, "output_tokens": rest_out if earlier == 1 else None}
+                                       for i, m in enumerate(messages[:-1])]
+                    row["requests"].append({"request_index": len(messages), "message_id": messages[-1].get("message_id") if messages else None,
+                                            "model": messages[-1].get("model") if messages else None, "usage_raw": last,
+                                            "usage_source": "result.usage.iterations", "context_tokens": context(last),
+                                            "output_tokens": int(last.get("output_tokens") or 0)})
+                    row["earlier_requests_total"] = {"requests": earlier, "input_tokens": rest_in, "output_tokens": rest_out}
                 else:
                     row["requests"] = [{"request_index": i, "message_id": r.get("message_id"), "model": r.get("model"),
                                         "stop_reason": r.get("stop_reason"), "usage_raw": r.get("usage"),
@@ -280,6 +306,8 @@ def build(kit: Path) -> dict:
                     run["requests_visible"] += attempt["requests_visible"]
                 run["structured_output_rejected"] += attempt.get("structured_output_rejected") or 0
                 run["truncated_requests"] += attempt.get("truncated_requests") or 0
+                if attempt.get("subscription_seven_day_utilization") is not None:
+                    run.setdefault("utilization", []).append(attempt["subscription_seven_day_utilization"])
                 run["launches_completed_without_answer"] += bool(attempt.get("completed_without_answer"))
         # события прогона: ожидания, старты процесса, отметки стенда
         for event in journal["events"]:
@@ -327,6 +355,8 @@ def build(kit: Path) -> dict:
                "requests_unknown_launches": run["requests_unknown_launches"],
                "structured_output_rejected": run["structured_output_rejected"], "truncated_requests": run["truncated_requests"],
                "launches_completed_without_answer": run["launches_completed_without_answer"],
+               "claude_seven_day_utilization_min": min(run["utilization"]) if run.get("utilization") else None,
+               "claude_seven_day_utilization_max": max(run["utilization"]) if run.get("utilization") else None,
                "peak_inflight_calls": run["peak_inflight_calls"],
                **{key2: run["tokens"].get(key2) for key2 in TOKEN_KEYS},
                **{f"failed_calls_{key2}": run["failed_call_tokens"].get(key2) for key2 in ("input_tokens", "output_tokens")},

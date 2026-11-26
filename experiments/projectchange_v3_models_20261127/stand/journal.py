@@ -132,6 +132,7 @@ def parse_claude_stream(stdout: str) -> dict[str, Any]:
     requests: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     so_calls, so_rejected, tool_errors, synthetic = 0, 0, [], []
+    limit_hits, rate_events = 0, []
     for line in (stdout or "").splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -167,9 +168,18 @@ def parse_claude_stream(stdout: str) -> dict[str, Any]:
                     row["content_types"][name] = row["content_types"].get(name, 0) + 1
                     if name == "tool_use" and block.get("name") == "StructuredOutput":
                         so_calls += 1
+        elif kind == "rate_limit_event":
+            # Снимок лимита подписки, который CLI получает от провайдера вместе с ответом.
+            info = event.get("rate_limit_info") or {}
+            row = {k: info.get(k) for k in ("status", "rateLimitType", "utilization", "resetsAt", "overageStatus", "isUsingOverage")}
+            if not rate_events or rate_events[-1] != row:
+                rate_events.append(row)
         elif kind == "user":
             message = event.get("message") or {}
             for block in message.get("content") if isinstance(message.get("content"), list) else []:
+                if isinstance(block, dict) and block.get("type") == "text" and str(block.get("text") or "").startswith("Output token limit hit"):
+                    # Ответ упёрся в предел выхода; CLI сам просит модель продолжить новым запросом.
+                    limit_hits += 1
                 if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                     so_rejected += 1
                     content = block.get("content")
@@ -182,7 +192,8 @@ def parse_claude_stream(stdout: str) -> dict[str, Any]:
             "model_disclosed_by_transport": True,
             "structured_output_calls": so_calls, "structured_output_rejected": so_rejected,
             "tool_error_excerpts": tool_errors[:5], "synthetic_messages": synthetic[:5],
-            "truncated_requests": sum(1 for r in rows if r["stop_reason"] == "max_tokens"),
+            "truncated_requests": max(sum(1 for r in rows if r["stop_reason"] == "max_tokens"), limit_hits),
+            "output_limit_hits": limit_hits, "rate_limit_events": rate_events,
             "result": {k: result.get(k) for k in ("subtype", "is_error", "stop_reason", "num_turns", "duration_ms",
                                                    "duration_api_ms", "total_cost_usd", "usage", "modelUsage",
                                                    "permission_denials", "session_id")} if result else None}

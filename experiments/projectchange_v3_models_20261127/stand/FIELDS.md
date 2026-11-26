@@ -37,7 +37,8 @@
 | `source` | `scope` | Что это |
 |---|---|---|
 | `claude.assistant.message.usage` | `request` | один запрос к модели внутри сессии CLI, снимок на начало ответа: вход верен, **выход занижен** — для итогов не используется |
-| `claude.result.usage` → `iterations[]` | `request` | итоговый счётчик каждого запроса сессии; `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` — размер контекста этого запроса |
+| `claude.result.usage` → `iterations[]` | `request` | итоговый счётчик ПОСЛЕДНЕГО запроса сессии; `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` — размер контекста этого запроса. Для сессии из двух запросов первый получается вычитанием из итога сессии; при трёх и более ранние запросы по отдельности неизвестны (`earlier_requests_total`) |
+| `rate_limit_event` (в сыром потоке Claude) | снимок лимита подписки | доля недельного лимита подписки на момент ответа (`utilization`), статус; это общий расход учётной записи, а не расход вызова |
 | `claude.result.usage` | `cli_session_total` | итог сессии CLI = сумма её запросов |
 | `claude.result.modelUsage` | `cli_session_total_by_model` | тот же итог по моделям + `thinkingTokens`, `costUSD`, `contextWindow`, `maxOutputTokens` |
 | `codex.turn.completed.usage` | `cli_session_cumulative` | нарастающий итог сессии Codex CLI; отдельные запросы не видны |
@@ -63,7 +64,8 @@
 | `completed_without_answer` | сессия Codex завершена и расход списан, но итогового сообщения нет (пустой или обрезанный ответ) |
 | `requests_visible`, `requests[]` | число запросов к модели внутри сессии и их счётчики (Claude); у Codex **null** — транспорт не показывает |
 | `structured_output_calls`, `structured_output_rejected` | выдачи ответа по схеме и отклонённые CLI (исправление формата внутри сессии; Claude) |
-| `truncated_requests`, `stop_reason` | запросы, оборванные по пределу ответа (`max_tokens`) |
+| `truncated_requests`, `output_limit_hits`, `stop_reason` | запросы, упёршиеся в предел ответа: CLI Claude в этом случае сам просит модель продолжить новым запросом той же сессии (`output_limit_hits`) |
+| `subscription_seven_day_utilization`, `subscription_rate_limit_status` | последний снимок недельного лимита подписки Claude в потоке запуска (общий расход учётной записи) |
 | `context_compactions` | сжатия контекста клиентом Codex (ответ после сжатия движок отклоняет) |
 | `input_tokens`, `cached_input_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens` | расход сессии в единой форме; **null** — счётчика нет, причина в `usage_missing_reason` |
 | `usage_scope` | область действия исходного счётчика |
@@ -104,6 +106,8 @@
 | `failed_calls_input_tokens`, `failed_calls_output_tokens` | расход неуспешных обращений (входит в общий) |
 | `cost_usd_cli_estimate` | сумма расчётной стоимости из квитанций Claude; у Codex пусто |
 | `peak_inflight_calls` | фактический максимум одновременных обращений |
+| `truncated_requests`, `structured_output_rejected` | запросы, упёршиеся в предел ответа; выдачи по схеме, отклонённые CLI |
+| `claude_seven_day_utilization_min`, `_max` | доля недельного лимита подписки Claude по снимкам из потоков запусков прогона (общий расход учётной записи, включая всё, что шло на ней одновременно) |
 
 Пустая ячейка в CSV — значение не раскрыто транспортом (null), а не ноль.
 
@@ -117,6 +121,7 @@ A — обращения без запуска CLI (отказ до запуск
 ## Чего в журналах нет
 
 Время первого токена; фактическая модель Codex; токены изображений отдельной категорией; списания по подписке (ни одна
-из подписок их не сообщает — есть только снимок процента недельного лимита Claude, который хранит сам CLI, в событиях
-`process_start` / `process_end`); расход оценщика и подготовки эксперимента (агенты-разметчики и координирующая сессия
+из подписок их не сообщает — есть только доля недельного лимита Claude: её снимок на момент каждого ответа приходит в
+потоке запуска (`subscription_seven_day_utilization`, в `runs.csv` — минимум и максимум за прогон), а снимок, который
+хранит сам CLI, записан в событиях `process_start` / `process_end`; у Codex такого показателя нет); расход оценщика и подготовки эксперимента (агенты-разметчики и координирующая сессия
 работают вне стенда — их учёт в `scoring/EVALUATOR_COST.md`).

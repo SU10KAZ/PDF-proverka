@@ -76,6 +76,8 @@ def check(kit: Path, data: dict) -> dict:
                 report["problems"].append(f"C: у запуска {attempt['attempt_id']} нет ни счётчика, ни причины")
         if attempt["transport"] == "claude_cli_stream_json" and attempt["input_tokens"] is not None and attempt.get("requests"):
             known = [r for r in attempt["requests"] if r.get("context_tokens") is not None]
+            if len(known) != len(attempt["requests"]):
+                continue            # счётчики ранних запросов CLI не сообщает — сверять нечего, см. earlier_requests_total
             total = sum(r["context_tokens"] for r in known)
             out = sum(int(r.get("output_tokens") or 0) for r in known)
             if total != attempt["input_tokens"] or out != attempt["output_tokens"]:
