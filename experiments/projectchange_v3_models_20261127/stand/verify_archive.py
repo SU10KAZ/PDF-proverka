@@ -1,0 +1,137 @@
+"""Проверка архива: распаковка в чистую папку, контрольные суммы, пересчёт без обращения к моделям.
+
+Запуск (репозиторий не нужен, достаточно Python с пакетами стенда):
+  python verify_archive.py --archive <PCV3_models_20261127.zip> --work <пустая или несуществующая папка>
+
+Что делается:
+  1. архив распаковывается, каждая запись сверяется с SHA256SUMS; ``restore.py`` раскладывает одинаковые файлы;
+  2. журналы пересобираются из сырых потоков (``normalize.py`` → ``logs_recomputed/``) и сравниваются с ``logs/`` побайтно;
+  3. повторяется сверка (``reconcile.py``) и все расчёты оценки: ``score.py report`` по каждой серии с разметкой,
+     ``score_verifier.py``, ``score_consolidator.py``, ``analyze_e2e.py``, ``miner_validation_detail.py``;
+  4. файлы комплекта до и после пересчёта сравниваются по контрольным суммам — изменений быть не должно;
+  5. пересчёт под другой эталон: оценка серии Miner пересчитывается с изменённой копией разметки (одна единица
+     переведена в класс «СПОРНО») — итог обязан измениться, модели при этом не вызываются.
+
+Исполняемые файлы CLI моделей на время проверки подменены на ``/bin/false``, а из PATH убраны все каталоги, кроме
+системных: любой вызов модели завершился бы ошибкой.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+NAME = "PCV3_models_20261127"
+LOG_FILES = ("runs.csv", "stages.csv", "calls.jsonl", "attempts.jsonl", "usage_raw.jsonl")
+
+
+def sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def tree(root: Path, skip: tuple[str, ...]) -> dict[str, str]:
+    return {str(p.relative_to(root)): sha(p) for p in sorted(root.rglob("*"))
+            if p.is_file() and p.relative_to(root).parts[0] not in skip and "__pycache__" not in p.parts}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--archive", required=True)
+    ap.add_argument("--work", required=True)
+    args = ap.parse_args()
+    work = Path(args.work).resolve()
+    if work.exists() and any(work.iterdir()):
+        raise SystemExit(f"папка {work} не пуста")
+    work.mkdir(parents=True, exist_ok=True)
+    report: dict = {"archive": str(Path(args.archive).resolve()), "archive_sha256": sha(Path(args.archive)), "steps": []}
+
+    def step(name: str, ok: bool, **detail) -> None:
+        report["steps"].append({"step": name, "ok": bool(ok), **detail})
+        print(("ПРОЙДЕНО  " if ok else "ОТКАЗ     ") + name + (f"  {json.dumps(detail, ensure_ascii=False)[:300]}" if detail else ""))
+
+    with zipfile.ZipFile(args.archive) as zf:
+        zf.extractall(work)
+    root = work / NAME
+    sums = [line.split("  ", 1) for line in (root / "SHA256SUMS").read_text(encoding="utf-8").splitlines() if line.strip()]
+    bad = [rel for digest, rel in sums if not (root / rel).is_file() or sha(root / rel) != digest]
+    listed = {rel for _, rel in sums}
+    extra = sorted(set(tree(root, ())) - listed - {"MANIFEST.json", "SHA256SUMS"})
+    step("контрольные суммы всех файлов архива совпали", not bad and not extra, files=len(sums), mismatched=bad[:5], unlisted=extra[:5])
+
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
+           "PCV3_MODELS_KIT": str(root), "PYTHONPATH": f"{root / 'code' / 'snapshot'}{os.pathsep}{root / 'code' / 'stand'}",
+           "PCV3_MODELS_CLAUDE_BIN": "/bin/false", "PCV3_MODELS_CODEX_BIN": "/bin/false"}
+    (work / "home").mkdir()
+    stand = root / "code" / "stand"
+
+    def run(name: str, argv: list[str], cwd: Path, extra_env: dict | None = None, expect: int = 0) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, *argv], cwd=cwd, env={**env, **(extra_env or {})}, capture_output=True, text=True)
+        step(name, proc.returncode == expect, exit_code=proc.returncode, **({"stderr": proc.stderr[-400:]} if proc.returncode != expect else {}))
+        return proc
+
+    run("восстановление одинаковых файлов (restore.py)", ["restore.py"], root)
+    before = tree(root, ("logs_recomputed", "code"))
+
+    run("журналы пересобраны из сырых потоков (normalize.py)", [str(stand / "normalize.py"), "--kit", str(root), "--out", "logs_recomputed"], root)
+    differ = [name for name in LOG_FILES if not (root / "logs_recomputed" / name).exists()
+              or sha(root / "logs_recomputed" / name) != sha(root / "logs" / name)]
+    step("пересобранные журналы побайтно равны журналам комплекта", not differ, files=list(LOG_FILES), differ=differ)
+    run("сверка журналов (reconcile.py)", [str(stand / "reconcile.py"), "--kit", str(root), "--logs", "logs_recomputed"], root)
+    same = (root / "logs" / "RECONCILIATION.json").exists() and \
+        sha(root / "logs_recomputed" / "RECONCILIATION.json") == sha(root / "logs" / "RECONCILIATION.json")
+    step("итог сверки совпал с итогом комплекта", same)
+
+    scoring = root / "scoring"
+    series = sorted(p.name[len("adjudication_"):-len(".json")] for p in scoring.glob("adjudication_*.json")
+                    if (scoring / "series" / p.name[len("adjudication_"):-len(".json")]).is_dir())
+    for name in series:
+        run(f"оценка серии {name} (score.py report)", ["score.py", "report", f"series/{name}"], scoring)
+    for name in sorted(p.name[len("verifier_"):-len("_scores.json")] for p in scoring.glob("verifier_*_scores.json")):
+        run(f"оценка проверки, серия {name} (score_verifier.py)", [str(stand / "score_verifier.py"), "--series", name], root)
+    if (scoring / "consolidator_scores.json").exists():
+        run("оценка сведения (score_consolidator.py)", [str(stand / "score_consolidator.py")], root)
+    if (root / "e2e" / "E2E_FACTS.json").exists():
+        run("факты сквозных прогонов (analyze_e2e.py)", [str(stand / "analyze_e2e.py")], root)
+    if (root / "miner" / "VALIDATION_DETAIL.json").exists():
+        run("проверка прослеживаемости Miner по карточкам", [str(stand / "miner_validation_detail.py")], root)
+    after = tree(root, ("logs_recomputed", "code"))
+    changed = sorted(k for k in after if before.get(k) != after[k])
+    removed = sorted(k for k in before if k not in after)
+    step("пересчёт не изменил ни одного файла комплекта", not changed and not removed, files=len(after), changed=changed[:10], removed=removed[:10])
+
+    # Пересчёт под другой эталон: копия папки оценки, в копии разметки одна единица класса «ИЗМЕНЕНИЕ» переведена в «СПОРНО».
+    if "miner_G1" in series:
+        demo = work / "newgold_demo"
+        shutil.copytree(scoring, demo, ignore=shutil.ignore_patterns("blind", "blind_keys", "__pycache__"))
+        markup = json.loads((demo / "gold" / "markup_preliminary.json").read_text(encoding="utf-8"))
+        moved = None
+        for candidate in markup["candidates"]:
+            klass = next((k for k in ("class", "klass", "category") if candidate.get(k) == "ИЗМЕНЕНИЕ"), None)
+            if klass:
+                candidate[klass], moved = "СПОРНО", candidate.get("id") or candidate.get("candidate_id")
+                break
+        (demo / "markup_changed.json").write_text(json.dumps(markup, ensure_ascii=False, indent=1), encoding="utf-8")
+        old = sha(demo / "scores_miner_G1.json")
+        run("оценка серии Miner с изменённой разметкой (PCV3_MARKUP)", ["score.py", "report", "series/miner_G1"], demo,
+            {"PCV3_MARKUP": str(demo / "markup_changed.json")})
+        step("итог оценки изменился вслед за разметкой, модели не вызывались",
+             moved is not None and sha(demo / "scores_miner_G1.json") != old, unit_moved=moved)
+
+    report["ok"] = all(s["ok"] for s in report["steps"])
+    (work / "VERIFY_REPORT.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"итог: {sum(s['ok'] for s in report['steps'])} из {len(report['steps'])}; отчёт: {work / 'VERIFY_REPORT.json'}")
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
