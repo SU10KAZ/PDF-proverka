@@ -128,7 +128,7 @@ def main() -> None:
     subprocess.run(["tar", "-x", "-C", str(code / "stand"), f"--strip-components={len(Path(STAND_REL).parts)}"], input=tar, check=True)
     tar = subprocess.run(["git", "-C", str(REPO), "archive", head, *SNAPSHOT], capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(code / "snapshot")], input=tar, check=True)
-    subprocess.run(["git", "-C", str(REPO), "bundle", "create", str(code / "models.bundle"), f"{A1_HEAD}..{head}"],
+    subprocess.run(["git", "-C", str(REPO), "bundle", "create", str(code / "models.bundle"), f"{A1_HEAD}..HEAD"],
                    check=True, capture_output=True)
     (code / "patches").mkdir()
     subprocess.run(["git", "-C", str(REPO), "format-patch", "-q", "-o", str(code / "patches"), f"{A1_HEAD}..{head}"], check=True)
