@@ -1,6 +1,6 @@
 """Метки обезличенных ответов → файл меток серии для единого счёта (0 обращений к моделям).
 
-Оценщик работает с папкой scoring/blind/<набор>/answers и не видит KEY_DO_NOT_SHARE.json. Его метки —
+Оценщик работает с папкой scoring/blind/<набор>/answers; ключ соответствия лежит отдельно — scoring/blind_keys/<набор>.json. Его метки —
 scoring/blind/<набор>/labels/answer_<код>.labels.json (формат — scoring/RULES.md). Этот скрипт проверяет метки
 (каждая карточка размечена, метки и идентификаторы разметки существуют) и раскладывает их по вызовам серии.
 
@@ -24,7 +24,8 @@ def main() -> None:
     args = ap.parse_args()
     scoring = common.kit() / "scoring"
     base = scoring / "blind" / args.blind_set
-    key = common.read_json(base / "KEY_DO_NOT_SHARE.json")
+    # Ключ соответствия хранится отдельно от папки, которую получает оценщик.
+    key = common.read_json(scoring / "blind_keys" / f"{args.blind_set}.json")
     markup = common.read_json(scoring / "gold" / "markup_preliminary.json")
     claims = {c["claim_id"] for cand in markup["candidates"] for c in cand["claims"]}
     units = {cand["id"] for cand in markup["candidates"]}
