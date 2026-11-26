@@ -369,8 +369,9 @@ def normalize_legible_evidence(answer: dict[str, Any], pages_by_key: dict[tuple[
     does it in every such card), and a model may cite the text layer as if it were a block.  Neither is
     an error of reading, so neither may cost a rejected answer:
 
-    * a tile named in ``crop_ref`` is kept in ``evidence_role`` («[фрагмент tile_…]») and ``crop_ref``
-      becomes the crop of the cited block, as the source package defines it;
+    * a tile named in ``crop_ref`` — or cited by its frame in ``bbox`` — is kept in ``evidence_role``
+      («[фрагмент tile_…]»); ``crop_ref`` and ``bbox`` become those of the cited block, as the source
+      package defines it;
     * evidence cited as the text layer goes to the block that contains the quoted line — else to the
       largest graphic block of the page — and its role says «[текстовый слой PDF]».
     The quoted fragment is never edited and the shape of an evidence item stays that of the Miner schema.
@@ -411,16 +412,32 @@ def normalize_legible_evidence(answer: dict[str, Any], pages_by_key: dict[tuple[
                     item["evidence_role"] = _with_mark(item.get("evidence_role"), LAYER_MARK)
                     continue
                 block = next((b for b in blocks if b.get("block_id") == item.get("block_id")), None)
+                if block is None:
+                    continue
+                tiles = record.get("legible_tiles") or []
                 named = Path(str(item.get("crop_ref") or "")).name
-                tile = next((t for t in record.get("legible_tiles") or [] if t["name"] == named), None) if named else None
-                if block is None or tile is None:
+                tile = next((t for t in tiles if t["name"] == named), None) if named else None
+                kind = "TILE_NAMED_AS_CROP"
+                if tile is None and item.get("bbox") != block.get("bbox"):
+                    # Measured on gpt-6.1-sol: the place of the evidence is given as the frame of the tile.
+                    tile = next((t for t in tiles if _same_box(t.get("bbox"), item.get("bbox"))), None)
+                    kind = "TILE_FRAME_AS_BBOX"
+                if tile is None:
                     continue
                 expected = (block.get("graphic_crop_ref") or "") if block.get("modality") == "GRAPHIC" else ""
-                changes.append({"owner": owner.get(id_key), "kind": "TILE_NAMED_AS_CROP", "block": block["block_id"],
-                                "tile": tile["name"]})
+                changes.append({"owner": owner.get(id_key), "kind": kind, "block": block["block_id"],
+                                "tile": tile["name"], "cited_bbox": item.get("bbox")})
                 item["evidence_role"] = _with_mark(item.get("evidence_role"), f"[фрагмент {Path(tile['name']).stem}]")
                 item["crop_ref"] = expected
+                item["bbox"] = list(block["bbox"])           # the tile stays named in the role; the place is the block
     return answer, changes
+
+
+def _same_box(a: Any, b: Any, tolerance: float = 0.002) -> bool:
+    try:
+        return len(a) == 4 and len(b) == 4 and all(abs(float(x) - float(y)) <= tolerance for x, y in zip(a, b))
+    except (TypeError, ValueError):
+        return False
 
 
 LAYER_MARK = "[текстовый слой PDF]"

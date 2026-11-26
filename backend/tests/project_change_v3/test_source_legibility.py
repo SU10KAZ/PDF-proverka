@@ -152,6 +152,28 @@ def test_evidence_read_on_a_tile_or_in_the_layer_is_bound_to_the_source_block(tm
                             "evidence_role"}                               # форма доказательства — как в схеме Miner
 
 
+def test_evidence_placed_by_the_frame_of_a_tile_is_bound_to_the_block(tmp_path):
+    # Измерено на gpt-6.1-sol (автоматическая упаковка, прежний промпт): местом доказательства указана рамка фрагмента.
+    page = _sheet(tmp_path)
+    record = _record()
+    sl.prepare_page(page, "NEW", 7, record, tmp_path / "p007", sl.Policy())
+    tile, other = record["legible_tiles"][1], record["legible_tiles"][2]
+    answer = {"projectchanges": [{"projectchange_id": "PC-1", "evidence_items": [
+        {"side": "NEW", "physical_page": 7, "block_id": "g1", "block_type": "GRAPHIC", "bbox": list(tile["bbox"]),
+         "crop_ref": tile["name"], "relevant_fragment": "QF5 16A", "evidence_role": "Рамка и имя фрагмента"},
+        {"side": "NEW", "physical_page": 7, "block_id": "g1", "block_type": "GRAPHIC", "bbox": list(other["bbox"]),
+         "crop_ref": "g1.png", "relevant_fragment": "QF6 25A", "evidence_role": "Рамка фрагмента, кадр блока"},
+        {"side": "NEW", "physical_page": 7, "block_id": "g1", "block_type": "GRAPHIC", "bbox": [0.11, 0.12, 0.13, 0.14],
+         "crop_ref": "g1.png", "relevant_fragment": "QF7", "evidence_role": "Произвольная рамка"}]}], "unresolved_hints": []}
+    fixed, changes = sl.normalize_legible_evidence(answer, {("NEW", 7): record})
+    named, framed, arbitrary = fixed["projectchanges"][0]["evidence_items"]
+    assert named["bbox"] == GRAPHIC["bbox"] and named["crop_ref"] == "g1.png"
+    assert framed["bbox"] == GRAPHIC["bbox"] and f"[фрагмент {other['name'][:-4]}]" in framed["evidence_role"]
+    assert arbitrary["bbox"] == [0.11, 0.12, 0.13, 0.14]                  # рамка не от фрагмента — не трогается
+    assert [c["kind"] for c in changes] == ["TILE_NAMED_AS_CROP", "TILE_FRAME_AS_BBOX"]
+    assert changes[0]["cited_bbox"] == list(tile["bbox"])                  # исходная рамка сохранена в журнале привязок
+
+
 def test_verifier_gets_the_tiles_and_the_layer_once_per_batch_within_the_budget(tmp_path):
     page = _sheet(tmp_path)
     record = _record()
