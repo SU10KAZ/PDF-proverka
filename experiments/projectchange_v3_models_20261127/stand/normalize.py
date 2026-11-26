@@ -177,12 +177,27 @@ def build(kit: Path) -> dict:
                    "stderr_file": f"{journal['dir']}/{launch['stderr_file']}" if launch.get("stderr_file") else None,
                    **usage, "source": launch["_source"]}
             if stream.get("transport") == "claude_cli_stream_json":
-                row["requests"] = [{"request_index": i, "message_id": r.get("message_id"), "model": r.get("model"),
-                                    "stop_reason": r.get("stop_reason"), "usage_raw": r.get("usage"),
-                                    "context_tokens": (sum(int((r.get("usage") or {}).get(k) or 0) for k in (
-                                        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-                                        if r.get("usage") else None)}
-                                   for i, r in enumerate(stream.get("requests") or [], start=1)]
+                # Запросы внутри сессии. Итоговый счётчик каждого запроса CLI отдаёт в result.usage.iterations; счётчик в
+                # событии assistant — снимок на начало ответа (выход в нём занижен), он берётся, только если iterations нет.
+                context = lambda u: (sum(int((u or {}).get(k) or 0) for k in (  # noqa: E731
+                    "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")) if u else None)
+                messages = stream.get("requests") or []
+                iterations = [it for it in ((stream.get("result") or {}).get("usage") or {}).get("iterations") or []
+                              if isinstance(it, dict) and it.get("type", "message") == "message"]
+                if iterations:
+                    row["requests"] = [{"request_index": i, "message_id": (messages[i - 1].get("message_id") if i <= len(messages) else None),
+                                        "model": (messages[i - 1].get("model") if i <= len(messages) else None),
+                                        "stop_reason": (messages[i - 1].get("stop_reason") if i <= len(messages) else None),
+                                        "usage_raw": it, "usage_source": "result.usage.iterations", "context_tokens": context(it),
+                                        "output_tokens": int(it.get("output_tokens") or 0)}
+                                       for i, it in enumerate(iterations, start=1)]
+                else:
+                    row["requests"] = [{"request_index": i, "message_id": r.get("message_id"), "model": r.get("model"),
+                                        "stop_reason": r.get("stop_reason"), "usage_raw": r.get("usage"),
+                                        "usage_source": "assistant.message.usage", "context_tokens": context(r.get("usage")),
+                                        "output_tokens": int((r.get("usage") or {}).get("output_tokens") or 0) if r.get("usage") else None}
+                                       for i, r in enumerate(messages, start=1)]
+                row["requests_visible"] = len(row["requests"]) or stream.get("requests_visible")
             out_attempts.append(row)
         for raw in journal["usage_raw"]:
             out_usage.append({k: v for k, v in raw.items() if not k.startswith("_")} | {"journal": journal["dir"], "source_line": raw["_source"]})

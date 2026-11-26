@@ -77,7 +77,7 @@ def check(kit: Path, data: dict) -> dict:
         if attempt["transport"] == "claude_cli_stream_json" and attempt["input_tokens"] is not None and attempt.get("requests"):
             known = [r for r in attempt["requests"] if r.get("context_tokens") is not None]
             total = sum(r["context_tokens"] for r in known)
-            out = sum(int((r.get("usage_raw") or {}).get("output_tokens") or 0) for r in known)
+            out = sum(int(r.get("output_tokens") or 0) for r in known)
             if total != attempt["input_tokens"] or out != attempt["output_tokens"]:
                 report["F_claude_request_sum_mismatch"].append({
                     "attempt": attempt["attempt_id"], "requests": len(attempt["requests"]),

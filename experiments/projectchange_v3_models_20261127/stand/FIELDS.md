@@ -36,7 +36,8 @@
 
 | `source` | `scope` | Что это |
 |---|---|---|
-| `claude.assistant.message.usage` | `request` | один запрос к модели внутри сессии CLI; `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` — размер контекста этого запроса |
+| `claude.assistant.message.usage` | `request` | один запрос к модели внутри сессии CLI, снимок на начало ответа: вход верен, **выход занижен** — для итогов не используется |
+| `claude.result.usage` → `iterations[]` | `request` | итоговый счётчик каждого запроса сессии; `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` — размер контекста этого запроса |
 | `claude.result.usage` | `cli_session_total` | итог сессии CLI = сумма её запросов |
 | `claude.result.modelUsage` | `cli_session_total_by_model` | тот же итог по моделям + `thinkingTokens`, `costUSD`, `contextWindow`, `maxOutputTokens` |
 | `codex.turn.completed.usage` | `cli_session_cumulative` | нарастающий итог сессии Codex CLI; отдельные запросы не видны |
