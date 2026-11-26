@@ -47,6 +47,9 @@ class Policy:
     target_font_px: float = 12.0      # main font height on a tile
     min_font_px: float = 9.0          # below it on the best existing image the page needs tiles
     assumed_font_pt: float = 7.0      # sheet without a text layer: typical drawing lettering (2.5 mm)
+    min_plausible_font_pt: float = 2.0  # smaller lettering is not meant to be read (hatch marks, hidden text)
+    max_tile_px_per_pt: float = 4.0   # 288 dpi: a finer scale reads nothing new and multiplies the tiles
+    max_tiles_per_page: int = 48      # above it the scale is reduced and the limit is reported
     tile_max_px: int = 1568
     overlap_px: int = 150
     min_layer_words: int = 30
@@ -62,6 +65,9 @@ _ENV_FIELDS = {
     "target_font_px": ("PROJECT_COMPARISON_V3_LEGIBLE_TARGET_FONT_PX", float),
     "min_font_px": ("PROJECT_COMPARISON_V3_LEGIBLE_MIN_FONT_PX", float),
     "assumed_font_pt": ("PROJECT_COMPARISON_V3_LEGIBLE_ASSUMED_FONT_PT", float),
+    "min_plausible_font_pt": ("PROJECT_COMPARISON_V3_LEGIBLE_MIN_PLAUSIBLE_FONT_PT", float),
+    "max_tile_px_per_pt": ("PROJECT_COMPARISON_V3_LEGIBLE_MAX_TILE_PX_PER_PT", float),
+    "max_tiles_per_page": ("PROJECT_COMPARISON_V3_LEGIBLE_MAX_TILES_PER_PAGE", int),
     "tile_max_px": ("PROJECT_COMPARISON_V3_LEGIBLE_TILE_MAX_PX", int),
     "overlap_px": ("PROJECT_COMPARISON_V3_LEGIBLE_OVERLAP_PX", int),
     "layer": ("PROJECT_COMPARISON_V3_LEGIBLE_LAYER", str),
@@ -80,7 +86,8 @@ def policy() -> Policy:
     if result.layer not in {"bbox", "center", "text"}:
         raise ValueError("PROJECT_COMPARISON_V3_LEGIBLE_LAYER must be bbox, center or text")
     if not (0 < result.min_font_px <= result.target_font_px and result.tile_max_px > 2 * result.overlap_px >= 0
-            and result.start_level in LEVEL_NAMES):
+            and result.start_level in LEVEL_NAMES and result.min_plausible_font_pt > 0
+            and result.max_tile_px_per_pt > 0 and result.max_tiles_per_page >= 1):
         raise ValueError("invalid legible-source policy")
     return result
 
@@ -104,14 +111,47 @@ def _layer_lines(page: Any) -> list[tuple[tuple[float, float, float, float], str
     return lines
 
 
-def dominant_font_pt(page: Any) -> float | None:
+def dominant_font_pt(page: Any, min_plausible: float = 0.0) -> float | None:
+    """The font size most of the lettering is set in; lettering below ``min_plausible`` is not counted.
+
+    Measured on a real sheet (object 272, drainage volume): 1 152 characters of 0.1 pt marks inside a
+    hatch outnumbered the 7–9 pt lettering of the drawing, and the scale chosen for them asked for
+    tens of thousands of tiles per sheet.
+    """
     sizes: dict[float, int] = {}
     for block in page.get_text("dict")["blocks"]:
         for line in block.get("lines", []):
             for span in line["spans"]:
                 size = round(span["size"], 1)
-                sizes[size] = sizes.get(size, 0) + len(span["text"].strip())
+                if size >= min_plausible:
+                    sizes[size] = sizes.get(size, 0) + len(span["text"].strip())
     return max(sizes, key=sizes.get) if sizes else None
+
+
+def tile_grid(total_px: float, pol: Policy) -> tuple[int, float]:
+    """Number of tiles along one side and the size of a tile, with the overlap."""
+    if total_px <= pol.tile_max_px:
+        return 1, total_px
+    count = -(-int(total_px - pol.overlap_px) // (pol.tile_max_px - pol.overlap_px))
+    return count, (total_px + (count - 1) * pol.overlap_px) / count
+
+
+def bounded_tile_scale(width_pt: float, height_pt: float, scale: float, pol: Policy) -> tuple[float, str | None]:
+    """The scale of the tiles within the limits of the policy, and which limit was applied (if any)."""
+    limit = None
+    if scale > pol.max_tile_px_per_pt:
+        scale, limit = pol.max_tile_px_per_pt, "MAX_TILE_PX_PER_PT"
+
+    def count(value: float) -> int:
+        return tile_grid(width_pt * value, pol)[0] * tile_grid(height_pt * value, pol)[0]
+
+    for _ in range(60):
+        tiles = count(scale)
+        if tiles <= pol.max_tiles_per_page:
+            break
+        scale = round(scale * max(0.5, (pol.max_tiles_per_page / tiles) ** 0.5 * 0.98), 3)
+        limit = "MAX_TILES_PER_PAGE"
+    return scale, limit
 
 
 def text_layer_id(side: str, page_no: int) -> str:
@@ -175,19 +215,25 @@ def assess(page: Any, blocks: list[dict[str, Any]], has_layer: bool, pol: Policy
             bh = (block["bbox"][3] - block["bbox"][1]) * height
             if bw * bh >= 0.3 * width * height:          # a crop of a large graphic block (package rule)
                 best = max(best, min(1800 / max(bw, bh), 3.0))
-    font = (dominant_font_pt(page) if has_layer else None) or pol.assumed_font_pt
+    measured = dominant_font_pt(page, pol.min_plausible_font_pt) if has_layer else None
+    font = measured or pol.assumed_font_pt
     scale = round(pol.target_font_px / font, 2)
     native = None if has_layer else scan_resolution(page)
     limited = native is not None and native < scale
+    wanted = round(min(scale, native), 2) if limited else scale
+    bounded, limit = bounded_tile_scale(width, height, wanted, pol)
     return {
         "version": LEGIBILITY_VERSION, "text_layer": "PRESENT" if has_layer else "ABSENT",
-        "font_pt": font, "font_source": "TEXT_LAYER" if has_layer else "ASSUMED",
+        "font_pt": font, "font_source": "TEXT_LAYER" if measured else "ASSUMED",
         "best_existing_px_per_pt": round(best, 3), "font_px_existing": round(font * best, 1),
         "needs_tiles": font * best < pol.min_font_px,
-        "tile_px_per_pt": round(min(scale, native), 2) if limited else scale,
+        "tile_px_per_pt": bounded,
         # A scan cannot be read better than it was scanned: the limit is reported, never hidden.
         **({"scan_native_px_per_pt": round(native, 2), "limited_by_scan_resolution": limited}
            if native is not None else {}),
+        # So is a limit of the policy: the lettering on the tiles is then smaller than the target.
+        **({"tile_scale_limited_by": limit, "tile_px_per_pt_wanted": wanted,
+            "font_px_on_tile": round(font * bounded, 1)} if limit else {}),
     }
 
 
@@ -199,14 +245,10 @@ def render_tiles(page: Any, side: str, page_no: int, blocks: list[dict[str, Any]
     width_pt, height_pt = page.rect.width, page.rect.height
     width_px, height_px = width_pt * scale, height_pt * scale
 
-    def grid(total: float) -> tuple[int, float]:
-        if total <= pol.tile_max_px:
-            return 1, total
-        count = -(-int(total - pol.overlap_px) // (pol.tile_max_px - pol.overlap_px))
-        return count, (total + (count - 1) * pol.overlap_px) / count
-
-    cols, tile_w = grid(width_px)
-    rows, tile_h = grid(height_px)
+    cols, tile_w = tile_grid(width_px, pol)
+    rows, tile_h = tile_grid(height_px, pol)
+    if cols * rows > pol.max_tiles_per_page:
+        raise ValueError(f"tile grid {rows}x{cols} exceeds the limit of the policy ({pol.max_tiles_per_page})")
     graphic = [b for b in blocks if b.get("modality") == "GRAPHIC"]
     out_dir.mkdir(parents=True, exist_ok=True)
     result = []

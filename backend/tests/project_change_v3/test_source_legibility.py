@@ -152,6 +152,51 @@ def test_evidence_read_on_a_tile_or_in_the_layer_is_bound_to_the_source_block(tm
                             "evidence_role"}                               # форма доказательства — как в схеме Miner
 
 
+def test_microscopic_marks_do_not_set_the_scale_and_the_tiles_are_bounded(tmp_path):
+    # Измерено на реальном листе (объект 272): 1 152 символа меток 0,1 pt в штриховке перевешивали надписи 7–9 pt,
+    # масштаб выходил 120 px/pt — десятки тысяч фрагментов на лист, подготовка источников не завершалась.
+    doc = fitz.open()
+    page = doc.new_page(width=2384, height=1684)                           # лист A1
+    for i in range(40):
+        page.insert_text((60 + (i % 20) * 110, 80 + (i // 20) * 400), f"QF{i} 16A", fontsize=7)
+    for i in range(1200):
+        page.insert_text((500 + (i % 60) * 0.7, 900 + (i // 60) * 0.7), "К2", fontsize=0.1)
+    path = tmp_path / "marks.pdf"
+    doc.save(path)
+    page = fitz.open(path)[0]
+    assert sl.dominant_font_pt(page) == 0.1                                # прежняя оценка: преобладает микротекст
+    record = _record()
+    sl.prepare_page(page, "NEW", 7, record, tmp_path / "p007m", sl.Policy())
+    assessment = record["legibility"]
+    assert assessment["font_pt"] == 7.0 and assessment["font_source"] == "TEXT_LAYER"
+    assert assessment["tile_px_per_pt"] == pytest.approx(12 / 7, abs=0.01) and "tile_scale_limited_by" not in assessment
+    assert 4 <= len(record["legible_tiles"]) <= 12
+
+    # Лист, где весь текст мелкий по-настоящему: масштаб ограничен политикой, ограничение записано, а не скрыто.
+    doc = fitz.open()
+    small = doc.new_page(width=3370, height=2384)                          # лист A0
+    for i in range(60):
+        small.insert_text((60 + (i % 20) * 160, 80 + (i // 20) * 700), f"QF{i} 16A", fontsize=2.2)
+    path = tmp_path / "small.pdf"
+    doc.save(path)
+    small = fitz.open(path)[0]
+    record = _record()
+    sl.prepare_page(small, "NEW", 8, record, tmp_path / "p008s", sl.Policy())
+    assessment = record["legibility"]
+    assert assessment["font_pt"] == 2.2 and assessment["tile_px_per_pt_wanted"] == pytest.approx(5.45, abs=0.01)
+    assert assessment["tile_scale_limited_by"] == "MAX_TILES_PER_PAGE" and assessment["tile_px_per_pt"] < 4.0
+    assert len(record["legible_tiles"]) <= 48 and assessment["font_px_on_tile"] < 12
+    # Текст без единой правдоподобной надписи: размер берётся предполагаемый, источник оценки назван честно.
+    doc = fitz.open()
+    marks = doc.new_page(width=2384, height=1684)
+    for i in range(60):
+        marks.insert_text((500 + i * 0.7, 900), "К2", fontsize=0.1)
+    path = tmp_path / "only_marks.pdf"
+    doc.save(path)
+    assessment = sl.assess(fitz.open(path)[0], [], True, sl.Policy())
+    assert assessment["font_pt"] == 7.0 and assessment["font_source"] == "ASSUMED"
+
+
 def test_evidence_placed_by_the_frame_of_a_tile_is_bound_to_the_block(tmp_path):
     # Измерено на gpt-6.1-sol (автоматическая упаковка, прежний промпт): местом доказательства указана рамка фрагмента.
     page = _sheet(tmp_path)
