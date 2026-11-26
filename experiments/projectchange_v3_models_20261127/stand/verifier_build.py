@@ -91,9 +91,22 @@ def main() -> None:
         return row
 
     synthetic_source = None
+    source_cards: dict[str, dict] = {}        # карточки до применения проверки и вердикты прогона этапа 3 — для оценки
+    stage3_verdicts: dict[str, dict] = {}
     for label, wanted in BATCHES.items():
         run_dir, quality, result, stored, changes, pages = load_run(label)
         pair_id = result["pair_id"]
+        wanted_items = {w for row in stored["batches"] if row["batch_id"] in wanted for w in row["work_item_ids"]}
+        by_id = {c["projectchange_id"]: c for c in changes}
+        for work in quality["verification_work_items"]:
+            if work["work_item_id"] in wanted_items:
+                key = f"{label}::{work['work_item_id']}"
+                source_cards[f"{label}::{work['projectchange_id']}"] = by_id[work["projectchange_id"]]
+                stage3_verdicts[key] = {"projectchange_id": work["projectchange_id"], "parameter_ordinal": work["parameter_ordinal"],
+                                        "verdict": work.get("status"),
+                                        "old_value": (work.get("result") or {}).get("old_value"),
+                                        "new_value": (work.get("result") or {}).get("new_value"),
+                                        "explanation": (work.get("result") or {}).get("explanation")}
         clean = [{k: v for k, v in w.items() if k not in ("status", "result")} for w in quality["verification_work_items"]]
         rebuilt = build_verification_batches(work_items=clean, projectchanges=changes, page_records=pages, max_batches=None,
                                              legible=True, fits=lambda data, images: True)
@@ -175,6 +188,10 @@ def main() -> None:
                       "what_is_changed": "изображения стороны OLD размыты (GaussianBlur 14), structured_md и таблицы блока OLD пусты"})
         shutil.rmtree(blurred_dir, ignore_errors=True)
         print(json.dumps({"task": saved["task_batch"], "items": saved["items"], "images": saved["images"]}, ensure_ascii=False))
+    common.write_json(out / "SOURCE_CARDS.json", {"note": "карточки исходных прогонов до применения проверки (оценщику, не модели)",
+                                                  "cards": source_cards})
+    common.write_json(out / "STAGE3_VERDICTS.json", {"note": "вердикты gpt-6.1-sol в прогонах этапа 3 по тем же пунктам (модели не передаются)",
+                                                     "items": stage3_verdicts})
     common.write_json(out / "VERIFIER_TASKSET.json", manifest)
     print(json.dumps({"batches": len(manifest["batches"]), "items": sum(b["items"] for b in manifest["batches"]),
                       "all_match_source_input": all((b.get("matches_input_sent_in_source_run") or {}).get("text")
