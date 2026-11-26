@@ -103,6 +103,17 @@ def mandatory(stand: Path, summary: dict, run_dir: Path) -> dict:
             "failed": [name for name, c in cond.items() if not c["ok"]]}
 
 
+def running(stand: Path, label: str) -> bool:
+    """Задание очереди начато и не закончено (по журналу исполнения очередей)."""
+    started = ended = False
+    for path in (stand.parents[2] / "protocol").glob("EXECUTION_*.jsonl"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if f'"job_id": "e2e_{label}"' in line:
+                started = started or '"event": "start"' in line
+                ended = ended or '"event": "end"' in line or '"event": "interrupted"' in line
+    return started and not ended
+
+
 def facts_of(stand: Path, journal_calls: list[dict], stage_rows: list[dict], run_row: dict | None) -> dict:
     summary = load_json(stand / "collected" / "summary.json")
     meta = load_json(stand / "run_meta.json") or {}
@@ -110,7 +121,10 @@ def facts_of(stand: Path, journal_calls: list[dict], stage_rows: list[dict], run
     out = {"label": label, "set": (summary or {}).get("set") or meta.get("name"), "profile": (summary or {}).get("profile") or meta.get("profile"),
            "model_requested": meta.get("model_requested"), "repo_commit": meta.get("repo_commit"), "started": meta.get("started")}
     if not summary:
-        out.update({"status": "INTERRUPTED", "note": "итог прогона не собран: процесс прерван до завершения"})
+        if running(stand, label):
+            out.update({"status": "RUNNING", "note": "прогон выполняется"})
+        else:
+            out.update({"status": "INTERRUPTED", "note": "итог прогона не собран: процесс прерван до завершения"})
         return out
     runs = glob.glob(str(stand / "comparison/sessions/*/pairs/*/production/runs/*"))
     run_dir = Path(runs[0]) if runs else None
@@ -240,8 +254,9 @@ def main() -> None:
                   "| Прогон | Модель | Исход | Время до отчёта, мин | Обращений / запусков CLI | Неуспешных обращений | Вход, млн ток. | из них кэш | Выход, тыс. ток. | Расч. стоимость CLI, $ | Карточек Miner | После слияния и проверки | В отчёте | На ручной проверке | Подсказок | Сведение | Обязательные условия | Одна модель на всех стадиях |",
                   "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for r in subset:
-            if r.get("status") == "INTERRUPTED":
-                lines.append(f"| {r['label']} | {names.get(r['profile'], r['profile'])} | прерван | " + "— | " * 15)
+            if r.get("status") in ("INTERRUPTED", "RUNNING"):
+                state = "прерван" if r["status"] == "INTERRUPTED" else "выполняется"
+                lines.append(f"| {r['label']} | {names.get(r['profile'], r['profile'])} | {state} | " + "— | " * 15)
                 continue
             j = r.get("journal") or {}
             man = r.get("mandatory") or {}
@@ -257,7 +272,7 @@ def main() -> None:
         lines += ["", "### Медианы по моделям (в скобках — прогоны)", "",
                   "| Модель | Завершено | Время до отчёта, мин | Вход, млн ток. | Выход, тыс. ток. | В отчёте | На ручной проверке |", "|---|---|---|---|---|---|---|"]
         for profile in common.PROFILES:
-            rs = [r for r in subset if r["profile"] == profile and r.get("status") != "INTERRUPTED"]
+            rs = [r for r in subset if r["profile"] == profile and r.get("status") not in ("INTERRUPTED", "RUNNING")]
             if not rs:
                 continue
             done = [r for r in rs if r.get("reason_code") == "v3_completed"]
