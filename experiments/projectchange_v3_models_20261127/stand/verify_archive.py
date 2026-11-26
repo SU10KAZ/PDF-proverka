@@ -8,7 +8,8 @@
   2. журналы пересобираются из сырых потоков (``normalize.py`` → ``logs_recomputed/``) и сравниваются с ``logs/`` побайтно;
   3. повторяется сверка (``reconcile.py``) и все расчёты оценки: ``score.py report`` по каждой серии с разметкой,
      ``score_verifier.py``, ``score_consolidator.py``, ``analyze_e2e.py``, ``miner_validation_detail.py``;
-  4. файлы комплекта до и после пересчёта сравниваются по контрольным суммам — изменений быть не должно;
+  4. файлы комплекта до и после пересчёта сравниваются по содержимому — изменений быть не должно (JSON сравнивается
+     по разобранному значению: порядок ключей в части итогов score.py зависит от запуска, числа — нет);
   5. пересчёт под другой эталон: оценка серии Miner пересчитывается с изменённой копией разметки (одна единица
      переведена в класс «СПОРНО») — итог обязан измениться, модели при этом не вызываются.
 
@@ -39,8 +40,19 @@ def sha(path: Path) -> str:
     return h.hexdigest()
 
 
+def content(path: Path) -> str:
+    """Отпечаток содержимого: для JSON — по разобранному значению (порядок ключей объекта не важен), иначе побайтно."""
+    if path.suffix == ".json":
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return sha(path)
+
+
 def tree(root: Path, skip: tuple[str, ...]) -> dict[str, str]:
-    return {str(p.relative_to(root)): sha(p) for p in sorted(root.rglob("*"))
+    return {str(p.relative_to(root)): content(p) for p in sorted(root.rglob("*"))
             if p.is_file() and p.relative_to(root).parts[0] not in skip and "__pycache__" not in p.parts}
 
 
@@ -65,7 +77,7 @@ def main() -> int:
     sums = [line.split("  ", 1) for line in (root / "SHA256SUMS").read_text(encoding="utf-8").splitlines() if line.strip()]
     bad = [rel for digest, rel in sums if not (root / rel).is_file() or sha(root / rel) != digest]
     listed = {rel for _, rel in sums}
-    extra = sorted(set(tree(root, ())) - listed - {"MANIFEST.json", "SHA256SUMS"})
+    extra = sorted({str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()} - listed - {"MANIFEST.json", "SHA256SUMS"})
     step("контрольные суммы всех файлов архива совпали", not bad and not extra, files=len(sums), mismatched=bad[:5], unlisted=extra[:5])
 
     env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
@@ -88,7 +100,7 @@ def main() -> int:
     step("пересобранные журналы побайтно равны журналам комплекта", not differ, files=list(LOG_FILES), differ=differ)
     run("сверка журналов (reconcile.py)", [str(stand / "reconcile.py"), "--kit", str(root), "--logs", "logs_recomputed"], root)
     same = (root / "logs" / "RECONCILIATION.json").exists() and \
-        sha(root / "logs_recomputed" / "RECONCILIATION.json") == sha(root / "logs" / "RECONCILIATION.json")
+        content(root / "logs_recomputed" / "RECONCILIATION.json") == content(root / "logs" / "RECONCILIATION.json")
     step("итог сверки совпал с итогом комплекта", same)
 
     scoring = root / "scoring"
@@ -121,11 +133,11 @@ def main() -> int:
                 candidate[klass], moved = "СПОРНО", candidate.get("id") or candidate.get("candidate_id")
                 break
         (demo / "markup_changed.json").write_text(json.dumps(markup, ensure_ascii=False, indent=1), encoding="utf-8")
-        old = sha(demo / "scores_miner_G1.json")
+        old = content(demo / "scores_miner_G1.json")
         run("оценка серии Miner с изменённой разметкой (PCV3_MARKUP)", ["score.py", "report", "series/miner_G1"], demo,
             {"PCV3_MARKUP": str(demo / "markup_changed.json")})
         step("итог оценки изменился вслед за разметкой, модели не вызывались",
-             moved is not None and sha(demo / "scores_miner_G1.json") != old, unit_moved=moved)
+             moved is not None and content(demo / "scores_miner_G1.json") != old, unit_moved=moved)
 
     report["ok"] = all(s["ok"] for s in report["steps"])
     (work / "VERIFY_REPORT.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
