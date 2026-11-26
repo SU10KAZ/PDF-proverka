@@ -23,6 +23,7 @@ from .contracts import (
     ENGINE_NAME, ENGINE_VERSION, INPUT_CONTRACT, INPUT_SCHEMA_SHA256, MAX_CLUSTER_CARDS, MODE_CLUSTER,
     MODE_SINGLETON_REVIEW, RUNTIME_CONTRACT, STAGE, sha256_json,
 )
+from . import verification_gate
 from .identity import CardEntry, HintEntry, HintTable, card_table
 from .payload import ClusterInput, PayloadError, build_payload, guard, location_registry
 from .prefilter import PARAMS as PREFILTER_PARAMS
@@ -84,6 +85,9 @@ class PreparedRun:
     prompt: str = CONSOLIDATOR_PROMPT
     prompt_sha256: str = CONSOLIDATOR_PROMPT_SHA256
     attached: dict[str, list[HintEntry]] = field(default_factory=dict)
+    # 1.2.0: source cards with verified revisions (empty/False for a source run without them).
+    verification_inputs: bool = False
+    held_by_verification: list[str] = field(default_factory=list)
 
     @property
     def ready_calls(self) -> list[PlannedCall]:
@@ -91,9 +95,13 @@ class PreparedRun:
 
     def contracts(self) -> dict[str, Any]:
         return {"engine": ENGINE_NAME, "engine_version": ENGINE_VERSION, "runtime_contract": RUNTIME_CONTRACT,
-                "input_contract": INPUT_CONTRACT, "input_schema_sha256": INPUT_SCHEMA_SHA256,
+                "input_contract": INPUT_CONTRACT,
+                "input_schema_sha256": (verification_gate.input_schema_sha256(True) if self.verification_inputs
+                                        else INPUT_SCHEMA_SHA256),
                 "decision_contract": DECISION_CONTRACT, "decision_schema_sha256": DECISION_SCHEMA_SHA256,
-                "prompt_sha256": self.prompt_sha256, "prefilter": PREFILTER_PARAMS, "stage": STAGE}
+                "prompt_sha256": self.prompt_sha256, "prefilter": PREFILTER_PARAMS, "stage": STAGE,
+                **({"verification_inputs": True, "held_by_verification": list(self.held_by_verification)}
+                   if self.verification_inputs else {})}
 
     def input_freeze(self) -> dict[str, Any]:
         """Everything the model will see, hashed, before the first call."""
@@ -140,7 +148,13 @@ def prepare(bundle: SourceBundle, *, prompt: str = CONSOLIDATOR_PROMPT) -> Prepa
     """Canonical identities → prefilter → one frozen payload per call (0 model calls)."""
     cards = card_table(bundle.result)
     hints = bundle.hint_table()
-    ordered = sorted(cards.values(), key=lambda c: c.ordinal)
+    every = sorted(cards.values(), key=lambda c: c.ordinal)
+    verification_inputs = verification_gate.has_revisions(c.card for c in every)
+    # Cards the verification did not confirm stay out of every model call (and out of every merge).
+    held = [c.card_id for c in every if not verification_gate.publishable(c.card)]
+    ordered = [c for c in every if c.card_id not in set(held)]
+    if verification_inputs and prompt == CONSOLIDATOR_PROMPT:
+        prompt = CONSOLIDATOR_PROMPT + verification_gate.PROMPT_ADDENDUM
     plan = build_plan([c.card for c in ordered], [c.region_id for c in ordered], [e.hint for e in hints.entries])
     attached: dict[str, list[HintEntry]] = {}
     for a in sorted(plan.attachments, key=lambda a: (a.card_index, a.rank_in_card)):
@@ -171,7 +185,8 @@ def prepare(bundle: SourceBundle, *, prompt: str = CONSOLIDATOR_PROMPT) -> Prepa
             payload_sha256=sha256_json(payload), model_visible_sha256=visible_sha,
             model_visible_chars=visible_chars, status=status, reason=reason))
     return PreparedRun(bundle=bundle, cards=cards, hints=hints, plan=plan, registry=registry, calls=calls,
-                       prompt=prompt, prompt_sha256=_sha_text(prompt), attached=attached)
+                       prompt=prompt, prompt_sha256=_sha_text(prompt), attached=attached,
+                       verification_inputs=verification_inputs, held_by_verification=held)
 
 
 def provider_config(provider: Any) -> dict[str, str]:

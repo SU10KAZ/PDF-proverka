@@ -17,6 +17,7 @@ from typing import Any, Callable, Iterable
 from .contracts import (
     DOCUMENTARY, ENGINE_NAME, ENGINE_VERSION, REVIEW, SHADOW_RESULT_SCHEMA, UNCERTAIN, sha256_json,
 )
+from . import verification_gate
 from .engine import CallPlanExceeded, PreparedRun, execute, prepare, provider_config
 from .expander import pass_through
 from .payload import guard
@@ -54,9 +55,24 @@ def assemble(prepared: PreparedRun, outcomes: list[CallOutcome], consolidator_ru
             rows.append((cards[p["projectchange_id"]].ordinal, p))
     for cid, entry in cards.items():
         if cid not in called:
-            rows.append((entry.ordinal, pass_through(entry, decision="NOT_CLUSTERED")))
+            if verification_gate.publishable(entry.card):
+                rows.append((entry.ordinal, pass_through(entry, decision="NOT_CLUSTERED")))
+            else:
+                # 1.2.0: not confirmed by the source verification — held for the engineer, never merged.
+                rows.append((entry.ordinal, pass_through(entry, decision=verification_gate.GATE_DECISION,
+                                                         channel=REVIEW,
+                                                         flags=verification_gate.gate_flags(entry.card))))
     rows.sort(key=lambda r: r[0])
     items = [r for _, r in rows]
+    for item in items:
+        # Safety net: whatever the model decided, an unconfirmed claim stays in the review channel.
+        state = (item.get("verification") or {}).get("state")
+        if state is not None and state not in verification_gate.PUBLISHABLE_STATES and item["channel"] != REVIEW:
+            item["verification"]["channel_before_gate"] = item["channel"]
+            item["channel"] = REVIEW
+        elif state == "PARTIALLY_VERIFIED" and verification_gate.FLAG_PARTIAL not in item["flags"]:
+            item["flags"] = [*item["flags"], verification_gate.FLAG_PARTIAL]
+    gate = verification_gate.gate_summary(items)
     engineering = [x for x in items if x["channel"] not in (REVIEW, DOCUMENTARY)]
     review = [x for x in items if x["channel"] == REVIEW]
     documentary = [x for x in items if x["channel"] == DOCUMENTARY]
@@ -93,6 +109,7 @@ def assemble(prepared: PreparedRun, outcomes: list[CallOutcome], consolidator_ru
             "group_decisions": decisions, "rollbacks": sum(len(o.rollbacks) for o in outcomes),
             "calls": {s: sum(1 for o in outcomes if o.status == s)
                       for s in ("ACCEPTED", "CLUSTER_FALLBACK", "NOT_SENT", "PROVIDER_FAILED")},
+            **({"verification_gate": gate} if gate is not None else {}),
         },
     }
 

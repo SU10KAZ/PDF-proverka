@@ -19,6 +19,7 @@ from .contracts import (
     FRAGMENT_CHARS, HINT_TEXT_CHARS, INPUT_CONTRACT, INPUT_SCHEMA, LABEL_LEAK_RE, MODE_CLUSTER,
     PAYLOAD_BUDGET_CHARS, ROLE_CHARS, sha256_json,
 )
+from . import verification_gate
 from .features import location_units
 from .identity import HintEntry
 
@@ -128,6 +129,8 @@ def build_payload(ci: ClusterInput, semantic_map: dict[str, Any], registry: dict
                           "location_ids": [loc_id[t] for t in catalog.texts if label in location_units(t)]})
     cards = []
     for cid, rid, card in ci.cards:
+        revised = verification_gate.revision(card)
+        statuses = verification_gate.parameter_statuses(card) if revised else {}
         cards.append({
             "card_ref": cid, "region_id": rid,
             "dedupe_lineage": [str(x) for x in card.get("dedupe_lineage") or [cid]],
@@ -139,8 +142,13 @@ def build_payload(ci: ClusterInput, semantic_map: dict[str, Any], registry: dict
             "parameters": [{"p": f"p{i}", "name": _clean(p.get("name")), "old_value": _clean(p.get("old_value")),
                             "new_value": _clean(p.get("new_value")), "unit": _clean(p.get("unit")),
                             "location": _clean(p.get("location")),
-                            "location_ids": [loc_id[_clean(p.get("location"))]] if _clean(p.get("location")) else []}
+                            "location_ids": [loc_id[_clean(p.get("location"))]] if _clean(p.get("location")) else [],
+                            **({"verification": statuses.get(i, "NOT_VERIFIED")} if revised else {})}
                            for i, p in enumerate(card.get("changed_parameters") or [], 1)],
+            # 1.2.0: the verified revision of the source card (absent when the run did not apply verification).
+            **({"verification": {"state": revised["publication_state"],
+                                 "unconfirmed_parameters": verification_gate.unconfirmed_parameters(
+                                     card, with_values=False)}} if revised else {}),
             "evidence": [{"e": f"e{i}", "side": e["side"], "page": int(e["physical_page"]), "block": str(e["block_id"]),
                           "type": e["block_type"], "fragment": _clean(e.get("relevant_fragment"))[:FRAGMENT_CHARS],
                           "role": _clean(e.get("evidence_role"))[:ROLE_CHARS]}
@@ -181,7 +189,8 @@ def guard(prompt: str, payload: dict[str, Any]) -> str:
     import jsonschema
 
     try:
-        jsonschema.Draft202012Validator(INPUT_SCHEMA).validate(payload)
+        jsonschema.Draft202012Validator(
+            verification_gate.input_schema(verification_gate.payload_has_verification(payload))).validate(payload)
     except jsonschema.ValidationError as exc:
         raise PayloadError("INPUT_SCHEMA_INVALID", exc.message) from exc
     text = model_visible_text(prompt, payload)

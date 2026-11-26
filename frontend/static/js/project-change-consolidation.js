@@ -20,7 +20,12 @@
         CLUSTER_FALLBACK: 'Решение Консолидатора не прошло проверку — показана исходная карточка',
         PROVIDER_FAILED: 'Консолидатор не ответил — показана исходная карточка',
         NOT_SENT: 'Кластер не отправлялся — показана исходная карточка',
-        NOT_CLUSTERED: 'Кандидатов на объединение не найдено'};
+        NOT_CLUSTERED: 'Кандидатов на объединение не найдено',
+        VERIFICATION_GATE: 'Независимая проверка по источникам не подтвердила карточку — она не объединялась и оставлена на проверку инженера'};
+    // Статус параметра по итогам независимой проверки (есть только у прогонов с применением вердиктов).
+    const PARAM_VERIFICATION = {CORRECTED: 'исправлено проверкой', WITHDRAWN: 'изменение не подтвердилось',
+        CONFLICT: 'источники противоречат', UNREADABLE: 'не читается', PENDING: 'проверка не завершена',
+        FAILED: 'проверка не завершена', NOT_VERIFIED: 'не проверялось'};
     const CLAIMS = {CONTAINS_UNRESOLVED_CONFLICT: 'Содержит нерешённое противоречие источников',
         PARTIALLY_SUPPORTED_BY_MEMBERS: 'Утверждение подтверждено не всеми исходными карточками'};
     const arr = v => Array.isArray(v) ? v : [];
@@ -563,7 +568,7 @@
                     rowId: (c, i) => 'ИТ-' + String(i + 1).padStart(3, '0'),
                     presentSources: c => [...new Set(arr(c.evidence).map(e => e.source_type).filter(Boolean))],
                     channels: CHANNELS, scopes: SCOPES, bases: BASES, paramStatus: PARAM_STATUS, decisions: DECISIONS,
-                    claims: CLAIMS};
+                    claims: CLAIMS, paramVerification: PARAM_VERIFICATION};
             },
             template: `
             <section v-if="list.length" class="pcc" aria-label="Итоговые карточки Консолидатора">
@@ -631,7 +636,8 @@
                             <td><span class="pc-cell-text">{{ c.old_state || 'Состояние не установлено' }}</span></td>
                             <td><span class="pc-cell-text">{{ c.new_state || 'Состояние не установлено' }}</span></td>
                             <td><div class="pc-row-sources"><span v-for="s in presentSources(c)" :key="s" class="pc-source is-present">{{ s }}</span></div></td>
-                            <td><span v-if="c.channel" class="pc-status" :class="'pcc-channel--' + c.channel.toLowerCase()">{{ channels[c.channel] || c.channel }}</span></td>
+                            <td><span v-if="c.channel" class="pc-status" :class="'pcc-channel--' + c.channel.toLowerCase()">{{ channels[c.channel] || c.channel }}</span>
+                                <span v-if="c.verification && c.verification.state !== 'VERIFIED'" class="pc-cell-secondary pcc-verification-note">{{ c.verification.label || c.verification.state }}</span></td>
                             <td><button type="button" class="pc-expand" :aria-label="(expandedId === c.id ? 'Свернуть ' : 'Раскрыть ') + rowId(c, i)"
                                 :aria-expanded="expandedId === c.id" :aria-controls="'pcc-details-' + c.id"
                                 @click.stop="toggle(c)">{{ expandedId === c.id ? '−' : '+' }}</button></td>
@@ -642,6 +648,12 @@
                         <p v-if="c.decision && decisions[c.decision]" class="pc-meta">{{ decisions[c.decision] }}</p>
                         <p v-if="c.flags && c.flags.includes('COMPOSITE_CARD')" class="pc-review">Карточка смешивает несколько событий — не объединялась, нужна проверка инженера.</p>
                         <p v-if="c.claim_status && claims[c.claim_status]" class="pc-review">{{ claims[c.claim_status] }}</p>
+                        <div v-if="c.verification" class="pc-conflict pcc-verification" role="status">
+                            <strong>Проверка по источникам: {{ c.verification.label || c.verification.state }}</strong>
+                            <p v-for="(t, n) in c.verification.limitations || []" :key="'vl' + n">{{ t }}</p>
+                            <p v-for="(u, n) in c.verification.unconfirmed_parameters || []" :key="'vu' + n" class="pc-meta">Не подтверждено: {{ u.card_id ? u.card_id + ' · ' : '' }}{{ u.name }} — {{ paramVerification[u.status] || u.status }}</p>
+                            <p v-if="(c.verification.manual_review || []).length" class="pc-meta">Текст карточки требует ручной проверки: исходная формулировка сохранена в истории прогона.</p>
+                        </div>
                         <div class="pc-card-context">
                             <span>Охват: {{ scopes[c.scope?.scope_type] || '—' }}<template v-if="bases[c.scope?.scope_basis]"> ({{ bases[c.scope.scope_basis] }})</template></span>
                             <span v-if="(c.scope?.locations || c.locations || []).length">Места: {{ (c.scope?.locations || c.locations).join('; ') }}</span>
@@ -666,7 +678,8 @@
                             </tr>
                             <tr v-else :class="p.row === 'place' ? 'pcc-param-place' : 'pcc-param-row'">
                                 <td class="pcc-param-name"><template v-if="p.row === 'place'"><span class="pcc-place-mark">место</span> </template>{{ p.name }}<small v-if="p.location"> · {{ p.location }}</small>
-                                    <div v-if="c.kind === 'CONSOLIDATED' && p.row === 'param'" class="pc-meta">По местам: {{ paramStatus[p.status] || p.status }}</div></td>
+                                    <div v-if="c.kind === 'CONSOLIDATED' && p.row === 'param'" class="pc-meta">По местам: {{ paramStatus[p.status] || p.status }}</div>
+                                    <div v-if="p.verification && paramVerification[p.verification]" class="pc-meta pcc-param-verification">Проверка: {{ paramVerification[p.verification] }}</div></td>
                                 <template v-for="side in ['OLD', 'NEW']" :key="side">
                                     <td :class="'pcc-col-value pcc-side--' + side.toLowerCase()">{{ p[side === 'OLD' ? 'old' : 'new'] ? p[side === 'OLD' ? 'old' : 'new'] + (p.unit ? ' ' + p.unit : '') : '—' }}</td>
                                     <td :class="'pcc-param-cipher pcc-side--' + side.toLowerCase()"><div v-for="(s, j) in p.sources[side]" :key="j" class="pcc-src">{{ s.cipher }}</div><template v-if="!p.sources[side].length">—</template></td>
@@ -720,5 +733,5 @@
             </section>`,
         });
     }
-    return {CHANNELS, SCOPES, BASES, PARAM_STATUS, DECISIONS, pick, key, summary, destination, title, parameterSources, parameterTableRows, evidenceSheets, validPageView, register};
+    return {CHANNELS, SCOPES, BASES, PARAM_STATUS, DECISIONS, PARAM_VERIFICATION, pick, key, summary, destination, title, parameterSources, parameterTableRows, evidenceSheets, validPageView, register};
 }));

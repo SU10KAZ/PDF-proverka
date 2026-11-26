@@ -13,6 +13,7 @@ import copy
 import hashlib
 from typing import Any
 
+from . import verification_gate
 from .contracts import CONSOLIDATED_SCHEMA_VERSION, PARAM_REF_RE, PLACEHOLDER_RE
 from .identity import HintEntry
 
@@ -56,8 +57,10 @@ def expand_merge(*, cards: dict[str, Any], hints: dict[tuple[str, str], HintEntr
         values[p["param_key"]] = {"old": first.get("old_value") or "", "new": first.get("new_value") or "",
                                   "unit": first.get("unit") or ""}
         refs = list(p["sources"]) + [r for s in p["sources"] for r in duplicates.get(s, [])]
+        verification = verification_gate.merged_parameter_status(cards, refs)
         params.append({
             "param_key": p["param_key"], "name": p["name"], "status": p["status"],
+            **({"verification": verification} if verification is not None else {}),
             "old_value": values[p["param_key"]]["old"] if p["status"] == "CONSISTENT" else "",
             "new_value": values[p["param_key"]]["new"] if p["status"] == "CONSISTENT" else "",
             "unit": values[p["param_key"]]["unit"],
@@ -86,7 +89,9 @@ def expand_merge(*, cards: dict[str, Any], hints: dict[tuple[str, str], HintEntr
             "disposition_reason": reasons.get(key, "") if c["source"] == "HINT" else "",
         })
     scope = rec["scope"]
+    merged_verification = verification_gate.merged_verification(cards, members, params)
     return {
+        **({"verification": merged_verification} if merged_verification is not None else {}),
         "schema": CONSOLIDATED_SCHEMA_VERSION, "origin": "CONSOLIDATED",
         "consolidated_id": consolidated_id(members), "channel": group["channel"], "flags": list(group["flags"]),
         "related_engineering_card_ref": group["related_engineering_card_ref"],
@@ -122,7 +127,9 @@ def pass_through(entry: Any, *, decision: str, channel: str = NOT_ASSESSED, flag
                  possible_same_event: list[str] | None = None, cluster_id: str = "", group_id: str = "",
                  fallback: dict[str, str] | None = None) -> dict[str, Any]:
     card = entry.card
-    return {"origin": "PASS_THROUGH", "projectchange_id": entry.card_id, "region_id": entry.region_id,
+    verification = verification_gate.card_verification(card)
+    return {**({"verification": verification} if verification is not None else {}),
+            "origin": "PASS_THROUGH", "projectchange_id": entry.card_id, "region_id": entry.region_id,
             "card": copy.deepcopy(card), "decision": decision, "channel": channel, "flags": list(flags or []),
             "related_engineering_card_ref": related, "scope_type": NOT_ASSESSED,
             "region_scope_claim": card.get("scope"), "conflict_annotations": list(annotations or []),

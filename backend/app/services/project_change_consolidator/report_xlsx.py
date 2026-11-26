@@ -295,7 +295,7 @@ class _Final:
                   (3, 3, c.get("old_state") or "Состояние не установлено", text),
                   (4, 4, c.get("new_state") or "Состояние не установлено", text),
                   (5, 5, "\n".join(_sources(c)), {"color": LINK}),
-                  (6, 6, CHANNELS.get(c.get("channel"), c.get("channel") or ""), {"color": "AD6900", "fill": "FFF0C5"})])
+                  (6, 6, _status(c), {"color": "AD6900", "fill": "FFF0C5"})])
         params = c.get("parameters") or []
         if params:
             self.section(f"Изменившиеся характеристики · {len(params)}")
@@ -307,20 +307,34 @@ class _Final:
                 if c.get("kind") == "CONSOLIDATED" and p.get("status") != "CONSISTENT" and values:
                     # No single old/new: a group row, then one row per place with
                     # that place's values and its own member card's sources (as on the portal).
-                    self.param_group(p.get("name") or "", PARAM_STATUS.get(p.get("status"), p.get("status") or ""))
+                    self.param_group(_verified_name(p.get("name") or "", p),
+                                     PARAM_STATUS.get(p.get("status"), p.get("status") or ""))
                     for v in values:
                         vu = v.get("unit") or ""
                         self.param(f"По месту: {v.get('location') or v.get('card_id') or '—'}",
                                    _value(v.get("old_value") or "", vu), _value(v.get("new_value") or "", vu),
                                    parameter_sources(c, {"values": [v]}, originals))
                 elif c.get("kind") == "CONSOLIDATED":
-                    self.param(p.get("name") or "", _value(p.get("old") or "", unit), _value(p.get("new") or "", unit),
-                               sources)
+                    self.param(_verified_name(p.get("name") or "", p), _value(p.get("old") or "", unit),
+                               _value(p.get("new") or "", unit), sources)
                 else:
                     name = p.get("name") or ""
                     if p.get("location"):
                         name += f" · {p['location']}"
-                    self.param(name, _value(p.get("old") or "", unit), _value(p.get("new") or "", unit), sources)
+                    self.param(_verified_name(name, p), _value(p.get("old") or "", unit),
+                               _value(p.get("new") or "", unit), sources)
+        verification = c.get("verification")
+        if verification:
+            # 1.2.0: what the independent source verification decided — never hidden behind the channel.
+            self.section(f"Проверка по источникам · {verification.get('label') or verification.get('state')}")
+            for text in verification.get("limitations") or []:
+                self.detail(f"Ограничение: {text}")
+            for row in verification.get("unconfirmed_parameters") or []:
+                self.detail("Не подтверждено: " + " · ".join(x for x in (
+                    str(row.get("card_id") or ""), str(row.get("name") or ""),
+                    PARAMETER_LABELS.get(row.get("status"), str(row.get("status") or ""))) if x))
+            if verification.get("manual_review"):
+                self.detail("Текст карточки требует ручной проверки: исходная формулировка сохранена в истории прогона.")
         conflicts = c.get("conflicts") or []
         if conflicts:
             self.section("Противоречия / недоказанность источников")
@@ -383,6 +397,34 @@ def _table_row(ws, row: int, columns, values: dict[str, str], bold: tuple[str, .
     ws.row_dimensions[row].height = _row_height(sizing, 36.0)
 
 
+PARAMETER_LABELS = {
+    "CONFIRMED": "подтверждено", "CORRECTED": "исправлено проверкой", "WITHDRAWN": "изменение не подтвердилось",
+    "CONFLICT": "источники противоречат", "UNREADABLE": "не читается", "PENDING": "проверка не завершена",
+    "FAILED": "проверка не завершена", "NOT_VERIFIED": "не проверялось",
+}
+
+
+def _status(c: dict[str, Any]) -> str:
+    """Channel of the item plus the verdict of the source verification, when the run applied it."""
+    channel = CHANNELS.get(c.get("channel"), c.get("channel") or "")
+    label = (c.get("verification") or {}).get("label")
+    return f"{channel}\n{label}" if label else channel
+
+
+def _verified_name(name: str, parameter: dict[str, Any]) -> str:
+    status = parameter.get("verification")
+    if not status or status == "CONFIRMED":
+        return name
+    return f"{name}\n[{PARAMETER_LABELS.get(status, status)}]"
+
+
+def _verification_note(c: dict[str, Any]) -> str:
+    verification = c.get("verification")
+    if not verification or verification.get("state") == "VERIFIED":
+        return ""
+    return "; ".join([verification.get("label") or "", *(verification.get("limitations") or [])][:4]).strip("; ")
+
+
 def _landscape(ws) -> None:
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
@@ -392,7 +434,9 @@ def _landscape(ws) -> None:
 def template_rows(view: dict[str, Any]) -> list[dict[str, str]]:
     """Строки шаблона «Карточек ИТ»: то, что известно из портала; разбор — пустой."""
     return [{"id": it_id(i), "title": str(c.get("title") or c.get("summary") or ""), "old": c.get("old_state") or "",
-             "new": c.get("new_state") or "", "where": _pages(c)} for i, c in enumerate(view.get("consolidated") or [])]
+             "new": c.get("new_state") or "", "where": _pages(c),
+             **({"note": _verification_note(c)} if _verification_note(c) else {})}
+            for i, c in enumerate(view.get("consolidated") or [])]
 
 
 def conditional_branches(rows: list[dict[str, str]]) -> set[str]:

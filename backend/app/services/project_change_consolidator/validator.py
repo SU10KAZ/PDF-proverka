@@ -19,6 +19,7 @@ from .contracts import (
     COMPOSITE_CARD, DECISION_SCHEMA, DOCUMENTARY, ENGINEERING, EVIDENCE_REF_RE, KEEP_SEPARATE, LOCATION_ID_RE,
     MERGE, MODE_SINGLETON_REVIEW, PARAM_REF_RE, PLACEHOLDER_RE, REVIEW, UNCERTAIN, sha256_json,
 )
+from . import verification_gate
 from .expander import expand_merge, hint_provenance, pass_through
 from .features import HOMO, NUM_RE, designations, norm
 
@@ -443,6 +444,10 @@ def validate_call(prepared: Any, call: Any, record: dict[str, Any] | None, *, co
                             for i in range(1, len(cards[cid].card.get("evidence_items") or []) + 1)]
                 if union != expected:
                     raise GroupInvalid("C3", "consolidated evidence is not the union of the members")
+                # 1.2.0: the text of a merged card never asserts a value the verification did not confirm.
+                problem = verification_gate.merged_text_problem(card, recs[g["group_id"]])
+                if problem:
+                    raise GroupInvalid("V1", problem)
             add(g["group_id"], "GROUP", True)
         except GroupInvalid as exc:
             add(g["group_id"], exc.code, False, exc.detail)

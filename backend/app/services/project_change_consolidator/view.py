@@ -33,6 +33,20 @@ IMPORT_SCHEMA = "projectchange-consolidator-source-import/1"
 PRODUCTION_RUN, IMPORTED_FROZEN_RUN = "PRODUCTION_RUN", "IMPORTED_FROZEN_RUN"
 
 
+VERIFICATION_LABELS = {
+    "VERIFIED": "Подтверждено проверкой по источникам",
+    "VERIFIED_WITH_CORRECTIONS": "Подтверждено проверкой, значения исправлены",
+    "PARTIALLY_VERIFIED": "Подтверждено частично: часть параметров требует проверки",
+    "WITHDRAWN": "Снято проверкой: изменение не подтвердилось",
+    "REVIEW": "Не подтверждено проверкой: нужна проверка инженера",
+}
+PARAMETER_LABELS = {
+    "CONFIRMED": "подтверждено", "CORRECTED": "исправлено проверкой", "WITHDRAWN": "изменение не подтвердилось",
+    "CONFLICT": "источники противоречат", "UNREADABLE": "не читается", "PENDING": "проверка не завершена",
+    "FAILED": "проверка не завершена", "NOT_VERIFIED": "не проверялось",
+}
+
+
 class ViewUnavailable(LookupError):
     pass
 
@@ -185,16 +199,34 @@ class _Evidence:
         return out
 
 
+def _verification_view(verification: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Verification of a card for the portal and the report (None: the run did not apply verification)."""
+    if not verification:
+        return None
+    return {"state": verification.get("state"), "label": VERIFICATION_LABELS.get(verification.get("state"), ""),
+            "limitations": list(verification.get("visible_limitations") or []),
+            "unconfirmed_parameters": list(verification.get("unconfirmed_parameters") or []),
+            "manual_review": list(verification.get("manual_review") or []),
+            "member_states": verification.get("member_states"), "text": verification.get("text"),
+            "corrections": verification.get("corrections")}
+
+
 def _card_view(card: dict[str, Any], region_id: str, ev: _Evidence) -> dict[str, Any]:
     pc_id = str(card.get("projectchange_id"))
+    from .verification_gate import card_verification
+
+    own = card_verification(card)
+    statuses = (own or {}).get("parameter_status") or {}
     return {
+        **({"verification": _verification_view(own)} if own else {}),
         "id": pc_id, "region_id": region_id, "title": card.get("engineering_subject") or "",
         "summary": card.get("change_summary") or "", "old_state": card.get("old_state") or "",
         "new_state": card.get("new_state") or "", "why_one_event": card.get("why_one_event") or "",
         "region_scope_claim": card.get("scope") or "", "locations": list(card.get("locations") or []),
         "parameters": [{"name": p.get("name") or "", "old": p.get("old_value") or "", "new": p.get("new_value") or "",
-                        "unit": p.get("unit") or "", "location": p.get("location") or ""}
-                       for p in card.get("changed_parameters") or []],
+                        "unit": p.get("unit") or "", "location": p.get("location") or "",
+                        **({"verification": statuses.get(f"p{i}", "NOT_VERIFIED")} if own else {})}
+                       for i, p in enumerate(card.get("changed_parameters") or [], 1)],
         "old_pages": list(card.get("old_pages") or []), "new_pages": list(card.get("new_pages") or []),
         "evidence": ev.build(card.get("evidence_items") or [], pc_id),
     }
@@ -243,6 +275,7 @@ def consolidated_view(session_id: str, pair_id: str, source_run_id: str, consoli
             if x["origin"] == "CONSOLIDATED":
                 lineage = x["lineage"]
                 items.append({
+                    **({"verification": _verification_view(x["verification"])} if x.get("verification") else {}),
                     "kind": "CONSOLIDATED", "id": f"pcc:{pair_id}:{source_run_id}:{consolidator_run_id}:{x['consolidated_id']}",
                     "consolidated_id": x["consolidated_id"], "channel": x["channel"], "flags": x["flags"],
                     "title": x["engineering_subject"], "summary": x["change_summary"], "old_state": x["old_state"],
@@ -251,6 +284,7 @@ def consolidated_view(session_id: str, pair_id: str, source_run_id: str, consoli
                     "scope": {"scope_type": x["scope"]["scope_type"], "scope_basis": x["scope"]["scope_basis"],
                               "locations": [loc["text"] for loc in x["scope"]["affected_locations"]]},
                     "parameters": [{"key": p["param_key"], "name": p["name"], "status": p["status"],
+                                    **({"verification": p["verification"]} if p.get("verification") else {}),
                                     "old": p["old_value"], "new": p["new_value"], "unit": p["unit"],
                                     "locations": [loc["text"] for loc in p["applies_to_locations"]],
                                     "values": [{k: s.get(k) for k in ("card_id", "old_value", "new_value", "unit",
