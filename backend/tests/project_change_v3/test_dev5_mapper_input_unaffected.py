@@ -40,6 +40,10 @@ def test_mapping_call_site_takes_only_the_pair_and_the_source_structure():
     single, portioned = calls
     keywords = {k.arg: k.value for k in single.keywords}
     data = keywords["data"]
+    # 3.30.0: the same dict may be passed through ``toc_register.attach`` — it can only add the register of
+    # sheets that the source preparation built from the Markdown of the two sides (checked below).
+    assert ast.unparse(data.func) == "toc_register.attach" and len(data.args) == 1 and not data.keywords
+    data = data.args[0]
     assert isinstance(data, ast.Dict)
     assert [k.value for k in data.keys] == ["pair", "pages"]
     assert [ast.unparse(v) for v in data.values] == ["pair_id", "structure"]
@@ -61,7 +65,19 @@ def test_mapping_call_site_takes_only_the_pair_and_the_source_structure():
     imported |= {alias.name for node in ast.walk(ast.parse(portions_module)) if isinstance(node, ast.Import)
                  for alias in node.names}
     # The shared validator reads only its explicit source/response arguments.
-    assert imported <= {"__future__", "copy", "dataclasses", "typing", "validate", "native_text_portions"}, imported
+    assert imported <= {"__future__", "copy", "dataclasses", "typing", "validate", "native_text_portions",
+                        "toc_register"}, imported
+    # The register of sheets is a function of the source alone: its module reads nothing of the project
+    # (no session, no prelink, no sheet map) and is filled only by the source preparation.
+    register_module = ENGINE.with_name("toc_register.py").read_text(encoding="utf-8")
+    tree = ast.parse(register_module)
+    imported = {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    imported |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    assert imported <= {"__future__", "os", "re", "pathlib", "typing"}, imported
+    callers = [path.name for path in ENGINE.parent.glob("*.py") if "toc_register.remember(" in path.read_text(encoding="utf-8")]
+    assert callers == ["source_prep.py"]
+    prep = ENGINE.with_name("source_prep.py").read_text(encoding="utf-8")
+    assert prep.index("toc_register.forget(pair_id)") < prep.index("toc_register.remember(pair_id")  # сброс на каждом прогоне
 
 
 @pytest.mark.skipif(not (FROZEN_RUN / "project_change_v3" / "DOCUMENT_STRUCTURE.json").is_file(),

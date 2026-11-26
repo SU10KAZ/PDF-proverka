@@ -57,7 +57,8 @@ class MapperPortion:
         return result
 
 
-def new_units(structure: list[PageRecord], origin_sources: list[dict[str, Any]] | None) -> list[tuple[str, list[int]]]:
+def new_units(structure: list[PageRecord], origin_sources: list[dict[str, Any]] | None,
+              keep_together: list[list[int]] | None = None) -> list[tuple[str, list[int]]]:
     """Смысловые единицы стороны NEW: проекты сборки, иначе отдельные страницы.
 
     ``origin_sources`` — ``assembly_origin.json["sources"]`` стороны NEW
@@ -75,6 +76,12 @@ def new_units(structure: list[PageRecord], origin_sources: list[dict[str, Any]] 
         member = [p for p in pages if start <= p <= end and p not in covered]
         if member:
             units.append((str(source.get("document_code") or f"стр. {start}–{end}"), member))
+            covered.update(member)
+    # 3.30.0: pages of one contents table stay one unit — a portion border never runs through them.
+    for group in keep_together or []:
+        member = [p for p in group if p in pages and p not in covered]
+        if len(member) > 1:
+            units.append((f"содержание, стр. {member[0]}–{member[-1]}", member))
             covered.update(member)
     for page in pages:
         if page not in covered:
@@ -231,7 +238,10 @@ def portion_data(pair_id: str, structure: list[PageRecord], portion: MapperPorti
                 "другие порции. Отсутствие пары здесь не означает отсутствие пары во всём документе."
             ),
         )
-    return data
+    # 3.30.0: the register of sheets of both sides goes to every portion (absent unless the run built it).
+    from .toc_register import attach as attach_sheet_register
+
+    return attach_sheet_register(data)
 
 
 def merge_portion_maps(

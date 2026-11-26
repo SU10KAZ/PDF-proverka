@@ -161,8 +161,13 @@ def original_sha256(card: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(card, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any]]) -> dict[str, Any]:
-    """A new revision of one card from its verification work items.  The input card is not modified."""
+def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any]],
+                            holds: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """A new revision of one card from its verification work items.  The input card is not modified.
+
+    ``holds`` — blocking findings of the claim guards for this card (claim_guards.py): a card that would
+    be published goes to the engineer instead, with the concrete reason of every finding.
+    """
     revised = copy.deepcopy(card)
     revised.pop("verification_revision", None)
     parameters = revised.get("changed_parameters") or []
@@ -281,7 +286,14 @@ def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any
     else:
         state = "REVIEW"
 
+    held = list(holds or [])
+    if held:
+        limitations += [str(row.get("message_ru") or row.get("check")) for row in held]
+        if state in PUBLISHABLE_STATES:
+            state = "REVIEW"
     revised["verification_revision"] = {
+        **({"held_by_guards": [{"finding_id": row.get("finding_id"), "check": row.get("check"),
+                                "parameter_ordinal": row.get("parameter_ordinal")} for row in held]} if held else {}),
         "schema": REVISION_SCHEMA, "revision": 2 if history else 1, "publication_state": state,
         "parameter_status": statuses, **({"statement_status": statement} if statement is not None else {}),
         "confirmed_parameter_ordinals": confirmed, "withdrawn_parameter_ordinals": withdrawn,
@@ -292,14 +304,16 @@ def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any
     return revised
 
 
-def apply_verified_revisions(projectchanges: list[dict[str, Any]], quality: dict[str, Any]
+def apply_verified_revisions(projectchanges: list[dict[str, Any]], quality: dict[str, Any],
+                             holds_by_card: dict[str, list[dict[str, Any]]] | None = None,
                              ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Revisions of every card and the untouched originals (by projectchange_id)."""
     by_change: dict[str, list[dict[str, Any]]] = {}
     for work in quality.get("verification_work_items") or []:
         by_change.setdefault(str(work.get("projectchange_id") or ""), []).append(work)
     originals = {str(card.get("projectchange_id") or ""): copy.deepcopy(card) for card in projectchanges}
-    revised = [build_verified_revision(card, by_change.get(str(card.get("projectchange_id") or ""), []))
+    revised = [build_verified_revision(card, by_change.get(str(card.get("projectchange_id") or ""), []),
+                                       (holds_by_card or {}).get(str(card.get("projectchange_id") or "")))
                for card in projectchanges]
     return revised, originals
 
@@ -331,6 +345,7 @@ def application_summary(revised: list[dict[str, Any]]) -> dict[str, Any]:
         if revision["publication_state"] not in PUBLISHABLE_STATES:
             confirmed_outside += len(revision["confirmed_parameter_ordinals"])
     return {"schema": REVISION_SCHEMA, "cards": len(revised), "publication_states": states,
+            "cards_held_by_guards": sum(1 for card in revised if card["verification_revision"].get("held_by_guards")),
             "parameters": parameters, "cards_with_text_for_manual_review": manual,
             "cards_not_publishable": states["REVIEW"] + states["WITHDRAWN"],
             "confirmed_parameters_in_not_publishable_cards": confirmed_outside}

@@ -1,7 +1,7 @@
 """Bounded independent source-verification batches for changed parameters."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 
 def statement_parameter(change: dict[str, Any]) -> dict[str, Any]:
@@ -25,16 +25,46 @@ def build_verification_batches(
     max_items_per_batch: int = 8,
     max_batches: int | None = None,
     context_pages: dict[str, list[tuple[str, int]]] | None = None,
+    legible: bool = False,
+    fits: Callable[[dict[str, Any], list[dict[str, Any]]], bool] | None = None,
 ) -> list[dict[str, Any]]:
+    """Batches of parameter work items with their sources.
+
+    ``legible`` (3.30.0, off by default): the verifier gets the same legible material as the Miner — the
+    tiles and the PDF text layer of every large sheet whose graphic block is cited.  Work items that read
+    the same sheets are put together (their tiles are sent once per batch), and ``fits`` — the transport
+    estimate of the whole call — bounds a batch; an item that does not fit alone is sent with less
+    legible material, and the batch says so.
+    """
     if max_items_per_batch < 1 or (max_batches is not None and max_batches < 0):
         raise ValueError("invalid verification limits")
     changes = {str(change.get("projectchange_id")): change for change in projectchanges}
-    batches = []
-    limit = len(work_items) if max_batches is None else min(len(work_items), max_items_per_batch * max_batches)
-    for offset in range(0, limit, max_items_per_batch):
-        chunk = work_items[offset:offset + max_items_per_batch]
+
+    def refs_of(work: dict[str, Any]) -> list[tuple[Any, Any, Any]]:
+        refs = [tuple(r) for r in work.get("evidence") or []]
+        for side, page in (context_pages or {}).get(str(work.get('projectchange_id')), []):
+            for block in page_records[(side, page)]['blocks']:
+                ref = (side, page, block['block_id'])
+                if ref not in refs:
+                    refs.append(ref)
+        return refs
+
+    def sheets_of(work: dict[str, Any]) -> tuple[tuple[str, int], ...]:
+        """Large sheets a work item reads on a graphic block (their legible material goes with it)."""
+        found = set()
+        for side, page, block_id in refs_of(work):
+            record = page_records.get((str(side), int(page))) or {}
+            if not (record.get("legible_tiles") or record.get("pdf_text_layer_block")):
+                continue
+            block = next((b for b in record.get("blocks") or [] if b.get("block_id") == block_id), None)
+            if block is not None and block.get("modality") == "GRAPHIC":
+                found.add((str(side), int(page)))
+        return tuple(sorted(found))
+
+    def compose(chunk: list[dict[str, Any]], mode: str) -> dict[str, Any]:
         payload_items = []
         images = []
+        sheets: dict[tuple[str, int], list[str]] = {}
         for work in chunk:
             change = changes.get(str(work.get("projectchange_id")))
             if change is None:
@@ -42,13 +72,7 @@ def build_verification_batches(
             parameter = statement_parameter(change) if int(work["parameter_ordinal"]) == 0 else (
                 change.get("changed_parameters") or [])[int(work["parameter_ordinal"]) - 1]
             sources = []
-            refs = list(work.get("evidence") or [])
-            for side, page in (context_pages or {}).get(str(work.get('projectchange_id')), []):
-                for block in page_records[(side, page)]['blocks']:
-                    ref = (side, page, block['block_id'])
-                    if ref not in {tuple(r) for r in refs}:
-                        refs.append(ref)
-            for side, page, block_id in refs:
+            for side, page, block_id in refs_of(work):
                 page_record = page_records.get((str(side), int(page)))
                 if page_record is None:
                     raise ValueError(f"verification page missing: {side}:{page}")
@@ -80,6 +104,9 @@ def build_verification_batches(
                                   "physical_page": page, "block_id": "", "kind": "FULL_PAGE_CONTEXT",
                                   "bbox": [0, 0, 1, 1]},
                     })
+            if mode != "none":
+                for sheet in sheets_of(work):
+                    sheets.setdefault(sheet, []).append(work["work_item_id"])
             payload_items.append({
                 "work_item_id": work["work_item_id"],
                 "projectchange_id": work["projectchange_id"],
@@ -87,12 +114,64 @@ def build_verification_batches(
                 "parameter": parameter,
                 "sources": sources,
             })
-        batches.append({
-            "batch_id": f"VERIFY-B{len(batches) + 1:03d}",
-            "work_item_ids": [row["work_item_id"] for row in chunk],
-            "data": {"items": payload_items},
-            "images": images,
-        })
+        data: dict[str, Any] = {"items": payload_items}
+        layers = []
+        for (side, page), work_ids in sorted(sheets.items()):
+            record = page_records[(side, page)]
+            for tile in record.get("legible_tiles") or []:
+                images.append({"path": tile["ref"], "label": {
+                    "side": side, "physical_page": page, "kind": "LEGIBLE_TILE", "block_id": tile["block_id"],
+                    "bbox": tile["bbox"], "px_per_pt": tile["px_per_pt"], "grid": tile["grid"], "ref": tile["name"],
+                    "work_item_ids": list(work_ids)}})
+            layer = record.get("pdf_text_layer_block")
+            if layer and mode == "full":
+                layers.append({"side": side, "physical_page": page, "coord_space": layer["coord_space"],
+                               "lines": layer["structured_md"], "work_item_ids": list(work_ids)})
+        if layers:
+            data["page_text_layers"] = layers
+        batch = {"work_item_ids": [row["work_item_id"] for row in chunk], "data": data, "images": images}
+        if legible:
+            batch["legible"] = {"mode": mode, "sheets": [f"{side}:{page}" for side, page in sorted(sheets)],
+                                "tiles": sum(1 for image in images if image["label"].get("kind") == "LEGIBLE_TILE"),
+                                "text_layers": len(layers)}
+        return batch
+
+    ordered = list(work_items)
+    if legible:
+        ranks = {id(work): index for index, work in enumerate(ordered)}
+        ordered.sort(key=lambda work: (not sheets_of(work), sheets_of(work), ranks[id(work)]))
+    limit = len(ordered) if max_batches is None else min(len(ordered), max_items_per_batch * max_batches)
+    ordered = ordered[:limit]
+    batches: list[dict[str, Any]] = []
+
+    def close(chunk: list[dict[str, Any]]) -> None:
+        batch = compose(chunk, "full" if legible else "none")
+        if legible and fits is not None and not fits(batch["data"], batch["images"]):
+            # A single item that does not fit: first without the text layers, then without the tiles.
+            for mode in ("tiles", "none"):
+                batch = compose(chunk, mode)
+                batch["legible"]["reduced_to_fit"] = True
+                if fits(batch["data"], batch["images"]):
+                    break
+        batches.append({"batch_id": f"VERIFY-B{len(batches) + 1:03d}", **batch})
+
+    if not legible or fits is None:
+        for offset in range(0, limit, max_items_per_batch):
+            close(ordered[offset:offset + max_items_per_batch])
+        return batches
+    current: list[dict[str, Any]] = []
+    for work in ordered:
+        candidate = [*current, work]
+        probe = compose(candidate, "full")
+        if current and (len(candidate) > max_items_per_batch or not fits(probe["data"], probe["images"])):
+            close(current)
+            current = [work]
+        else:
+            current = candidate
+    if current:
+        close(current)
+    if max_batches is not None:
+        batches = batches[:max_batches]
     return batches
 
 

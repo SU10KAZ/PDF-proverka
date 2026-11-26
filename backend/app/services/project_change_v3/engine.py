@@ -107,6 +107,7 @@ from .transport import TransportIntegrityError, plan_claude, plan_codex_mapper, 
 from .validate import (EvidenceTraceabilityError, MapperEmptyAnswerError, MinerStructuralError, validate_map,
                        validate_miner)
 from .verification import apply_verification_results, build_verification_batches, validate_verification_answer
+from . import claim_guards, source_legibility, toc_register
 from . import verified_revision as verified_revision_mod
 
 logger = logging.getLogger(__name__)
@@ -652,7 +653,7 @@ def mapper_portions_mod_envelope(pair_id: str, data: dict[str, Any]) -> None:
 
 def mapper_portions_mod_single_envelope_error(pair_id: str, structure: list[dict[str, Any]]) -> str:
     try:
-        mapper_portions_mod_envelope(pair_id, {"pair": pair_id, "pages": structure})
+        mapper_portions_mod_envelope(pair_id, toc_register.attach({"pair": pair_id, "pages": structure}))
     except TransportIntegrityError as exc:
         return str(exc)
     return ""
@@ -1126,11 +1127,11 @@ def _run_admitted(
     elif not mapper_portions:
         progress("V3: семантическое сопоставление OLD↔NEW (Mapper)", "MAPPING")
         try:
-            if planner.packet({"pair": pair_id, "pages": structure}, fresh=True)["request_key"] != planned_packets[0]["request_key"]:
+            if planner.packet(toc_register.attach({"pair": pair_id, "pages": structure}), fresh=True)["request_key"] != planned_packets[0]["request_key"]:
                 raise fail("mapper_sources_changed", "V3: источники изменились после планирования Mapper")
             semantic_map = complete(
                 stage="MAPPING", call_id=f"{pair_id}_SEMANTIC_MAPPING", pair_id=pair_id,
-                prompt=MAPPER_PROMPT, data={"pair": pair_id, "pages": structure},
+                prompt=MAPPER_PROMPT, data=toc_register.attach({"pair": pair_id, "pages": structure}),
                 schema=MAP_SCHEMA, images=mapping_images(structure),
             )
             calls += 0 if using_test_provider else 1
@@ -1265,6 +1266,28 @@ def _run_admitted(
         except Exception as exc:
             raise fail("result_persistence_failed", "V3: завершённый план Mapper не сохранён", exc) from exc
     reuse_complete_mining = donor is not None and not donor.partial_mining
+    if prepared.get("sheet_register"):
+        # 3.30.0: contents of the volume against the portions and the regions of this run.
+        registers = prepared["sheet_register"]
+        toc_report: dict[str, Any] = {"version": toc_register.REGISTER_VERSION,
+                                      "register_supplied_to_every_mapper_call": True}
+        for side in ("OLD", "NEW"):
+            groups = registers[side]["toc_page_groups"]
+            all_pages = sorted(p["physical_page"] for p in structure if p["side"] == side)
+            portion_pages = {f"порция {portion.index}": (portion.new_pages if side == "NEW" else
+                                                        (portion.old_pages if portion.old_pages is not None else all_pages))
+                             for portion in mapper_portions}
+            region_pages = {str(region["region_id"]): region[side.lower() + "_pages"]
+                            for region in semantic_map.get("regions") or []}
+            toc_report[side] = {
+                "complete": registers[side]["complete"], "incomplete_reasons": registers[side]["incomplete_reasons"],
+                "contents_pages": groups, "sheets": len(registers[side]["sheets"]),
+                "listed_not_attached": [sheet["sheet_no"] for sheet in registers[side]["sheets"]
+                                        if sheet["status"] == "LISTED_NOT_ATTACHED"],
+                "contents_split_between_portions": toc_register.split_violations(portion_pages, groups),
+                "regions_with_a_part_of_the_contents": toc_register.split_violations(region_pages, groups),
+            }
+        provenance["toc_integrity"] = toc_report
     pages_by_key = {
         (page["side"], page["physical_page"]): load_page_record(work_dir, page["side"], page["physical_page"])
         for page in structure
@@ -1284,6 +1307,11 @@ def _run_admitted(
         from .transport import PlanningImageCache
 
         miner_images = PlanningImageCache()
+        legible_levels = None
+        if source_legibility.enabled():
+            legible_policy = source_legibility.policy()
+            legible_levels = source_legibility.PageLevels(legible_policy.start_level)
+            source_legibility.use_levels(work_dir, legible_levels)
 
         @lru_cache(maxsize=1024)
         def measured_miner(serialized_region):
@@ -1314,9 +1342,21 @@ def _run_admitted(
                 if region["region_id"] in reused_ids:
                     split_regions.append(region)
                     continue  # Accepted answers keep their original regions, even if now over budget.
-                parts = mapper_portions_mod.split_region_for_envelope(
-                    region, lambda candidate: _miner_fits(pair_id, candidate, work_dir, contract),
-                    native_texts={key: page.get("native_page_text") or "" for key, page in pages_by_key.items()})
+                while True:
+                    try:
+                        parts = mapper_portions_mod.split_region_for_envelope(
+                            region, lambda candidate: _miner_fits(pair_id, candidate, work_dir, contract),
+                            native_texts={key: page.get("native_page_text") or "" for key, page in pages_by_key.items()})
+                        break
+                    except mapper_portions_mod.PortioningImpossible as exc:
+                        # 3.30.0: before giving up, give the heaviest page of the region less legible
+                        # material (coordinates, then the layer, then the tiles); the choice is recorded.
+                        region_records = [pages_by_key[(side, int(page))] for side in ("OLD", "NEW")
+                                          for page in region[side.lower() + "_pages"]]
+                        if legible_levels is None or not source_legibility.lower_heaviest(
+                                legible_levels, region_records, f"{region['region_id']}: {exc}"[:300]):
+                            raise
+                        measured_miner.cache_clear()
                 parts, region_plan = miner_plan.balance_region(region, parts, measure_region, mode=miner_planning_mode)
                 miner_candidate_reports.append(region_plan)
                 for part in parts:
@@ -1347,6 +1387,18 @@ def _run_admitted(
                                     "mode": miner_planning_mode, "regions": miner_candidate_reports,
                                     "estimated_new_input_tokens": sum(measure_region(r)["estimated_input_tokens"]
                                                                       for r in split_regions if r["region_id"] not in reused_ids)}
+        if legible_levels is not None:
+            provenance["legible_sources"] = {
+                "policy": legible_policy.summary(),
+                "pages_assessed": sum("legibility" in record for record in pages_by_key.values()),
+                "pages_with_text_layer": sum("pdf_text_layer_block" in record for record in pages_by_key.values()),
+                "pages_with_tiles": sum(bool(record.get("legible_tiles")) for record in pages_by_key.values()),
+                "tiles": sum(len(record.get("legible_tiles") or []) for record in pages_by_key.values()),
+                "pages_limited_by_scan_resolution": sorted(
+                    f"{side}:{page}" for (side, page), record in pages_by_key.items()
+                    if (record.get("legibility") or {}).get("limited_by_scan_resolution")),
+                "levels": legible_levels.report(),
+            }
         try:
             _save_artifact(session_id, pair_id, "project_change_v3_miner_plan", provenance["miner_plan"])
         except Exception as exc:
@@ -1632,6 +1684,11 @@ def _run_admitted(
             if rejection is None:
                 try:
                     if not compact:
+                        if source_legibility.enabled():
+                            # Evidence read on a tile or in the PDF text layer is bound to the source block.
+                            mined, rebound = source_legibility.normalize_legible_evidence(mined, pages_by_key)
+                            if rebound:
+                                row["legible_evidence_normalized"] = rebound
                         mined, metadata_changes = resolve_md_table_types(mined, region, pages_by_key)
                     validate_miner(pair_id, region, mined, pages_by_key)
                 except Exception as exc:  # noqa: BLE001 — classified below, after the answer is on disk
@@ -1909,6 +1966,19 @@ def _run_admitted(
         nonlocal coverage
         region = batch["region"]
         data, images = optimized_region_bundle(pair_id=pair_id, region=region, work_dir=work_dir)
+        review_levels = source_legibility.levels_for(work_dir)
+        while review_levels is not None:
+            # 3.30.0: a review batch with legible material is held to the same input budget as a Miner call.
+            from . import transport as transport_mod
+
+            payload, image_paths, _labels = build_codex_payload(UNMATCHED_PROMPT, data, images)
+            if transport_mod.measure_request(payload, image_paths, MINER_SCHEMA,
+                                             selection=active_profile().selection, stage="Miner")["fits"]:
+                break
+            records = [pages_by_key[(side, int(page))] for side in ("OLD", "NEW") for page in region[side.lower() + "_pages"]]
+            if not source_legibility.lower_heaviest(review_levels, records, f"{batch['batch_id']}: не помещается в вызов"):
+                break
+            data, images = optimized_region_bundle(pair_id=pair_id, region=region, work_dir=work_dir)
         data["coverage_review"] = {
             "primary_side": batch["primary_side"], "primary_pages": batch["primary_pages"],
             "candidate_side": batch["candidate_side"], "candidate_pages": batch["candidate_pages"],
@@ -2129,6 +2199,15 @@ def _run_admitted(
     except Exception as exc:  # noqa: BLE001
         raise fail("quality_build_failed", "V3: реестр качества результата не построен", exc) from exc
 
+    def verification_fits(batch_data: dict[str, Any], batch_images: list[dict[str, Any]]) -> bool:
+        """The whole verification call against the transport budget of the run's model (3.30.0)."""
+        from . import transport as transport_mod
+        from .contracts import active_profile as _active_profile
+
+        payload, image_paths, _labels = build_codex_payload(VERIFY_PROMPT, {"pair": pair_id, **batch_data}, batch_images)
+        return transport_mod.measure_request(payload, image_paths, VERIFICATION_SCHEMA,
+                                             selection=_active_profile().selection, stage="Miner")["fits"]
+
     verification_batches: list[dict[str, Any]] = []
     verification_results: list[dict[str, Any]] = []
     verification_enabled = os.environ.get(SOURCE_VERIFICATION_ENV, "1").strip() == "1"
@@ -2145,6 +2224,7 @@ def _run_admitted(
                 page_records=pages_by_key,
                 max_batches=verification_max_batches,
                 **({'context_pages': review_context, 'max_items_per_batch': 1} if subjects_mode else {}),
+                **({'legible': True, 'fits': verification_fits} if source_legibility.enabled() else {}),
             )
         except Exception as exc:  # noqa: BLE001
             raise fail("verification_planning_failed", f"V3: проверка параметров не спланирована: {exc}", exc) from exc
@@ -2201,11 +2281,21 @@ def _run_admitted(
     apply_verification_results(quality, verification_results)
     # 3.30.0: verdicts become a new revision of every card (parameter by parameter, then the dependent
     # statements).  The untouched cards are kept in their own artifact; every edit is in the history.
+    # 3.30.0: limits of a conclusion (claim_guards.py) — a blocking finding sends the card to the engineer.
+    guard_findings: list[dict[str, Any]] = []
+    if claim_guards.enabled():
+        try:
+            guard_findings = claim_guards.findings(
+                projectchanges=final_changes, page_records=pages_by_key,
+                verdicts=claim_guards.verdict_map(quality), registers=prepared.get("sheet_register"))
+        except Exception as exc:  # noqa: BLE001
+            raise fail("claim_guards_failed", f"V3: проверка границ вывода не выполнена: {exc}", exc) from exc
     verification_applied = verified_revision_mod.apply_enabled()
     verification_application: dict[str, Any] | None = None
     if verification_applied:
         try:
-            final_changes, verification_originals = verified_revision_mod.apply_verified_revisions(final_changes, quality)
+            final_changes, verification_originals = verified_revision_mod.apply_verified_revisions(
+                final_changes, quality, claim_guards.blocking_by_card(guard_findings))
             verified_revision_mod.sync_quality_claims(quality, final_changes)
             verification_application = verified_revision_mod.application_summary(final_changes)
             _save_artifact(session_id, pair_id, "project_change_v3_verified_revision", {
@@ -2251,6 +2341,14 @@ def _run_admitted(
             _save_artifact(session_id, pair_id, "project_change_v3_source_checks", source_checks)
         except Exception as exc:  # noqa: BLE001
             raise fail("source_checks_failed", f"V3: детерминированные проверки источника не выполнены: {exc}", exc) from exc
+
+    if guard_findings:
+        try:
+            source_checks = claim_guards.merge_into_source_checks(source_checks, guard_findings,
+                                                                  pair_id=pair_id, run_id=run_id)
+            _save_artifact(session_id, pair_id, "project_change_v3_source_checks", source_checks)
+        except Exception as exc:  # noqa: BLE001
+            raise fail("source_checks_failed", f"V3: результаты проверки границ вывода не сохранены: {exc}", exc) from exc
 
     # 5. Result persistence — without it nothing is published.
     verification_summary = quality["summary"]

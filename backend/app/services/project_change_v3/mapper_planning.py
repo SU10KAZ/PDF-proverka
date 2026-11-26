@@ -25,7 +25,11 @@ def planner_mode():
 class MapperPlanner:
     def __init__(self, pair_id, structure, profile, origin_sources=None, cancelled=lambda: False):
         self.pair_id, self.structure, self.profile = pair_id, structure, profile
-        self.units = mp.new_units(structure, origin_sources)
+        from . import toc_register
+
+        registers = toc_register.registers_for(pair_id) or {}
+        self.units = mp.new_units(structure, origin_sources,
+                                  keep_together=(registers.get("NEW") or {}).get("toc_page_groups"))
         self.unit_by_page = {page: index for index, (_, pages) in enumerate(self.units) for page in pages}
         self.images = transport.PlanningImageCache()
         self.cancelled = cancelled
@@ -49,8 +53,10 @@ class MapperPlanner:
         return m
 
     def _measure(self, keys, portion=None):
+        from . import toc_register
+
         pages = [self.by_key[key] for key in keys]
-        data = {"pair": self.pair_id, "pages": pages}
+        data = toc_register.attach({"pair": self.pair_id, "pages": pages})
         if portion is not None:
             index, total, label, old_pages, new_pages = portion
             p = mp.MapperPortion(index=index, total=total, label=label,
@@ -128,8 +134,10 @@ class MapperPlanner:
         """Read files afresh and verify every exact packet before the first call."""
         if portions:
             mp.validate_portion_coverage(self.structure, portions)
+        from . import toc_register
+
         data = [mp.portion_data(self.pair_id, self.structure, p) for p in portions] if portions else [
-            {"pair": self.pair_id, "pages": self.structure}]
+            toc_register.attach({"pair": self.pair_id, "pages": self.structure})]
         output = []
         for index, item in enumerate(data):
             m = self.packet(item, fresh=True)

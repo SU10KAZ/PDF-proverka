@@ -12,6 +12,7 @@ from .contracts import (
     MAPPER_PROMPT_VERSION,
     MINER_PROMPT_SHA256,
     MINER_PROMPT_VERSION,
+    PROMPT_SET,
     REASONING,
     SCHEMA_VERSION,
     SOURCE_PACKAGING_VERSION,
@@ -56,6 +57,8 @@ def build_provenance(*, source_prep_version: str | None = None, **extra: Any) ->
         "provider_transport_version": transport_version,
         "transport_version": transport_version,
     }
+    if PROMPT_SET != "base":  # absent for the base prompts: their provenance stays byte-identical
+        out["prompt_set"] = PROMPT_SET
     out.update(extra)
     out.update(mode_provenance())
     return out

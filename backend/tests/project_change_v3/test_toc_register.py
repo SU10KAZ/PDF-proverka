@@ -1,0 +1,93 @@
+"""Содержание тома, продолжающееся на следующей странице (R-TOC-01), и его целостность при порциях (3.30.0).
+
+Пример синтетический: ни шифров, ни номеров страниц реального объекта правило не знает.
+"""
+from __future__ import annotations
+
+from backend.app.services.project_change_v3 import mapper_portions as mp
+from backend.app.services.project_change_v3 import toc_register as tr
+
+STAMP = "> **Stamp:** Code: {code} | Stage: П | Sheet: {sheet} | Наименование листа: {title}"
+
+
+def volume(toc_pages=2, attached=(1, 2, 5), listed=range(1, 7)):
+    listed = list(listed)
+    half = (len(listed) + 1) // 2 if toc_pages == 2 else len(listed)
+    lines = ["## Page 1 — Sheet 1 — Содержание тома", STAMP.format(code="АБ-1-С", sheet=1, title="Содержание тома"),
+             "| Обозначение | Наименование | Примечание |", "|---|---|---|",
+             f"| АБ-1-С | Содержание тома | На {toc_pages} листах |"]
+    lines += [f"| АБ-1 лист {n} | Схема щита {n} | |" for n in listed[:half]]
+    page = 1
+    if toc_pages == 2:
+        page = 2
+        lines += ["## Page 2 — Sheet 2", STAMP.format(code="АБ-1-С", sheet=2, title=""), "| 1 | 2 | 3 |"]
+        lines += [f"| АБ-1 лист {n} | Схема щита {n} | |" for n in listed[half:]]
+    lines += [f"## Page {page + 1} — Sheet 1 — Пояснительная записка",
+              STAMP.format(code="АБ-1-ПЗ", sheet=1, title="Пояснительная записка")]      # другая часть тома
+    for offset, n in enumerate(attached, start=2):
+        lines += [f"## Page {page + offset} — Sheet {n} — Схема щита {n}",
+                  STAMP.format(code="AБ-1", sheet=n, title=f"Схема щита {n}")]          # латинская A в шифре
+    return "\n".join(lines)
+
+
+def test_rows_are_read_from_every_contents_page_and_statuses_are_separate():
+    register = tr.build_register(volume())
+    assert register["complete"] and register["toc_page_groups"] == [[1, 2]] and register["declared_toc_pages"] == 2
+    assert {s["sheet_no"]: s["status"] for s in register["sheets"]} == {
+        "1": "ATTACHED", "2": "ATTACHED", "5": "ATTACHED",
+        "3": "LISTED_NOT_ATTACHED", "4": "LISTED_NOT_ATTACHED", "6": "LISTED_NOT_ATTACHED"}
+    # Лист 1 записки (другая часть тома со своей нумерацией) не принят за лист 1 чертежей.
+    assert next(s for s in register["sheets"] if s["sheet_no"] == "1")["pdf_page"] == 4
+    assert tr.sheet_status(register, "6") == "LISTED_NOT_ATTACHED" and tr.sheet_status(register, "40") == "NOT_LISTED"
+    assert tr.absence_claim_allowed(register)
+
+
+def test_first_contents_page_alone_is_an_incomplete_reading_and_forbids_absence():
+    register = tr.build_register(volume(), only_pages={1})
+    assert not register["complete"] and not tr.absence_claim_allowed(register)
+    assert any("объявлено на 2 листах" in reason for reason in register["incomplete_reasons"])
+    assert any("приложенные листы не найдены" in reason for reason in register["incomplete_reasons"])
+    assert tr.sheet_status(register, "6") == "UNKNOWN_TOC_READ_INCOMPLETE"       # не «исключён»
+    whole = tr.build_register(volume())
+    lost = {s["sheet_no"] for s in whole["sheets"]} - {s["sheet_no"] for s in register["sheets"]}
+    assert lost == {"4", "6"}                                                    # выглядели бы исчезнувшими
+
+
+def test_contents_split_between_portions_is_detected_and_new_units_keep_it_together():
+    groups = tr.toc_page_groups(volume())
+    assert groups == [[1, 2]]
+    assert tr.split_violations({"порция 1": [1], "порция 2": [2, 3]}, groups) == [
+        {"unit": "порция 1", "toc_pages": [1, 2], "present": [1], "missing": [2]},
+        {"unit": "порция 2", "toc_pages": [1, 2], "present": [2], "missing": [1]}]
+    assert tr.split_violations({"порция 1": [1, 2], "порция 2": [3]}, groups) == []
+    structure = [{"side": "NEW", "physical_page": n, "blocks": []} for n in (1, 2, 3, 4)]
+    assert mp.new_units(structure, None) == [("стр. 1", [1]), ("стр. 2", [2]), ("стр. 3", [3]), ("стр. 4", [4])]
+    assert mp.new_units(structure, None, keep_together=groups) == [
+        ("содержание, стр. 1–2", [1, 2]), ("стр. 3", [3]), ("стр. 4", [4])]
+
+
+def test_register_reaches_every_call_of_its_pair_and_no_other(tmp_path):
+    registers = {"OLD": tr.build_register(volume(toc_pages=1)), "NEW": tr.build_register(volume())}
+    tr.remember("pair-with-register", tmp_path, registers)
+    data = tr.attach({"pair": "pair-with-register", "pages": []})
+    assert set(data["sheet_register"]) == {"OLD", "NEW"} and data["sheet_register"]["NEW"]["complete"] is True
+    assert data["sheet_register"]["NEW"]["contents_pages"] == [[1, 2]]
+    assert tr.attach(data) is data                                                # повторно не добавляется
+    other = {"pair": "another-pair", "pages": []}
+    assert tr.attach(other) is other
+    tr.forget("pair-with-register")                                                # следующий прогон пары без реестра
+    plain = {"pair": "pair-with-register", "pages": []}
+    assert tr.attach(plain) is plain
+    tr.remember("pair-with-register", tmp_path, registers)
+    portion = mp.MapperPortion(index=1, total=2, label="стр. NEW 1–2", new_pages=[1, 2])
+    structure = [{"side": "OLD", "physical_page": 1, "blocks": []}, {"side": "NEW", "physical_page": 1, "blocks": []},
+                 {"side": "NEW", "physical_page": 2, "blocks": []}, {"side": "NEW", "physical_page": 3, "blocks": []}]
+    assert "sheet_register" in mp.portion_data("pair-with-register", structure, portion)
+    assert "sheet_register" not in mp.portion_data("another-pair", structure, portion)
+
+
+def test_titles_without_a_counterpart_are_candidates_only():
+    old = [{"sheet_no": "2", "title": "Принципиальная схема заземления и молниезащиты"},
+           {"sheet_no": "7", "title": "План расположения насосной станции"}]
+    new = [{"sheet_no": "19", "title": "Схема заземления и молниезащиты"}]
+    assert [row["sheet_no"] for row in tr.titles_without_counterpart(old, new)] == ["7"]

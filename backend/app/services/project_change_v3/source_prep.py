@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import sheet_identity, source_legibility, toc_register
 from .contracts import SOURCE_PACKAGING_VERSION
 
 _BLOCK_HDR = re.compile(r"^### BLOCK #(\d+) \[([^]]+)\]: (\S+)\s*$", re.M)
@@ -137,6 +138,7 @@ def prepare_side(
     blocks_path: Path,
     md_path: Path,
     out_dir: Path,
+    register: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     import fitz
 
@@ -255,11 +257,34 @@ def prepare_side(
                 if isinstance(source_index, int) and 0 <= source_index < len(origin_sources)
                 else None,
             }
+        if source_legibility.enabled():
+            # 3.30.0: text layer, legibility estimate and tiles of a large sheet (kept apart from ``blocks``).
+            source_legibility.prepare_page(page, side, page_no, record, page_dir)
+        critical_fields: list[dict[str, Any]] = []
+        if sheet_identity.enabled():
+            # 3.30.0: the title of the sheet in three readings (recognised stamp, PDF text layer, contents).
+            stamp_row = next((r for r in rows if r["source_block_type"] == "stamp"), None)
+            layer_block = record.get("pdf_text_layer_block") or source_legibility.text_layer(
+                page, side, page_no, source_legibility.policy())
+            critical_fields = sheet_identity.page_fields(
+                stamp_text=stamp_row["structured_md"] if stamp_row else page_stamps.get(page_no, ""),
+                stamp_bbox=stamp_row["bbox"] if stamp_row else None, layer_block=layer_block, register=register)
+            if critical_fields:
+                record["critical_fields"] = critical_fields
+                if stamp_row is not None:
+                    fixed = sheet_identity.corrected_text(stamp_row["structured_md"], critical_fields)
+                    if fixed != stamp_row["structured_md"]:
+                        stamp_row["recognised_structured_md"] = stamp_row["structured_md"]
+                        stamp_row["structured_md"] = fixed
+                        for item in summary:
+                            if item["block_id"] == stamp_row["block_id"]:
+                                item["structured_md"] = fixed
         page_json = page_dir / "page.json"
         page_json.write_text(
             json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        structure.append({"side": side, "physical_page": page_no, "blocks": summary})
+        structure.append({"side": side, "physical_page": page_no, "blocks": summary,
+                          **({"critical_fields": critical_fields} if critical_fields else {})})
     doc.close()
     return structure
 
@@ -277,13 +302,25 @@ def prepare_comparison_sources(
     source_dir = work_dir / "source"
     source_dir.mkdir(parents=True, exist_ok=True)
     structure: list[dict[str, Any]] = []
+    md_paths = {"OLD": Path(old_paths.get("markdown") or old_paths.get("md") or ""),
+                "NEW": Path(new_paths.get("markdown") or new_paths.get("md") or "")}
+    registers: dict[str, dict[str, Any]] = {}
+    if toc_register.enabled() or sheet_identity.enabled():
+        # 3.30.0: the contents of each side as a register of sheets, read from every contents page.
+        for side, md_path in md_paths.items():
+            try:
+                registers[side] = toc_register.build_register(md_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                registers = {}
+                break
     structure.extend(
         prepare_side(
             side="OLD",
             pdf_path=Path(old_paths["pdf"]),
             blocks_path=Path(old_paths["blocks"]),
-            md_path=Path(old_paths.get("markdown") or old_paths.get("md") or ""),
+            md_path=md_paths["OLD"],
             out_dir=source_dir,
+            **({"register": registers["OLD"]} if registers else {}),
         )
     )
     structure.extend(
@@ -291,10 +328,17 @@ def prepare_comparison_sources(
             side="NEW",
             pdf_path=Path(new_paths["pdf"]),
             blocks_path=Path(new_paths["blocks"]),
-            md_path=Path(new_paths.get("markdown") or new_paths.get("md") or ""),
+            md_path=md_paths["NEW"],
             out_dir=source_dir,
+            **({"register": registers["NEW"]} if registers else {}),
         )
     )
+    # The register belongs to THIS preparation of the pair: every run starts here, so a run without the
+    # flag (or with unreadable Markdown) drops whatever an earlier run of the same pair had remembered.
+    toc_register.forget(pair_id)
+    if registers and toc_register.enabled():
+        (work_dir / "SHEET_REGISTER.json").write_text(json.dumps(registers, ensure_ascii=False, indent=2), encoding="utf-8")
+        toc_register.remember(pair_id, work_dir, registers)
     structure_path = work_dir / "DOCUMENT_STRUCTURE.json"
     structure_path.write_text(
         json.dumps(structure, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -327,6 +371,7 @@ def prepare_comparison_sources(
         "manifest_path": str(manifest_path),
         "work_dir": str(work_dir),
         "source_packaging_version": SOURCE_PACKAGING_VERSION,
+        **({"sheet_register": registers} if registers and toc_register.enabled() else {}),
     }
 
 
@@ -365,12 +410,16 @@ def optimized_region_bundle(
     """Assemble Miner input, keeping all block evidence and full-page raster rules."""
     pages: list[dict[str, Any]] = []
     images: list[dict[str, Any]] = []
+    tiles: list[dict[str, Any]] = []
     for side_key, side in (("old_pages", "OLD"), ("new_pages", "NEW")):
         for page_no in region.get(side_key) or []:
             page = load_page_record(work_dir, side, int(page_no))
             # MD is the complete text source, including for legacy-shaped inputs.
             page = {key: value for key, value in page.items()
                     if key not in {"native_page_text", "native_page_text_window"}}
+            # Legible material of a large sheet (absent unless the package was prepared with it).
+            page, page_tiles = source_legibility.page_view(page, work_dir=work_dir)
+            tiles.extend(page_tiles)
             pages.append(page)
             graphic_blocks = [b for b in page["blocks"] if b["modality"] == "GRAPHIC"]
             for block in page["blocks"]:
@@ -402,5 +451,6 @@ def optimized_region_bundle(
                         },
                     }
                 )
+    images.extend(tiles)
     data = {"pair": pair_id, "frozen_region": region, "pages": pages}
-    return data, images
+    return toc_register.attach(data), images

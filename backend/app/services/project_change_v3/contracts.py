@@ -84,7 +84,21 @@ ENGINE_NAME = "projectchange_v3"
 # 3.28.2: persist exact subject substage progress, including reused answers.
 # 3.29.0: explicit subject-search model handoff; add the Sol 6.1 profile.
 # 3.29.1: audited MD TEXT / TABLE evidence metadata resolution on exact sources.
-ENGINE_VERSION = "3.29.1"
+# 3.30.0: layers behind flags that are OFF by default; with every flag off and the base prompt set the
+#         result is that of 3.29.1 (only this version string differs):
+#         * PROJECT_COMPARISON_V3_APPLY_VERIFICATION — verification verdicts reach the card, claim by claim
+#           (verified_revision.py); PROJECT_COMPARISON_V3_VERIFY_ALL — every parameter and every statement
+#           of a card without parameters is read independently;
+#         * PROJECT_COMPARISON_V3_LEGIBLE_SOURCES — PDF text layer, legibility estimate and legible tiles
+#           of large sheets for the Miner, the unmatched review and the verification, within the call
+#           budget (source_legibility.py);
+#         * PROJECT_COMPARISON_V3_SHEET_IDENTITY — the title of a sheet in three readings, corrected only
+#           on two concordant sources (sheet_identity.py);
+#         * PROJECT_COMPARISON_V3_TOC_INTEGRITY — contents of the volume as a register of sheets in every
+#           Mapper call; a contents table is never cut between NEW portions (toc_register.py);
+#         * PROJECT_COMPARISON_V3_CLAIM_GUARDS — limits of a conclusion (claim_guards.py);
+#         * PROJECT_COMPARISON_V3_PROMPT_SET — base | r1 | a1 (prompts/<set>/).
+ENGINE_VERSION = "3.30.0"
 SCHEMA_VERSION = "projectchange_v3_schema/1"
 # /3: MD is the complete text source; TEXT is authoritative, no raw PDF transcript.
 # New prompts/source identity intentionally prevent mixing old-policy checkpoints.
@@ -193,7 +207,21 @@ def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+# 3.30.0: prompt set of the process (like the provider, read once at startup).  ``base`` is the text of
+# 3.29.1 byte for byte; a set overrides only the prompts it has a file for (``prompts/<set>/<name>``):
+#   r1 — the Miner prompt frozen in the A–D experiment (legible sources, no other rule changed);
+#   a1 — r1 plus the limits of a conclusion (added/removed requirement, absence on one board, contents
+#        of the volume), the Mapper / unmatched / verification prompts that know the same material.
+PROMPT_SET = os.environ.get("PROJECT_COMPARISON_V3_PROMPT_SET", "base").strip().lower() or "base"
+if PROMPT_SET not in {"base", "r1", "a1"}:
+    raise ValueError("PROJECT_COMPARISON_V3_PROMPT_SET must be base, r1 or a1")
+
+
 def _load_prompt(name: str) -> str:
+    if PROMPT_SET != "base":
+        override = _PROMPTS_DIR / PROMPT_SET / name
+        if override.is_file():
+            return override.read_text(encoding="utf-8")
     return (_PROMPTS_DIR / name).read_text(encoding="utf-8")
 
 
