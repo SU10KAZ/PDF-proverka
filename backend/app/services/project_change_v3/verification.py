@@ -175,12 +175,52 @@ def build_verification_batches(
     return batches
 
 
+def _ref_key(ref: dict[str, Any]) -> tuple[str, int, str]:
+    return str(ref.get("side")), int(ref.get("physical_page") or 0), str(ref.get("block_id") or "")
+
+
+def reconcile_legible_refs(batch: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+    """Evidence refs of an answer to a batch with legible sheets (3.30.0); a batch without them is untouched.
+
+    The model is shown every tile of the sheets of the batch, so it also cites neighbouring blocks of the
+    same sheet and, now and then, a sheet shown for another item.  Measured on a real run: three batches
+    out of eighteen were rejected whole for that, twenty parameters were left without a verdict.
+
+    * a ref to a sheet shown in this batch is evidence the model did have: kept;
+    * a ref to anything else is dropped from the result and reported (never fatal for the batch);
+    * a result that, after that, cites no page of its own item is ``unbound``: its verdict is not applied
+      (the parameter stays FAILED), the other results of the batch are.
+    """
+    info = batch.get("legible")
+    report: dict[str, Any] = {"dropped": [], "unbound": []}
+    if not info:
+        return report
+    shown = {(sheet.split(":")[0], int(sheet.split(":")[1])) for sheet in info.get("sheets") or []}
+    own = {str(item["work_item_id"]): {(str(s["side"]), int(s["physical_page"]), str(s["block_id"]))
+                                         for s in item["sources"]} for item in batch["data"]["items"]}
+    for result in answer.get("results") or []:
+        work_id = str(result.get("work_item_id") or "")
+        sources = own.get(work_id, set())
+        pages = {key[:2] for key in sources}
+        refs = list(result.get("evidence_refs") or [])
+        kept = [ref for ref in refs if _ref_key(ref) in sources or _ref_key(ref)[:2] in shown]
+        if kept and len(kept) != len(refs):
+            report["dropped"].extend({"work_item_id": work_id, "ref": list(_ref_key(ref))}
+                                     for ref in refs if ref not in kept)
+            result["evidence_refs"] = kept
+        if not any(_ref_key(ref)[:2] in pages for ref in kept):
+            report["unbound"].append(work_id)
+    return report
+
+
 def validate_verification_answer(
     *,
     pair_id: str,
     batch: dict[str, Any],
     answer: dict[str, Any],
+    unbound: set[str] | None = None,
 ) -> None:
+    """``unbound`` — results of a legible batch already set aside by ``reconcile_legible_refs``."""
     if str(answer.get("pair")) != str(pair_id):
         raise ValueError("verification pair mismatch")
     expected = set(batch["work_item_ids"])
@@ -211,12 +251,24 @@ def validate_verification_answer(
                 and label.get("kind") == "FULL_PAGE_CONTEXT" and label.get("block_id") == ""
                 and side_page in graphic_pages[work_id]):
             context_refs[work_id].add((*side_page, ""))
+    shown = {(sheet.split(":")[0], int(sheet.split(":")[1]))
+             for sheet in (batch.get("legible") or {}).get("sheets") or []}
     for result in results:
         cited = {
             (str(ref.get("side")), int(ref.get("physical_page") or 0), str(ref.get("block_id") or ""))
             for ref in result.get("evidence_refs") or []
         }
         work_id = result["work_item_id"]
+        if shown:
+            # 3.30.0: every sheet of the batch was shown in legible tiles — a ref to it is available evidence;
+            # the binding to the item is a ref to one of its own pages.
+            if work_id in (unbound or ()):
+                continue
+            own_pages = {key[:2] for key in allowed_refs[work_id]}
+            if not any(key[:2] in own_pages for key in cited) or any(
+                    key not in allowed_refs[work_id] and key[:2] not in shown for key in cited):
+                raise ValueError(f"verification cites unavailable evidence: {result['work_item_id']}")
+            continue
         # A supplied graphic overview can supplement a concrete source-block
         # citation. It cannot replace that binding, cross work items, or make an
         # unprovided page available. Keep TEXT authority in the prepared MD.

@@ -106,7 +106,8 @@ from .supplemental import build_supplemental_batches, validate_supplemental_answ
 from .transport import TransportIntegrityError, plan_claude, plan_codex_mapper, plan_codex_miner, sha256_text
 from .validate import (EvidenceTraceabilityError, MapperEmptyAnswerError, MinerStructuralError, validate_map,
                        validate_miner)
-from .verification import apply_verification_results, build_verification_batches, validate_verification_answer
+from .verification import (apply_verification_results, build_verification_batches, reconcile_legible_refs,
+                           validate_verification_answer)
 from . import claim_guards, source_legibility, toc_register
 from . import verified_revision as verified_revision_mod
 
@@ -2235,6 +2236,15 @@ def _run_admitted(
             resume_mod.donor_review_answers(donor, "SOURCE_VERIFICATION", VERIFY_PROMPT_SHA256)
             if donor is not None and resume_mod.same_model(donor, provenance, "SOURCE_VERIFICATION") else {})
 
+        verification_notes: dict[str, dict[str, Any]] = {}
+
+        def check_parameters(batch, answer):
+            """Refs of a legible batch are reconciled first: a stray ref never costs the whole batch."""
+            notes = reconcile_legible_refs(batch, answer)
+            validate_verification_answer(pair_id=pair_id, batch=batch, answer=answer, unbound=set(notes["unbound"]))
+            if notes["dropped"] or notes["unbound"]:
+                verification_notes[batch["batch_id"]] = notes
+
         def reuse_parameters(batch, data):
             saved = donor_verification.get(_canonical_sha256(data))
             if saved is None:
@@ -2242,7 +2252,7 @@ def _run_admitted(
             answer = saved["record"]["response"]
             try:
                 _validate_json_schema(answer, VERIFICATION_SCHEMA)
-                validate_verification_answer(pair_id=pair_id, batch=batch, answer=answer)
+                check_parameters(batch, answer)
             except Exception:  # noqa: BLE001 — not the same answer after all: ask again
                 return None
             review_attempts.append({**saved["entry"], "batch_id": batch["batch_id"],
@@ -2262,7 +2272,7 @@ def _run_admitted(
                     call_id=f"{pair_id}_{batch['batch_id']}", prompt_sha256=VERIFY_PROMPT_SHA256,
                     request={"prompt": VERIFY_PROMPT, "data": data,
                              "schema": VERIFICATION_SCHEMA, "images": batch["images"]},
-                    validate=lambda answer: validate_verification_answer(pair_id=pair_id, batch=batch, answer=answer),
+                    validate=lambda answer: check_parameters(batch, answer),
                     validation_code="verification_validation_failed",
                 )
             verification_by_index[index] = {"batch_id": batch["batch_id"],
@@ -2272,8 +2282,15 @@ def _run_admitted(
                            "независимая проверка параметров", verification_by_index)
         verification_batches = [verification_by_index[i] for i in sorted(verification_by_index)]
         for row in verification_batches:
+            notes = verification_notes.get(row["batch_id"])
+            if notes:
+                row["legible_refs"] = notes
             if row["status"] == "ACCEPTED":
-                verification_results.extend(row["result"]["results"])
+                unbound = set((notes or {}).get("unbound") or [])
+                verification_results.extend(r for r in row["result"]["results"] if r["work_item_id"] not in unbound)
+                for work in quality["verification_work_items"]:
+                    if work["work_item_id"] in unbound:
+                        work["status"] = "FAILED"
             else:
                 for work in quality["verification_work_items"]:
                     if work["work_item_id"] in row["work_item_ids"]:

@@ -88,3 +88,58 @@ def test_overview_alone_cannot_replace_source_block_binding():
     with pytest.raises(ValueError, match="unavailable evidence"):
         validate_verification_answer(pair_id="p", batch=_graphic_context_batch(),
                                      answer=_context_answer(("NEW", 2, "")))
+
+
+# 3.30.0: пакет с читаемыми листами. Измерено на реальном прогоне: проверяющая модель видит фрагменты всего листа и
+# ссылается на соседние блоки той же страницы и на лист, показанный для другого параметра; три пакета из восемнадцати
+# были отклонены целиком, двадцать параметров остались без вердикта.
+def _legible_batch():
+    source = lambda side, page, block: {"side": side, "physical_page": page, "block_id": block}
+    return {"work_item_ids": ["W1", "W2"], "legible": {"mode": "full", "sheets": ["NEW:2", "OLD:5"]},
+            "data": {"items": [{"work_item_id": "W1", "sources": [source("NEW", 2, "notes")]},
+                               {"work_item_id": "W2", "sources": [source("OLD", 5, "plan")]}]}}
+
+
+def _result(work_id, *refs):
+    return {"work_item_id": work_id, "verdict": "CONFIRMED", "old_value": "1", "new_value": "2", "unit": "",
+            "explanation": "", "evidence_refs": [{"side": s, "physical_page": p, "block_id": b} for s, p, b in refs]}
+
+
+def test_legible_batch_accepts_refs_to_the_shown_sheets_and_drops_a_stray_one():
+    from backend.app.services.project_change_v3.verification import reconcile_legible_refs
+
+    batch = _legible_batch()
+    answer = {"pair": "p", "results": [
+        _result("W1", ("NEW", 2, "notes"), ("NEW", 2, "scheme"), ("OLD", 5, ""), ("NEW", 9, "elsewhere")),
+        _result("W2", ("OLD", 5, "plan"))]}
+    with pytest.raises(ValueError, match="unavailable evidence"):           # без согласования лишняя ссылка — отказ
+        validate_verification_answer(pair_id="p", batch=batch, answer=answer)
+    notes = reconcile_legible_refs(batch, answer)
+    assert notes == {"dropped": [{"work_item_id": "W1", "ref": ["NEW", 9, "elsewhere"]}], "unbound": []}
+    assert len(answer["results"][0]["evidence_refs"]) == 3                 # соседний блок и показанный лист оставлены
+    validate_verification_answer(pair_id="p", batch=batch, answer=answer, unbound=set(notes["unbound"]))
+
+
+def test_a_result_bound_to_no_page_of_its_item_is_set_aside_and_the_rest_of_the_batch_is_kept():
+    from backend.app.services.project_change_v3.verification import reconcile_legible_refs
+
+    batch = _legible_batch()
+    answer = {"pair": "p", "results": [_result("W1", ("OLD", 5, "plan")),   # показанный лист, но не страница W1
+                                       _result("W2", ("OLD", 5, "plan"))]}
+    notes = reconcile_legible_refs(batch, answer)
+    assert notes["unbound"] == ["W1"] and notes["dropped"] == []
+    validate_verification_answer(pair_id="p", batch=batch, answer=answer, unbound=set(notes["unbound"]))
+    with pytest.raises(ValueError, match="unavailable evidence: W1"):       # без отметки — прежний отказ
+        validate_verification_answer(pair_id="p", batch=batch, answer=answer)
+
+
+def test_a_batch_without_legible_sheets_is_checked_as_before():
+    from backend.app.services.project_change_v3.verification import reconcile_legible_refs
+
+    batch = {"work_item_ids": ["W1"], "data": {"items": [{"work_item_id": "W1", "sources": [
+        {"side": "NEW", "physical_page": 2, "block_id": "b2"}]}]}}
+    answer = {"pair": "p", "results": [_result("W1", ("NEW", 2, "b2"), ("NEW", 2, "other"))]}
+    assert reconcile_legible_refs(batch, answer) == {"dropped": [], "unbound": []}
+    assert len(answer["results"][0]["evidence_refs"]) == 2
+    with pytest.raises(ValueError, match="unavailable evidence"):
+        validate_verification_answer(pair_id="p", batch=batch, answer=answer)
