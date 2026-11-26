@@ -152,6 +152,11 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
                           "gpt-6.1-sol", "ProjectChange V3 / Sol 6.1"),
     "opus55": ModelProfile("opus55", "Opus 5.5 (claude-opus-5-5)", "claude", "claude_code_cli_subscription",
                            "claude-opus-5-5", "ProjectChange V3 / Opus 5.5"),
+    # Model comparison of 27.11.2026 (experiments/projectchange_v3_models_20261127): a transport
+    # adapter only — the same Claude CLI transport, prompts, schemas and packaging as opus55/sonnet55.
+    # Not in the production menu (PROJECT_COMPARISON_V3_MODEL_CHOICES decides what a run may pick).
+    "haiku55": ModelProfile("haiku55", "Haiku 5.5 (claude-haiku-5-5)", "claude", "claude_code_cli_subscription",
+                            "claude-haiku-5-5", "ProjectChange V3 / Haiku 5.5"),
     # The pre-3.9 Claude default; kept so PROVIDER=claude behaves exactly as before.
     "opus5": ModelProfile("opus5", "Opus 5 (claude-opus-5)", "claude", "claude_code_cli_subscription",
                           "claude-opus-5", "ProjectChange V3 / Opus"),
