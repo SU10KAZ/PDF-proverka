@@ -1,0 +1,121 @@
+"""Короткий тест измерений: повтор, ошибка, обрезанный ответ и возобновление не теряются в сводке.
+
+Обращений к моделям нет: вместо CLI Codex и Claude подставлен ``fake_cli.py``, а вызовы идут через настоящие
+провайдер и шлюз движка — то есть через те же обёртки журнала, что в прогонах.
+
+Запуск из корня рабочей копии:
+  PYTHONPATH=. <venv>/python experiments/projectchange_v3_models_20261127/stand/test_journal.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FAKE = str(HERE / "fake_cli.py")
+SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False}
+
+
+def main() -> int:
+    work = Path(tempfile.mkdtemp(prefix="pcv3_journal_test_"))
+    os.chmod(FAKE, 0o755)
+    os.environ["STAGE_COMPARISON_AI_CODEX_BIN"] = FAKE
+    os.environ["FAKE_CLI_STATE"] = str(work / "fake_state")
+    os.environ["STAGE_COMPARISON_AI_ENV_ALLOWLIST_EXTRA"] = "FAKE_CLI_STATE"
+    sys.path.insert(0, str(HERE))
+    import normalize
+    import reconcile
+    from journal import Journal
+
+    from backend.app.services.project_change_v3.provider import ClaudeOpusProvider, CodexProvider, ProviderError
+    from backend.app.services.stage_comparison.ai import gateway
+
+    # состояние подставного CLI должно дойти до дочернего процесса: шлюз чистит окружение по белому списку
+    original_env = gateway._clean_env
+    gateway._clean_env = lambda run_id: {**original_env(run_id), "FAKE_CLI_STATE": os.environ["FAKE_CLI_STATE"]}
+
+    kit = work / "kit"
+    root = kit / "testseries"
+
+    def call(provider, text, call_id):
+        try:
+            return provider.complete(stage="TEST", call_id=call_id, pair_id="t", prompt=text, data={"n": call_id},
+                                     schema=SCHEMA, images=[]), None
+        except ProviderError as exc:
+            return None, exc.code
+
+    codex = lambda: CodexProvider(model="fake-codex")                                   # noqa: E731
+    claude = lambda: ClaudeOpusProvider(model="claude-fake", binary=FAKE)             # noqa: E731
+    outcomes = {}
+    journal = Journal(root, experiment_id="test", config_id="cfg", run_id="run1", series="test", blobs=kit / "blobs",
+                      sample_load_s=0).start(reason="test")
+    outcomes["codex_ok"] = call(codex(), "задание [[FAKE:ok]]", "c1")
+    outcomes["codex_error"] = call(codex(), "задание [[FAKE:error]]", "c2")
+    outcomes["codex_truncated"] = call(codex(), "задание [[FAKE:truncated]]", "c3")
+    outcomes["claude_ok"] = call(claude(), "задание [[FAKE:ok]]", "c4")
+    outcomes["claude_truncated"] = call(claude(), "задание [[FAKE:truncated]]", "c5")
+    outcomes["claude_format_retry"] = call(claude(), "задание [[FAKE:format_retry]]", "c6")
+    # повтор стенда: первая попытка — отказ провайдера, вторая — ответ
+    outcomes["retry_first"] = call(codex(), "задание [[FAKE:fail_once:k1]]", "c7_a1")
+    outcomes["retry_second"] = call(codex(), "задание [[FAKE:fail_once:k1]]", "c7_a2")
+    journal.stop()
+    # возобновление: новый процесс журнала на той же папке продолжает нумерацию и виден как второй старт
+    resumed = Journal(root, experiment_id="test", config_id="cfg", run_id="run1", series="test", blobs=kit / "blobs",
+                      sample_load_s=0).start(reason="resume")
+    outcomes["after_resume"] = call(claude(), "задание [[FAKE:ok]]", "c8")
+    resumed.stop()
+
+    data = normalize.build(kit)
+    report = reconcile.check(kit, data)
+    run = data["runs"][0]
+    calls = {c["call_id"]: c for c in data["calls"]}
+    attempts = data["attempts"]
+    checks = {
+        "все 9 обращений в сводке": run["calls"] == 9 and len(data["calls"]) == 9,
+        "все 9 запусков CLI в сводке": run["launches"] == 9 and len(attempts) == 9,
+        "ошибки учтены (4 неуспешных обращения)": run["calls_error"] == 4
+        and {k for k, v in outcomes.items() if v[1]} == {"codex_error", "codex_truncated", "claude_truncated", "retry_first"},
+        "повтор виден двумя обращениями, первое — отказ": calls["c7_a1"]["status"] == "ERROR" and calls["c7_a2"]["status"] == "OK",
+        "обрезанный ответ Claude виден (truncated_requests = 1)": run["truncated_requests"] == 1,
+        "исправление формата внутри сессии видно (1 отклонённая выдача, 2 запроса)": run["structured_output_rejected"] == 1
+        and next(a for a in attempts if a["call_seq"] == calls["c6"]["call_seq"])["requests_visible"] == 2,
+        "возобновление видно (2 старта процесса, нумерация продолжена)": run["process_starts"] == 2
+        and calls["c8"]["call_seq"] == 9,
+        # расход: Codex ok/truncated/retry_second дали turn.completed (3 × 1000/50); Codex error и первый повтор — без счётчика;
+        # Claude ok ×2 = 510/40, truncated = 510/40, format_retry = 1082/85
+        "расход входа сходится, включая неуспешные обращения": run["input_tokens"] == 3 * 1000 + 3 * 510 + 1082,
+        "расход выхода сходится": run["output_tokens"] == 3 * 50 + 3 * 40 + 85,
+        "расход неуспешных обращений выделен": run["failed_calls_input_tokens"] == 1000 + 510
+        and report["G_failed_call_tokens"]["input_tokens"] == 1510,
+        "запуски с неизвестным расходом сосчитаны (2) и имеют причину": report["G_launches_usage_unknown"] == 2
+        and all(row["reason"] for row in report["C_launches_usage_unknown"]),
+        "кэш и рассуждение не прибавлены второй раз": run["cached_input_tokens"] == 3 * 200 + 500
+        and run["reasoning_tokens"] == 3 * 30 + 4 * 15,
+        "сумма запросов внутри сессии Claude равна итогу сессии": not report["F_claude_request_sum_mismatch"],
+        "сверка без необъяснённых расхождений": report["ok"],
+        # отказавших запусков три (ошибка Codex, первая попытка повтора, обрезанный ответ Claude); уведомление Codex
+        # о Code Mode есть в каждом потоке Codex и отказом не считается
+        "уведомление Codex не считается отказом запуска": run["launches_failed"] == 3,
+        "обрезанный ответ Codex виден (сессия завершена, ответа нет)": run["launches_completed_without_answer"] == 1
+        and calls["c3"]["status"] == "ERROR",
+    }
+    print(json.dumps({"outcomes": {k: (bool(v[0]), v[1]) for k, v in outcomes.items()},
+                      "run": {k: run[k] for k in ("calls", "calls_error", "launches", "launches_failed", "launches_usage_unknown",
+                                                  "truncated_requests", "structured_output_rejected", "process_starts",
+                                                  "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens",
+                                                  "failed_calls_input_tokens", "cost_usd_cli_estimate")},
+                      "problems": report["problems"]}, ensure_ascii=False, indent=1))
+    failed = [name for name, ok in checks.items() if not ok]
+    for name, ok in checks.items():
+        print(("ПРОЙДЕНО  " if ok else "ОТКАЗ     ") + name)
+    shutil.rmtree(work, ignore_errors=True)
+    print(f"итог: {len(checks) - len(failed)} из {len(checks)}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

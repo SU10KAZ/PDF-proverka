@@ -92,7 +92,7 @@ def image_info(path: str) -> dict[str, Any]:
 
 def parse_codex_stream(stdout: str) -> dict[str, Any]:
     """Что сообщает поток ``codex exec --json``. Счётчик turn.completed — нарастающий итог сессии CLI."""
-    turns, items, errors, thread_id, compactions = [], {}, [], None, 0
+    turns, items, errors, notices, thread_id, compactions = [], {}, [], [], None, 0
     for line in (stdout or "").splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -115,11 +115,12 @@ def parse_codex_stream(stdout: str) -> dict[str, Any]:
             name = str(item.get("type"))
             items[name] = items.get(name, 0) + 1
             if name == "error":
-                errors.append(str(item.get("message"))[:1000])
+                # Элемент потока типа error — уведомление CLI (например, об отключённом Code Mode), а не отказ хода.
+                notices.append(str(item.get("message"))[:1000])
             if name in ("context_compaction", "contextCompaction"):
                 compactions += 1
     return {"transport": "codex_exec_json", "thread_id": thread_id, "turn_completed_usage": turns,
-            "items_completed": items, "error_events": errors, "context_compactions": compactions,
+            "items_completed": items, "error_events": errors, "notice_items": notices, "context_compactions": compactions,
             "models_named_in_stream": [], "model_disclosed_by_transport": False,
             "requests_visible": None,
             "requests_note": "поток codex exec не показывает отдельные запросы к модели; виден только итог сессии"}
