@@ -68,12 +68,15 @@ def e2e(kit: Path) -> None:
         if summary.get("set") != "eom":
             continue
         label = summary["label"]
+        run_meta = common.read_json(stand / "run_meta.json") if (stand / "run_meta.json").exists() else {}
+        # Смешанная конфигурация (модель назначена по стадиям) — отдельный вариант серии.
+        variant = "mixed" if run_meta.get("routes") else summary["profile"]
         runs = glob.glob(str(stand / "comparison/sessions/*/pairs/*/production/runs/*"))
         result_path = Path(runs[0]) / "project_change_v3_result.json" if runs else None
-        call = out / f"{ORDER.get(summary['profile'], 9) + 1}_{label}"
+        call = out / f"{ORDER.get(variant, len(ORDER)) + 1}_{label}"
         repeat = int(label.rsplit("_e", 1)[1].split("_")[0]) if "_e" in label else 0
         usage = summary.get("usage_total_by_engine") or {}
-        meta = {"order": 0, "variant": summary["profile"], "repeat": repeat, "label": label, "final_attempt": 1, "final": True,
+        meta = {"order": 0, "variant": variant, "repeat": repeat, "label": label, "final_attempt": 1, "final": True,
                 "source": f"e2e/runs/{label}", "run_status": summary.get("status"),
                 "attempts": [{"attempt": 1, "duration_s": summary.get("wall_seconds_to_report"),
                               "usage": {"input_tokens": usage.get("input_tokens"), "cached_input_tokens": usage.get("cached_input_tokens"),

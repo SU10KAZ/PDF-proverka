@@ -123,7 +123,11 @@ def facts_of(stand: Path, journal_calls: list[dict], stage_rows: list[dict], run
     summary = load_json(stand / "collected" / "summary.json")
     meta = load_json(stand / "run_meta.json") or {}
     label = stand.name
-    out = {"label": label, "set": (summary or {}).get("set") or meta.get("name"), "profile": (summary or {}).get("profile") or meta.get("profile"),
+    base_profile = (summary or {}).get("profile") or meta.get("profile")
+    routes = meta.get("routes") or {}
+    # Смешанная конфигурация (модель назначена по стадиям) в таблицах идёт отдельной строкой «mixed».
+    out = {"label": label, "set": (summary or {}).get("set") or meta.get("name"), "profile": "mixed" if routes else base_profile,
+           "base_profile": base_profile, "routes": routes,
            "model_requested": meta.get("model_requested"), "repo_commit": meta.get("repo_commit"), "started": meta.get("started")}
     if not summary:
         if running(stand, label):
@@ -165,6 +169,10 @@ def facts_of(stand: Path, journal_calls: list[dict], stage_rows: list[dict], run
     reported_all = {m for row in stage_models.values() for m in row["reported"]}
     expected = meta.get("model_requested")
     same = lambda a, b: bool(a) and bool(b) and (a == b or a.startswith(b + "-") or b.startswith(a + "-"))  # noqa: E731
+    # Назначенная модель стадии: по маршруту смешанной конфигурации, иначе — модель прогона.
+    assigned = {stage: (routes.get(stage) or {}).get("model") or expected for stage in stage_models}
+    by_assignment = all(set(row["requested"]) == {assigned[stage]} and all(same(m, assigned[stage]) for m in row["reported"])
+                        for stage, row in stage_models.items())
     out.update({
         "status": summary.get("status"), "reason_code": summary.get("reason_code"), "message": summary.get("message"),
         "engine_version": summary.get("engine_version"),
@@ -181,7 +189,9 @@ def facts_of(stand: Path, journal_calls: list[dict], stage_rows: list[dict], run
                                                          "reasoning_tokens", "cost_usd_cli_estimate")} for row in stage_rows},
         "one_model_on_every_stage": {"requested_models": sorted(m for m in requested_all if m), "reported_models": sorted(reported_all),
                                      "ok": requested_all == {expected} and all(same(m, expected) for m in reported_all),
+                                     "mixed": bool(routes), "assigned_by_stage": assigned, "assigned_models_confirmed": by_assignment,
                                      "disclosed": bool(reported_all),
+                                     "disclosed_stages": sorted(s for s, row in stage_models.items() if row["reported"]),
                                      "by_stage": {s: {"calls": row["calls"], "requested": dict(row["requested"]), "reported": dict(row["reported"])}
                                                   for s, row in stage_models.items()}},
         "mapper": {"regions": (summary.get("map") or {}).get("regions"),
@@ -250,6 +260,14 @@ def main() -> None:
             for stand in sorted((kit / "e2e" / "runs").glob("*")) if stand.is_dir()]
     common.write_json(kit / "e2e" / "E2E_FACTS.json", {"runs": rows})
     names = {r["profile"]: r["requested_name"] for r in common.REQUESTED}
+    profiles = list(common.PROFILES)
+    mixed_rows = [r for r in rows if r.get("profile") == "mixed"]
+    if mixed_rows:
+        first = mixed_rows[0]
+        parts = [f"поиск — {names.get(first['base_profile'], first['base_profile'])}"]
+        parts += [f"{stage} — {names.get(route['profile'], route['profile'])}" for stage, route in sorted(first["routes"].items())]
+        names["mixed"] = "Смешанная (" + ", ".join(parts) + ")"
+        profiles.append("mixed")
     lines = ["# Сквозные прогоны: факты по артефактам и журналам", ""]
     for set_name, title in (("eom", "ЭОМ Stories (OLD 48 стр. → NEW 19 стр.)"), ("control272", "ИОС3.1 объекта 272 (OLD 26 стр. → NEW 29 стр.)")):
         subset = sorted((r for r in rows if r.get("set") == set_name), key=lambda r: (common.PROFILES.index(r["profile"]) if r["profile"] in common.PROFILES else 9, r["label"]))
@@ -273,10 +291,12 @@ def main() -> None:
                 f"{fmt(j.get('cost_usd_cli_estimate'), 2) if j.get('cost_usd_cli_estimate') is not None else '—'} | {r['miner']['cards_before_dedupe']} | {r['result']['cards']} | "
                 f"{r['published_items']} | {r['review_items']} | {r['result']['hints']} | {r['consolidation']['status']} | "
                 f"{'выполнены' if man.get('all_ok') else 'НЕТ: ' + '; '.join(man.get('failed') or [man.get('not_checked') or man.get('error') or '?'])} | "
-                f"{'да' if one['ok'] else 'НЕТ'}{'' if one['disclosed'] else ' (по параметру запуска)'} |")
+                + (f"смешанная; назначенные модели стадий: {'подтверждены' if one['assigned_models_confirmed'] else 'НЕТ'}"
+                   f" (имя модели в ответе видно на стадиях: {', '.join(one['disclosed_stages']) or 'ни на одной'}) |" if one.get("mixed") else
+                   f"{'да' if one['ok'] else 'НЕТ'}{'' if one['disclosed'] else ' (по параметру запуска)'} |"))
         lines += ["", "### Медианы по моделям (в скобках — прогоны)", "",
                   "| Модель | Завершено | Время до отчёта, мин | Вход, млн ток. | Выход, тыс. ток. | В отчёте | На ручной проверке |", "|---|---|---|---|---|---|---|"]
-        for profile in common.PROFILES:
+        for profile in profiles:
             rs = [r for r in subset if r["profile"] == profile and r.get("status") not in ("INTERRUPTED", "RUNNING")]
             if not rs:
                 continue
@@ -288,7 +308,7 @@ def main() -> None:
                          f"{col(lambda r: (r.get('journal') or {}).get('output_tokens'), 0, 1e3)} | {col(lambda r: r['published_items'])} | {col(lambda r: r['review_items'])} |")
         lines += ["", "### Время и токены по стадиям (медиана завершённых прогонов модели)", "",
                   "| Модель | Стадия | Обращений | Время стадии, мин | Сумма длительностей вызовов, мин | Вход, тыс. ток. | Выход, тыс. ток. | Доля входа прогона, % |", "|---|---|---|---|---|---|---|---|"]
-        for profile in common.PROFILES:
+        for profile in profiles:
             done = [r for r in subset if r["profile"] == profile and r.get("reason_code") == "v3_completed"]
             if not done:
                 continue
