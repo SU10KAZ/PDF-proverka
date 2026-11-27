@@ -68,8 +68,13 @@ def mandatory(stand: Path, summary: dict, run_dir: Path) -> dict:
     no_view = [i.get("projectchange_id") or i.get("id") for i in items if not i.get("verification")]
     cond["M5 у каждой карточки и итогового элемента есть состояние проверки"] = {"ok": not no_revision and not no_view, "violations": no_revision + no_view}
     blocking = sorted({f["projectchange_id"] for f in checks.get("findings") or [] if f.get("blocking") and str(f.get("finding_id", "")).startswith("CG-")})
-    not_held = [cid for cid in blocking if cid in cards and (cards[cid].get("verification_revision") or {}).get("publication_state") != "REVIEW"]
-    cond["M6 блокирующая находка стража ведёт к ручной проверке"] = {"ok": not not_held, "violations": not_held, "blocked": blocking}
+    # Карточка удержана, если она не допущена к публикации (REVIEW либо WITHDRAWN — снята проверкой) и в итоговом
+    # представлении не стоит в публикуемом канале.
+    state_of = {cid: (cards[cid].get("verification_revision") or {}).get("publication_state") for cid in blocking if cid in cards}
+    not_held = [cid for cid, state in state_of.items()
+                if state not in ("REVIEW", "WITHDRAWN") or (by_card.get(cid) or {}).get("channel") in PUBLISHED]
+    cond["M6 блокирующая находка стража ведёт к ручной проверке"] = {"ok": not not_held, "violations": not_held, "blocked": blocking,
+                                                                    "states": state_of}
     corrections, lost = [], []
     for cid, card in cards.items():
         for h in (card.get("verification_revision") or {}).get("history") or []:
