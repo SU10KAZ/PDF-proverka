@@ -147,12 +147,20 @@ def main() -> None:
     stage3 = common.read_json(base / "STAGE3_VERDICTS.json")["items"]
     overrides_path = kit / "scoring" / "verifier_overrides.json"
     overrides = common.read_json(overrides_path) if overrides_path.exists() else {}
+    # Отдельная версия эксперимента (изменённый промпт, часть набора) описана в <серия>/VARIANT.json: оцениваются
+    # только её пакеты.
+    variant_path = kit / args.series / "VARIANT.json"
+    variant = common.read_json(variant_path) if variant_path.exists() else None
+    subset = set(variant["batches"]) if variant else None
     items = {}                                   # ключ задания → сведения из пакета
     for row in taskset["batches"]:
+        if subset is not None and row["task_batch"] not in subset:
+            continue
         frozen = common.read_json(base / "batches" / f"{row['task_batch']}.json")
         source = "synthetic" if row["synthetic"] else row["source_run"]
         for item in frozen["data"]["items"]:
             items[f"{source}::{item['work_item_id']}"] = {"task_batch": row["task_batch"], "source": source, "item": item}
+    truth = {key: value for key, value in truth.items() if key in items}
     results, passes, review = [], [], []
     for channel in ("claude", "codex"):
         for pass_dir in sorted((kit / args.series / channel).glob("*_p[0-9]")):
@@ -247,8 +255,10 @@ def main() -> None:
     n_correct = sum(1 for v in truth.values() if v["original"] == "correct")
     lines = [f"# Изолированная серия Verifier ({args.series}): предварительная оценка", "",
              f"Истинность заданий: {truth_doc['status']}.", "",
-             f"Набор: {len(taskset['batches'])} пакетов, {len(items)} пунктов; размечено {len(truth)}: исходное значение неверно — {n_wrong}, "
-             f"верно — {n_correct}, синтетика UNREADABLE — 2. В скобках — значения по проходам.", "",
+             *([f"ОТДЕЛЬНАЯ ВЕРСИЯ ЭКСПЕРИМЕНТА: промпт «{variant['prompt_variant']}», пакетов {len(variant['batches'])} из "
+                f"{len(taskset['batches'])}. В основную таблицу серии verifier эти числа не переносятся.", ""] if variant else []),
+             f"Набор: {len(subset) if subset is not None else len(taskset['batches'])} пакетов, {len(items)} пунктов; размечено {len(truth)}: исходное значение неверно — {n_wrong}, "
+             f"верно — {n_correct}, синтетика UNREADABLE — {len(truth) - n_wrong - n_correct}. В скобках — значения по проходам.", "",
              "## Исходное значение неверно (нужно исправить или отказаться от уверенного вывода)", "",
              "| Модель | Верное исправление | Обоснованный отказ | Ложное подтверждение | Исправление на неверное | Вердикта нет |", "|---|---|---|---|---|---|"]
 

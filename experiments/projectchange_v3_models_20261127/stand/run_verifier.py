@@ -9,6 +9,10 @@
   PROJECT_COMPARISON_V3_LEGIBLE_SOURCES=1 PROJECT_COMPARISON_V3_PROMPT_SET=a1 PYTHONPATH=. <venv>/python \
       .../stand/run_verifier.py --channel codex [--concurrency 6] [--series verifier]
 Повторный запуск продолжает: выполненные пакеты не повторяются.
+
+Отдельная версия эксперимента (в основную таблицу не переносится): ``--prompt-variant mdfix --series verifier_mdfix``
+заменяет в замороженном промпте одно правило — о приоритете Markdown для текстовых блоков — единым исправленным
+правилом для всех моделей; ``--only-batches`` ограничивает набор пакетов. Остальной вход тот же, байт в байт.
 """
 from __future__ import annotations
 
@@ -27,6 +31,31 @@ from journal import Journal
 from run_miner import CAPACITY_CODES, CHANNELS, RETRY_POLICY, TRANSIENT_CODES, is_limit
 
 
+# Правило замороженного промпта a1 о текстовых блоках (известная проблема A1: приоритет ошибочного Markdown) и единое
+# исправленное правило отдельного короткого теста. Меняется только этот абзац.
+MD_RULE_FROZEN = (
+    "Для TEXT и блоков с md_block_type=TEXT structured_md — эталон: текст извлечён\n"
+    "полностью и корректно. Проверяй значение, заявленное моделью, по этому MD;\n"
+    "не перепроверяй распознавание и не заменяй текст значением с растра или PDF.\n"
+    "Если заявленного значения нет в MD, это не повод считать MD ошибочным.\n")
+MD_RULE_FIXED = (
+    "Для TEXT и блоков с md_block_type=TEXT structured_md — результат распознавания листа: сильный источник,\n"
+    "но в нём возможны ошибки отдельных символов и цифр. Там, где значение читается на изображении листа,\n"
+    "увеличенном фрагменте или в текстовом слое PDF, сверяй MD с ними; при расхождении верным считай прочтение\n"
+    "по изображению и текстовому слою и назови оба прочтения в explanation. Где изображение нечитаемо и слоя\n"
+    "нет — проверяй по MD. Если заявленного значения нет в MD, это не повод считать MD ошибочным.\n")
+
+
+def variant_prompt(frozen: str, variant: str) -> str:
+    if variant == "frozen":
+        return frozen
+    if variant != "mdfix":
+        raise SystemExit(f"неизвестный вариант промпта: {variant}")
+    if frozen.count(MD_RULE_FROZEN) != 1:
+        raise SystemExit("в замороженном промпте не найден абзац о приоритете Markdown — вариант mdfix собрать нельзя")
+    return frozen.replace(MD_RULE_FROZEN, MD_RULE_FIXED)
+
+
 def load_batches(base: Path) -> list[dict]:
     manifest = common.read_json(base / "VERIFIER_TASKSET.json")
     batches = []
@@ -39,7 +68,8 @@ def load_batches(base: Path) -> list[dict]:
     return batches
 
 
-def one_batch(out: Path, batch: dict, profile_key: str, pass_no: int, prompt: str, schema: dict, journal: Journal) -> dict:
+def one_batch(out: Path, batch: dict, profile_key: str, pass_no: int, prompt: str, schema: dict, journal: Journal,
+              series: str = "verifier", frozen_prompt: str | None = None) -> dict:
     from backend.app.services.project_change_v3.provider import ProviderError, build_codex_payload
     from backend.app.services.project_change_v3.verification import reconcile_legible_refs, validate_verification_answer
 
@@ -48,17 +78,23 @@ def one_batch(out: Path, batch: dict, profile_key: str, pass_no: int, prompt: st
     meta_path = call_dir / "meta.json"
     if meta_path.exists() and common.read_json(meta_path).get("final"):
         return common.read_json(meta_path)
-    payload, _paths, _ = build_codex_payload(prompt, batch["data"], batch["images"])
+    # Данные и изображения сверяются с замороженным входом всегда — через вход с замороженным промптом.
+    payload, _paths, _ = build_codex_payload(frozen_prompt or prompt, batch["data"], batch["images"])
     if hashlib.sha256(payload.encode("utf-8")).hexdigest() != batch["payload_sha256"]:
         raise RuntimeError(f"вход пакета {batch['task_batch']} отличается от замороженного")
     meta = {"profile": profile_key, "pass": pass_no, "task_batch": batch["task_batch"], "synthetic": batch["synthetic"],
             "items": len(batch["work_item_ids"]), "payload_sha256": batch["payload_sha256"], "attempts": [], "final": False}
+    if frozen_prompt is not None and prompt != frozen_prompt:
+        sent, _paths, _ = build_codex_payload(prompt, batch["data"], batch["images"])
+        meta["payload_sha256_sent"] = hashlib.sha256(sent.encode("utf-8")).hexdigest()
+        meta["prompt_sha256_sent"] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    call_prefix = "pcv3m_verify" if series == "verifier" else f"pcv3m_{series}"
     limit_waits, attempt = 0, 0
-    with journal.scoped(config_id=f"verifier/{profile_key}", run_id=f"verifier/{profile_key}/p{pass_no}"):
+    with journal.scoped(config_id=f"{series}/{profile_key}", run_id=f"{series}/{profile_key}/p{pass_no}"):
         while True:
             attempt += 1
             provider, _profile, _binary = common.make_provider(profile_key)
-            call_id = f"pcv3m_verify_{profile_key}_p{pass_no}_{batch['task_batch']}_a{attempt}"
+            call_id = f"{call_prefix}_{profile_key}_p{pass_no}_{batch['task_batch']}_a{attempt}"
             started, t0 = common.now(), time.monotonic()
             answer, error = None, None
             try:
@@ -128,7 +164,11 @@ def main() -> None:
     ap.add_argument("--concurrency", type=int, default=6)
     ap.add_argument("--series", default="verifier")
     ap.add_argument("--passes", default="")
+    ap.add_argument("--prompt-variant", default="frozen", choices=("frozen", "mdfix"))
+    ap.add_argument("--only-batches", default="", help="идентификаторы пакетов через запятую; пусто — весь набор")
     args = ap.parse_args()
+    if (args.prompt_variant != "frozen" or args.only_batches) and args.series == "verifier":
+        raise SystemExit("изменённый промпт или неполный набор — отдельная версия эксперимента: задайте --series")
     common.pin_binaries()
     os.environ.setdefault("PROJECT_COMPARISON_V3_LEGIBLE_SOURCES", "1")
     os.environ.setdefault("PROJECT_COMPARISON_V3_PROMPT_SET", "a1")
@@ -143,17 +183,34 @@ def main() -> None:
     if contracts.VERIFY_PROMPT_SHA256 != manifest["verify_prompt_sha256"]:
         raise SystemExit("промпт проверки отличается от того, с которым собран набор")
     batches = load_batches(base)
+    if args.only_batches:
+        only = [name for name in args.only_batches.split(",") if name]
+        unknown = sorted(set(only) - {b["task_batch"] for b in batches})
+        if unknown:
+            raise SystemExit(f"в наборе нет пакетов: {unknown}")
+        batches = [b for b in batches if b["task_batch"] in set(only)]
+    prompt = variant_prompt(contracts.VERIFY_PROMPT, args.prompt_variant)
+    prompt_sha256 = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     out = kit / args.series / args.channel
     out.mkdir(parents=True, exist_ok=True)
+    if args.series != "verifier":
+        common.write_json(kit / args.series / "VARIANT.json", {
+            "series": args.series, "prompt_variant": args.prompt_variant, "frozen_prompt_sha256": contracts.VERIFY_PROMPT_SHA256,
+            "prompt_sha256": prompt_sha256, "prompt": prompt,
+            "replaced_rule": MD_RULE_FROZEN if args.prompt_variant == "mdfix" else None,
+            "new_rule": MD_RULE_FIXED if args.prompt_variant == "mdfix" else None,
+            "batches": [b["task_batch"] for b in batches],
+            "note": "отдельная версия эксперимента; результаты не переносятся в основную таблицу серии verifier"})
     schedule = common.read_json(kit / "protocol" / "SCHEDULE.json")["verifier"][args.channel]
     wanted = set(args.profiles.split(",")) if args.profiles else set(CHANNELS[args.channel])
     passes = {int(p) for p in args.passes.split(",")} if args.passes else {1, 2, 3}
     plan = [row for row in schedule if row["profile"] in wanted and row["repeat"] in passes]
-    journal = Journal(out, experiment_id=common.EXPERIMENT_ID, config_id=f"verifier/{args.channel}", run_id=f"verifier/{args.channel}",
-                      series="verifier", blobs=kit / "blobs",
+    journal = Journal(out, experiment_id=common.EXPERIMENT_ID, config_id=f"{args.series}/{args.channel}",
+                      run_id=f"{args.series}/{args.channel}", series=args.series, blobs=kit / "blobs",
                       context={"repo": common.repo_state(), "engine_version": contracts.ENGINE_VERSION, "reasoning": contracts.REASONING,
                                "concurrency": args.concurrency, "retry_policy": RETRY_POLICY, "prompt_set": contracts.PROMPT_SET,
-                               "verify_prompt_sha256": contracts.VERIFY_PROMPT_SHA256, "batches": len(batches),
+                               "verify_prompt_sha256": contracts.VERIFY_PROMPT_SHA256, "prompt_variant": args.prompt_variant,
+                               "prompt_sha256_sent": prompt_sha256, "only_batches": args.only_batches or None, "batches": len(batches),
                                "items": sum(len(b["work_item_ids"]) for b in batches), "schedule": plan}).start(reason="verifier_series")
     done = []
     try:
@@ -162,8 +219,9 @@ def main() -> None:
             journal.event("pass_start", profile=row["profile"], pass_no=row["repeat"], order=row["order"])
             results = []
             with cf.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-                futures = [pool.submit(one_batch, out, batch, row["profile"], row["repeat"], contracts.VERIFY_PROMPT,
-                                       contracts.VERIFICATION_SCHEMA, journal) for batch in batches]
+                futures = [pool.submit(one_batch, out, batch, row["profile"], row["repeat"], prompt,
+                                       contracts.VERIFICATION_SCHEMA, journal, args.series, contracts.VERIFY_PROMPT)
+                           for batch in batches]
                 for future in cf.as_completed(futures):
                     try:
                         results.append(future.result())
