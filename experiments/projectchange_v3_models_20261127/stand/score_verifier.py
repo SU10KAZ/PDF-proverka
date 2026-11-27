@@ -35,6 +35,8 @@ RU = {"RIGHT_CORRECTION": "верное исправление", "JUSTIFIED_REFU
 def norm(value) -> str:
     s = str(value or "").lower().replace("ё", "е")
     s = re.sub(r"[×х*]", "x", s)
+    # Пробел или тире между двумя цифрами — граница чисел («ввод 2 — 133,67», «0,2–12,4»): без неё числа сливались бы.
+    s = re.sub(r"(?<=\d)[\s\u00a0\-‑–—−]+(?=\d)", "|", s)
     s = re.sub(r"[\s ]+", "", s)
     s = re.sub(r"[-‑–—−]", "", s)
     s = re.sub(r"(?<=\d)\.(?=\d)", ",", s)
@@ -243,7 +245,27 @@ def main() -> None:
     for (profile, _item), values in by_item.items():
         if len(values) >= 2:
             stability.setdefault(profile, Counter())["same" if len(set(values.values())) == 1 else "differs"] += 1
+    # Итог для выбора модели стадии проверки (порядок критериев — protocol/MIXED_RULE.md): критическая ошибка — подтверждение
+    # неверного значения либо исправление верного значения на неверное; суммы за все проходы на размеченных заданиях.
+    MD_TAG = "известная проблема A1: приоритет Markdown"
+    selection = {}
+    for profile in sorted({r["profile"] for r in results}, key=common.PROFILES.index):
+        own = [r for r in results if r["profile"] == profile and "outcome" in r]
+        count = Counter(r["outcome"] for r in own)
+        critical = [r for r in own if r["outcome"] in ("FALSE_CONFIRM", "FALSE_CONFIRM_UNREADABLE", "WRONG_CORRECTION_OF_CORRECT")]
+        times = [i["wall_s"] for i in passes if i["profile"] == profile and i["wall_s"] is not None]
+        selection[profile] = {
+            "passes": len({r["pass"] for r in own}), "false_confirm": count["FALSE_CONFIRM"] + count["FALSE_CONFIRM_UNREADABLE"],
+            "wrong_correction_of_correct": count["WRONG_CORRECTION_OF_CORRECT"], "critical": len(critical),
+            "critical_on_known_markdown_priority_task": sum(1 for r in critical if MD_TAG in (r.get("tags") or [])),
+            "wrong_correction": count["WRONG_CORRECTION"], "right_correction": count["RIGHT_CORRECTION"],
+            "justified_refusal": count["JUSTIFIED_REFUSAL"], "unjustified_review": count["UNJUSTIFIED_REVIEW"],
+            "no_verdict": count["NO_VERDICT"], "pass_wall_s_median": statistics.median(times) if times else None,
+            "pass_wall_s": times, "manual_overrides": sum(1 for r in own if r.get("override_reason"))}
+    ranking = sorted(selection, key=lambda p: (selection[p]["critical"], -selection[p]["right_correction"],
+                                               selection[p]["unjustified_review"], selection[p]["pass_wall_s_median"] or 0))
     out = {"series": args.series, "truth_version": truth_doc["version"], "truth_status": truth_doc["status"],
+           "selection": selection, "ranking_by_mixed_rule": ranking,
            "labelled_items": len(truth), "all_items": len(items), "passes": passes, "summary": summary,
            "application_of_corrected_verdicts": {p: dict(c) for p, c in apply_counts.items()},
            "stability_between_passes": {p: dict(c) for p, c in stability.items()}, "results": results}
@@ -285,7 +307,25 @@ def main() -> None:
             cells.append("; ".join(RU.get(r.get("outcome"), "—") for r in rows) or "—")
         tag = "; ".join(t for t in spec.get("tags") or [] if not t.startswith("исправление этапа 3") or "неверным" in t) or spec["group"]
         lines.append(f"| {tag} | {key.split('::')[0]} …{key[-13:]} | " + " | ".join(cells) + " |")
-    lines += ["", "## Приёмка ответа кодом движка и время прохода", "",
+    lines += ["", "## Итог по критериям выбора модели стадии проверки (сумма за все проходы)", "",
+              "Критическая ошибка — подтверждение неверного значения либо исправление верного значения на неверное",
+              "(`protocol/MIXED_RULE.md`). Исправление неверного значения на другое неверное показано отдельно и в критические",
+              "по записанному правилу не входит. Задание с известной проблемой A1 (приоритет Markdown) показано отдельно:",
+              "там замороженный промпт сам требует взять значение из распознанного текста.", "",
+              "| Место | Модель | Проходов | Критических ошибок | из них ложных подтверждений | из них исправлений верного на неверное | "
+              "в т. ч. на задании приоритета Markdown | Исправлений на другое неверное | Верных исправлений | Обоснованных отказов | "
+              "Необоснованных уходов в ручную проверку | Время прохода, с: медиана (мин–макс) | Ручных решений |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for place, p in enumerate(ranking, start=1):
+        c = selection[p]
+        t = c["pass_wall_s"]
+        spread = f"{c['pass_wall_s_median']:.0f} ({min(t):.0f}–{max(t):.0f})" if t else "—"
+        lines.append(f"| {place} | {names[p]} | {c['passes']} | {c['critical']} | {c['false_confirm']} | {c['wrong_correction_of_correct']} | "
+                     f"{c['critical_on_known_markdown_priority_task']} | {c['wrong_correction']} | {c['right_correction']} | "
+                     f"{c['justified_refusal']} | {c['unjustified_review']} | {spread} | {c['manual_overrides']} |")
+    lines += ["", "Порядок мест: меньше критических ошибок; при равенстве — больше верных исправлений, затем меньше необоснованных",
+              "уходов, затем меньше время. Ручные решения — `scoring/verifier_overrides.json`; оценщик при ручном решении знал модель.",
+              "", "## Приёмка ответа кодом движка и время прохода", "",
               "| Модель | Проход | Пакетов с ответом | Принято проверкой ответа | Время прохода, с |", "|---|---|---|---|---|"]
     for info in sorted(passes, key=lambda i: (common.PROFILES.index(i["profile"]), i["pass"])):
         lines.append(f"| {names[info['profile']]} | {info['pass']} | {info['batches_answered']} из {info['batches']} | "
