@@ -176,10 +176,19 @@ def run(args) -> None:
     if paths_mod.comparison_root_path() != (stand / "comparison").resolve():
         raise SystemExit("стенд не изолирован: корень сравнения указывает не в папку стенда")
     profile = contracts.MODEL_PROFILES[args.profile]
+    routes = dict(item.split("=", 1) for item in args.routes.split(",") if item.strip())
+    unknown = [key for key in routes.values() if key not in contracts.MODEL_PROFILES]
+    if unknown:
+        raise SystemExit(f"неизвестные профили в --routes: {unknown}")
+    # Стадия, назначенная той же модели, что и поиск, маршрутом не является.
+    routes = {stage: key for stage, key in routes.items() if key != args.profile}
+    if routes:
+        common.install_routes(routes)
     repo = common.repo_state()
-    journal = Journal(stand, experiment_id=common.EXPERIMENT_ID, config_id=f"e2e/{args.name}/{args.profile}",
+    journal = Journal(stand, experiment_id=common.EXPERIMENT_ID, config_id=f"e2e/{args.name}/{'mixed' if routes else args.profile}",
                       run_id=args.label, series="e2e", blobs=kit / "blobs",
                       context={"repo": repo, "engine_version": contracts.ENGINE_VERSION, "profile": args.profile,
+                               "routes": routes, "mixed": bool(routes),
                                "model_requested": profile.model, "reasoning": contracts.REASONING,
                                "parallelism": args.parallelism, "set": args.name, "env_file": str(args.env_file),
                                "env": {k: v for k, v in sorted(env.items())}}).start(reason="e2e_run")
@@ -190,6 +199,8 @@ def run(args) -> None:
     meta = {"label": args.label, "name": args.name, "started": common.now(), "repo_commit": repo["commit"],
             "repo_branch": repo["branch"], "repo_worktree": repo["worktree"], "repo_tracked_changes": repo["tracked_changes"],
             "engine_version": contracts.ENGINE_VERSION, "profile": args.profile, "model_requested": profile.model,
+            "routes": {stage: {"profile": key, "model": contracts.MODEL_PROFILES[key].model} for stage, key in routes.items()},
+            "mixed": bool(routes),
             "parallelism": args.parallelism, "env": {k: v for k, v in sorted(env.items())},
             "session_id": built["session_id"], "pair_id": PAIR_ID,
             "document_code": built["input_manifest"]["stage_2"]["document_code"],
@@ -235,6 +246,8 @@ def main() -> None:
     r.add_argument("--profile", required=True)
     r.add_argument("--parallelism", type=int, default=10)
     r.add_argument("--env-file", required=True)
+    r.add_argument("--routes", default="", help="смешанная конфигурация: СТАДИЯ=профиль через запятую, например "
+                                                 "SOURCE_VERIFICATION=sol62,CONSOLIDATE=opus55")
     args = ap.parse_args()
     run(args)
 

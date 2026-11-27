@@ -59,6 +59,62 @@ def make_provider(profile_key: str):
     return ClaudeOpusProvider(model=profile.model, binary=binary), profile, binary
 
 
+
+class RoutingProvider:
+    """Смешанная конфигурация: модель назначается по имени стадии, остальные стадии выполняет модель поиска.
+
+    Код движка не меняется: движок получает один объект-исполнитель и на каждом обращении передаёт имя стадии.
+    Квитанция и ответ каждого обращения берутся у исполнителя, который его выполнил, поэтому в артефактах и журнале
+    записана фактическая модель стадии. Поля ``model`` / ``provider`` / ``reasoning`` самого объекта — модель поиска:
+    ими движок подписывает прогон в целом.
+    """
+
+    def __init__(self, default, routes: dict):
+        self._default, self._routes = default, dict(routes)
+        self.provider, self.model = getattr(default, "provider", None), getattr(default, "model", None)
+        self.reasoning = getattr(default, "reasoning", None)
+        self.last_transport = None
+        self.last_response = None
+        self.cancel_token = None
+
+    def __copy__(self):
+        import copy
+
+        clone = RoutingProvider(copy.copy(self._default), {stage: copy.copy(p) for stage, p in self._routes.items()})
+        clone.cancel_token = self.cancel_token
+        return clone
+
+    def complete(self, *, stage, **kwargs):
+        target = self._routes.get(stage, self._default)
+        if hasattr(target, "cancel_token"):
+            target.cancel_token = self.cancel_token
+        for name in ("last_transport", "last_response"):
+            if hasattr(target, name):
+                setattr(target, name, None)
+        try:
+            return target.complete(stage=stage, **kwargs)
+        finally:
+            self.last_transport = getattr(target, "last_transport", None)
+            self.last_response = getattr(target, "last_response", None)
+
+
+def install_routes(routes: dict) -> None:
+    """Подменить выдачу исполнителя движком: стадии из ``routes`` (имя стадии → ключ профиля) идут своей моделью."""
+    from backend.app.services.project_change_v3 import engine as engine_mod
+    from backend.app.services.project_change_v3 import provider as provider_mod
+
+    original = provider_mod.get_provider
+
+    def routed():
+        base = original()
+        if provider_mod._test_provider is not None:
+            return base
+        return RoutingProvider(base, {stage: make_provider(key)[0] for stage, key in routes.items()})
+
+    provider_mod.get_provider = routed
+    engine_mod.get_provider = routed
+
+
 def repo_state() -> dict:
     run = lambda *args: subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()  # noqa: E731
     # backend_tree — хеш дерева кода движка: он не меняется, когда в ветку добавляется код стенда.

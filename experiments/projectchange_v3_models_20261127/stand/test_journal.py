@@ -69,6 +69,19 @@ def main() -> int:
     outcomes["after_resume"] = call(claude(), "задание [[FAKE:ok]]", "c8")
     # ответ упёрся в предел выхода, CLI сам продолжил вторым запросом — обращение принято, но обрезание должно быть видно
     outcomes["claude_limit_continue"] = call(claude(), "задание [[FAKE:limit_continue]]", "c9")
+    # смешанная конфигурация: исполнитель выбирается по имени стадии, квитанция — от того, кто выполнил обращение
+    import common
+    import copy
+    routing = common.RoutingProvider(codex(), {"TEST_ROUTED": claude()})
+    clone = copy.copy(routing)
+    routed = {}
+    for stage, call_id in (("TEST", "c10"), ("TEST_ROUTED", "c11")):
+        try:
+            clone.complete(stage=stage, call_id=call_id, pair_id="t", prompt="задание [[FAKE:ok]]", data={"n": call_id}, schema=SCHEMA, images=[])
+        except ProviderError as exc:
+            routed[call_id] = ("ERROR", exc.code)
+            continue
+        routed[call_id] = (clone.last_transport or {}).get("model") or (clone.last_transport or {}).get("requested_model")
     resumed.stop()
 
     data = normalize.build(kit)
@@ -78,8 +91,13 @@ def main() -> int:
     attempts = data["attempts"]
     limit = next(a for a in attempts if a["call_seq"] == calls["c9"]["call_seq"])
     checks = {
-        "все 10 обращений в сводке": run["calls"] == 10 and len(data["calls"]) == 10,
-        "все 10 запусков CLI в сводке": run["launches"] == 10 and len(attempts) == 10,
+        "все 12 обращений в сводке": run["calls"] == 12 and len(data["calls"]) == 12,
+        "все 12 запусков CLI в сводке": run["launches"] == 12 and len(attempts) == 12,
+        "смешанная конфигурация: стадия по умолчанию ушла в Codex, назначенная — в Claude; исходный объект не тронут":
+            next(a for a in attempts if a["call_seq"] == calls["c10"]["call_seq"])["transport"] == "codex_exec_json"
+            and next(a for a in attempts if a["call_seq"] == calls["c11"]["call_seq"])["transport"] == "claude_cli_stream_json"
+            and calls["c10"]["model_requested"] == "fake-codex" and calls["c11"]["model_requested"] == "claude-fake"
+            and routing.last_transport is None,
         "ошибки учтены (4 неуспешных обращения)": run["calls_error"] == 4
         and {k for k, v in outcomes.items() if v[1]} == {"codex_error", "codex_truncated", "claude_truncated", "retry_first"},
         "повтор виден двумя обращениями, первое — отказ": calls["c7_a1"]["status"] == "ERROR" and calls["c7_a2"]["status"] == "OK",
@@ -94,14 +112,14 @@ def main() -> int:
         and calls["c8"]["call_seq"] == 9,
         # расход: Codex ok/truncated/retry_second дали turn.completed (3 × 1000/50); Codex error и первый повтор — без счётчика;
         # Claude ok ×2 = 510/40, truncated = 510/40, format_retry = 1082/85, limit_continue = 1082/128045
-        "расход входа сходится, включая неуспешные обращения": run["input_tokens"] == 3 * 1000 + 3 * 510 + 2 * 1082,
-        "расход выхода сходится": run["output_tokens"] == 3 * 50 + 3 * 40 + 85 + 128045,
+        "расход входа сходится, включая неуспешные обращения": run["input_tokens"] == 4 * 1000 + 4 * 510 + 2 * 1082,
+        "расход выхода сходится": run["output_tokens"] == 4 * 50 + 4 * 40 + 85 + 128045,
         "расход неуспешных обращений выделен": run["failed_calls_input_tokens"] == 1000 + 510
         and report["G_failed_call_tokens"]["input_tokens"] == 1510,
         "запуски с неизвестным расходом сосчитаны (2) и имеют причину": report["G_launches_usage_unknown"] == 2
         and all(row["reason"] for row in report["C_launches_usage_unknown"]),
-        "кэш и рассуждение не прибавлены второй раз": run["cached_input_tokens"] == 3 * 200 + 2 * 500
-        and run["reasoning_tokens"] == 3 * 30 + 5 * 15,
+        "кэш и рассуждение не прибавлены второй раз": run["cached_input_tokens"] == 4 * 200 + 2 * 500
+        and run["reasoning_tokens"] == 4 * 30 + 6 * 15,
         "сумма запросов внутри сессии Claude равна итогу сессии": not report["F_claude_request_sum_mismatch"],
         "сверка без необъяснённых расхождений": report["ok"],
         # отказавших запусков три (ошибка Codex, первая попытка повтора, обрезанный ответ Claude); уведомление Codex
