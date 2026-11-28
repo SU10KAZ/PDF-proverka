@@ -100,10 +100,23 @@ def main() -> None:
             "lost_search": (p["places"]["SEARCH_MISSED"] + p["places"]["SEARCH_HINT_ONLY"] + p["places"]["MAPPING"]) if scored else None,
             "lost_verification": p["places"]["LOST_VERIFICATION"] if scored else None,
             "lost_consolidation": p["places"]["LOST_CONSOLIDATION"] if scored else None,
+            "core_claims_found": p["core_claims"]["found"] if scored else None,
+            "false_claims_found": p["false_claims"]["found"] if scored else None,
+            "unsupported_claims_in_report": p["unsupported_claims"]["published"] if scored else None,
+            "out_of_markup_claims_in_report": p["out_of_markup_claims"]["published"] if scored else None,
+            "region_cards_found": p["cards_found"] if scored else None,
+            "region_cards_held_by_verification": p["cards_held_by_verification"] if scored else None,
+            "region_cards_sent_to_review": p["cards_sent_to_review_by_consolidation"] if scored else None,
+            "negative_violations_in_report": ", ".join(p["negative_violations"]["published"]) if scored else None,
+            "verdicts": json.dumps((r.get("verification") or {}).get("verdicts") or {}, ensure_ascii=False) if r.get("status") != "FAILED" else None,
+            "structured_output_rejected": journal.get("structured_output_rejected"),
+            "stage_shares": {name: {"input_tokens": st.get("input_tokens"), "calls_sum_s": st.get("calls_sum_s"), "calls": st.get("calls")}
+                             for name, st in (r.get("stages") or {}).items()},
             "note": "; ".join(note)})
     rows.sort(key=lambda x: (ORDER.index(x["variant"]) if x["variant"] in ORDER else 99, x["set"] != "eom", x["label"]))
     with (kit / "final_table_runs.csv").open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+        fields = [k for k in rows[0].keys() if k != "stage_shares"]
+        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -115,7 +128,8 @@ def main() -> None:
              "Для ИОС3.1 объекта 272 разметки нет — там только факты прохождения. «—» означает, что данных нет; причина — в колонке "
              "примечаний файла CSV. Стоимость — расчёт CLI Claude; Codex CLI стоимость не сообщает.", "",
              "## 1. Сквозные прогоны: модель, набор, повтор", "",
-             "| Модель | Набор | Повтор | Исход | Время до отчёта, мин | Обращений (неуспешных) | Вход, млн ток. (из кэша) | Выход, тыс. ток. | "
+             "### 1а. Ход и расход", "",
+             "| Модель | Набор | Повтор | Исход | Время до отчёта, мин | Обращений (неуспешных; обрезанных ответов; ожиданий лимита) | Вход, млн ток. (из кэша) | Выход, тыс. ток. | "
              "Расч. стоимость CLI, $ | Карточек после проверки | Пунктов в отчёте | На ручной проверке | Единиц в отчёте | "
              "Осн. утв. в отчёте | Ложных утв. в отчёте | Потеряно: поиск / проверка / сведение | Обязательные условия |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -127,14 +141,39 @@ def main() -> None:
         mandatory = "—" if x["mandatory_ok"] is None else ("выполнены" if x["mandatory_ok"] else "НЕ выполнены")
         lines.append(
             f"| {x['model']} | {x['object']} | {x['repeat']} | {outcome} | {num(x['minutes_to_report'])} | "
-            f"{x['calls']} ({x['calls_error']}) | {num(x['input_tokens'], 2, 1e6)} ({num(x['cached_input_tokens'], 2, 1e6)}) | "
+            f"{x['calls']} ({x['calls_error']}; {x['truncated_requests']}; {x['waits']}) | {num(x['input_tokens'], 2, 1e6)} ({num(x['cached_input_tokens'], 2, 1e6)}) | "
             f"{num(x['output_tokens'], 0, 1e3)} | {num(x['cost_usd_cli_estimate'], 2)} | {q(x['cards_result']) if x['status'] != 'FAILED' else '—'} | "
             f"{q(x['report_items']) if x['status'] != 'FAILED' else '—'} | {q(x['review_items']) if x['status'] != 'FAILED' else '—'} | "
             f"{q(x['units_in_report'])} | {q(x['core_claims_in_report'])} | {q(x['false_claims_in_report'])} | {lost} | {mandatory} |")
 
+    lines += ["", "### 1б. Качество на области разметки (только ЭОМ; единицы — из " + str(units_total) + ", основные утверждения — из " + str(claims_total) + ")", "",
+              "Срезы: «найдено» — все карточки области в результате прогона; «в отчёте» — карточки в канале отчёта. Истинность вердиктов "
+              "проверки в сквозных прогонах не размечалась: ложные подтверждения и ошибочные исправления по проходам — в таблице 2б; "
+              "здесь показаны вердикты прогона и ложные утверждения, дошедшие до отчёта.", "",
+              "| Модель | Повтор | Единиц полностью: найдено / в отчёте | Частично в отчёте | Осн. утверждений: найдено / в отчёте | "
+              "Ложных утверждений: найдено / в отчёте | Недоказанных в отчёте | Вне разметки в отчёте | Потеряно единиц: поиск / проверка / сведение | "
+              "Карточек области: всего / задержано проверкой / на ручной проверке | Вердикты проверки в прогоне | Нарушенные запреты в отчёте |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    short = {"CONFIRMED": "подтв.", "CORRECTED": "испр.", "CONFLICT": "конфликт", "UNREADABLE": "нечит."}
+    for x in rows:
+        if x["set"] != "eom":
+            continue
+        if x["units_in_report"] is None:
+            lines.append(f"| {x['model']} | {x['repeat']} | прогон не дошёл до отчёта: {x['reason_code']} |" + " — |" * 9)
+            continue
+        verdicts = json.loads(x["verdicts"] or "{}")
+        lines.append(
+            f"| {x['model']} | {x['repeat']} | {x['units_found']} / {x['units_in_report']} | {x['units_partial_in_report']} | "
+            f"{x['core_claims_found']} / {x['core_claims_in_report']} | {x['false_claims_found']} / {x['false_claims_in_report']} | "
+            f"{x['unsupported_claims_in_report']} | {x['out_of_markup_claims_in_report']} | "
+            f"{x['lost_search']} / {x['lost_verification']} / {x['lost_consolidation']} | "
+            f"{x['region_cards_found']} / {x['region_cards_held_by_verification']} / {x['region_cards_sent_to_review']} | "
+            f"{', '.join(f'{short.get(k, k)} {v}' for k, v in verdicts.items()) or '—'} | {x['negative_violations_in_report'] or '—'} |")
+
     # Сводка по моделям
     miner = common.read_json(kit / "miner" / "MINER_G1.json")
-    verifier = common.read_json(kit / "scoring" / "verifier_verifier_scores.json")["selection"]
+    verifier_scores = common.read_json(kit / "scoring" / "verifier_verifier_scores.json")
+    verifier = verifier_scores["selection"]
     consolidator = common.read_json(kit / "scoring" / "consolidator_scores.json")["runs"]
     models = {}
     for variant in ORDER:
@@ -182,6 +221,45 @@ def main() -> None:
             f"| {m['model']} | {mm(m['miner']['units_full'], 0)} | {m['miner']['engine_rejected']} из {m['miner']['answers']} | "
             f"{mm(m['miner']['wall_s'], 0)} | {v.get('critical', '—')} | {v.get('right_correction', '—')} | {mm(v.get('pass_wall_s') or [], 0)} | "
             f"{mm(c.get('units_full_published') or [], 0)} | {mm(c.get('false_claims_published') or [], 0)} | {mm(c.get('wall_s') or [], 0)} |")
+    lines += ["", "### 2б. Проверка по проходам (изолированная серия; задания с известной истинностью, один и тот же набор у всех)", "",
+              "| Модель | Проход | Ложных подтверждений | Исправлений верного на неверное | Исправлений неверного на другое неверное | "
+              "Верных исправлений | Необоснованных уходов в ручную проверку |", "|---|---|---|---|---|---|---|"]
+    for variant in ORDER:
+        for n in (1, 2, 3):
+            got = [x for x in verifier_scores["results"] if x["profile"] == variant and x["pass"] == n and x.get("outcome")]
+            if not got:
+                continue
+            cnt = lambda key: sum(1 for x in got if x["outcome"] == key)
+            lines.append(f"| {NAMES[variant]} | {n} | {cnt('FALSE_CONFIRM')} | {cnt('WRONG_CORRECTION_OF_CORRECT')} | {cnt('WRONG_CORRECTION')} | "
+                         f"{cnt('RIGHT_CORRECTION')} | {cnt('UNJUSTIFIED_REVIEW')} |")
+
+    stages = ["MAPPING", "MINING", "UNMATCHED_REVIEW", "DEDUPE", "SOURCE_VERIFICATION", "CONSOLIDATE"]
+    stage_ru = {"MAPPING": "сопоставление листов", "MINING": "поиск", "UNMATCHED_REVIEW": "разбор несопоставленных листов",
+                "DEDUPE": "слияние дублей", "SOURCE_VERIFICATION": "проверка", "CONSOLIDATE": "сведение"}
+    stage_lines = ["", "## 5. Какая стадия потребляет основную долю ресурсов", "",
+              "Доля входных токенов прогона / доля суммарного времени вызовов, %, медиана по прогонам модели, дошедшим до отчёта "
+              "(оба набора вместе). Токены и время по стадиям каждого прогона — `logs/stages.csv` и `e2e/E2E_FACTS.md`.", "",
+              "| Модель | " + " | ".join(stage_ru[st] for st in stages) + " | Наибольшая доля входа |", "|---|" + "---|" * (len(stages) + 1)]
+    for variant in ORDER:
+        ok = [x for x in rows if x["variant"] == variant and x["status"] != "FAILED" and x["stage_shares"]]
+        if not ok:
+            continue
+        cells, top = [], (None, -1.0)
+        for st in stages:
+            tok, tim = [], []
+            for x in ok:
+                total_tok = sum((v.get("input_tokens") or 0) for v in x["stage_shares"].values())
+                total_tim = sum((v.get("calls_sum_s") or 0) for v in x["stage_shares"].values())
+                one = x["stage_shares"].get(st) or {}
+                tok.append(100.0 * (one.get("input_tokens") or 0) / total_tok if total_tok else None)
+                tim.append(100.0 * (one.get("calls_sum_s") or 0) / total_tim if total_tim else None)
+            tok, tim = [v for v in tok if v is not None], [v for v in tim if v is not None]
+            mt = statistics.median(tok) if tok else None
+            if mt is not None and mt > top[1]:
+                top = (st, mt)
+            cells.append(f"{num(mt, 0)} / {num(statistics.median(tim) if tim else None, 0)}")
+        stage_lines.append(f"| {NAMES[variant]} | " + " | ".join(cells) + f" | {stage_ru.get(top[0], '—')} |")
+
     for set_name, title in SETS.items():
         quality = set_name == "eom"
         lines += ["", f"## {3 if quality else 4}. Сквозные прогоны, {title}: медиана (минимум–максимум)", "",
@@ -200,6 +278,7 @@ def main() -> None:
                 cells += [mm(e["units_in_report"], 0), mm(e["core_claims_in_report"], 0), mm(e["false_claims_in_report"], 0),
                           mm(e["lost_search"], 0), mm(e["lost_verification"], 0), mm(e["lost_consolidation"], 0)]
             lines.append(f"| {models[variant]['model']} | " + " | ".join(cells) + f" | {mandatory} |")
+    lines += stage_lines
     (kit / "FINAL_TABLE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(json.dumps({"runs": len(rows), "scored_runs": sum(1 for x in rows if x["units_in_report"] is not None)}, ensure_ascii=False))
 
