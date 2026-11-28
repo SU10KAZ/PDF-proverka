@@ -6,8 +6,10 @@
 Что делается:
   1. архив распаковывается, каждая запись сверяется с SHA256SUMS; ``restore.py`` раскладывает одинаковые файлы;
   2. журналы пересобираются из сырых потоков (``normalize.py`` → ``logs_recomputed/``) и сравниваются с ``logs/`` побайтно;
-  3. повторяется сверка (``reconcile.py``) и все расчёты оценки: ``score.py report`` по каждой серии с разметкой,
-     ``score_verifier.py``, ``score_consolidator.py``, ``analyze_e2e.py``, ``miner_validation_detail.py``;
+  3. повторяется сверка (``reconcile.py``) и все расчёты оценки: ``to_series.py e2e`` и ``published`` (серии сквозных
+     прогонов из результатов прогонов), ``score.py report`` по каждой серии с разметкой, ``score_verifier.py``,
+     ``compare_mdfix.py``, ``score_consolidator.py``, ``analyze_e2e.py``, ``unit_paths.py``, ``final_tables.py``,
+     ``miner_validation_detail.py``;
   4. файлы комплекта до и после пересчёта сравниваются по содержимому — изменений быть не должно (JSON сравнивается
      по разобранному значению: порядок ключей в части итогов score.py зависит от запуска, числа — нет);
   5. пересчёт под другой эталон: оценка серии Miner пересчитывается с изменённой копией разметки (одна единица
@@ -104,16 +106,26 @@ def main() -> int:
     step("итог сверки совпал с итогом комплекта", same)
 
     scoring = root / "scoring"
+    # Серии сквозных прогонов строятся заново из результатов прогонов; метки опубликованных карточек — из меток полной серии.
+    if (scoring / "adjudication_e2e_eom_final.json").exists():
+        run("серия сквозных прогонов ЭОМ из результатов прогонов (to_series.py e2e)", [str(stand / "to_series.py"), "e2e"], root)
+        run("серия опубликованных карточек (to_series.py published)", [str(stand / "to_series.py"), "published"], root)
     series = sorted(p.name[len("adjudication_"):-len(".json")] for p in scoring.glob("adjudication_*.json")
                     if (scoring / "series" / p.name[len("adjudication_"):-len(".json")]).is_dir())
     for name in series:
         run(f"оценка серии {name} (score.py report)", ["score.py", "report", f"series/{name}"], scoring)
     for name in sorted(p.name[len("verifier_"):-len("_scores.json")] for p in scoring.glob("verifier_*_scores.json")):
         run(f"оценка проверки, серия {name} (score_verifier.py)", [str(stand / "score_verifier.py"), "--series", name], root)
+    if (scoring / "verifier_mdfix_comparison.json").exists():
+        run("сравнение правил о Markdown внутри модели (compare_mdfix.py)", [str(stand / "compare_mdfix.py")], root)
     if (scoring / "consolidator_scores.json").exists():
         run("оценка сведения (score_consolidator.py)", [str(stand / "score_consolidator.py")], root)
     if (root / "e2e" / "E2E_FACTS.json").exists():
         run("факты сквозных прогонов (analyze_e2e.py)", [str(stand / "analyze_e2e.py")], root)
+    if (root / "e2e" / "E2E_UNIT_PATHS.json").exists():
+        run("путь единиц разметки по стадиям (unit_paths.py)", [str(stand / "unit_paths.py")], root)
+    if (root / "FINAL_TABLE.md").exists():
+        run("итоговые таблицы (final_tables.py)", [str(stand / "final_tables.py")], root)
     if (root / "miner" / "VALIDATION_DETAIL.json").exists():
         run("проверка прослеживаемости Miner по карточкам", [str(stand / "miner_validation_detail.py")], root)
     after = tree(root, ("logs_recomputed", "code"))
