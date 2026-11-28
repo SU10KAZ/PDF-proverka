@@ -17,7 +17,8 @@ from pathlib import Path
 import common
 
 REF_OLD, REF_NEW = {37}, {17, 18, 19}
-PUBLISHABLE = (None, "VERIFIED", "VERIFIED_WITH_CORRECTIONS", "PARTIALLY_VERIFIED")
+PUBLISHABLE = ("VERIFIED", "VERIFIED_WITH_CORRECTIONS", "PARTIALLY_VERIFIED")
+PUBLISHED = ("ENGINEERING_CHANGE", "NOT_ASSESSED", "DOCUMENTARY_CHANGE")
 ORDER = {profile: index for index, profile in enumerate(common.PROFILES)}
 
 
@@ -90,10 +91,15 @@ def e2e(kit: Path) -> None:
         channels = {}
         view_path = stand / "collected" / "consolidated_view.json"
         if view_path.exists():
+            # Карточка стоит в итоговом представлении либо сама (SOURCE_CARD), либо в составе сведённой карточки
+            # (CONSOLIDATED, lineage.members): канал и состояние проверки берутся у элемента представления.
             for item in json.loads(view_path.read_text(encoding="utf-8")).get("consolidated") or []:
-                if item.get("projectchange_id"):
-                    channels[item["projectchange_id"]] = {"channel": item.get("channel"), "decision": item.get("decision"),
-                                                          "flags": item.get("flags"), "kind": item.get("kind")}
+                members = [item["projectchange_id"]] if item.get("projectchange_id") else list((item.get("lineage") or {}).get("members") or [])
+                for member in members:
+                    channels[member] = {"channel": item.get("channel"), "decision": item.get("decision"),
+                                        "flags": item.get("flags"), "kind": item.get("kind"),
+                                        "item_verification_state": (item.get("verification") or {}).get("state"),
+                                        "consolidated_id": item.get("consolidated_id")}
         cards, hints = [], []
         for card in result.get("projectchanges") or []:
             if in_ref(card):
@@ -117,10 +123,19 @@ def e2e(kit: Path) -> None:
         print(label, "карточек области:", len(cards), states, "| подсказок области:", len(hints))
 
 
+def is_verified(card: dict) -> bool:
+    """Допущено проверкой: состояние карточки после стадии проверки позволяет публикацию."""
+    return ((card.get("e2e") or {}).get("publication_state")) in PUBLISHABLE
+
+
 def is_published(card: dict) -> bool:
-    """Опубликовано = допущено проверкой и после сведения не в канале ручной проверки."""
-    info = card.get("e2e") or {}
-    return info.get("publication_state") in PUBLISHABLE and ((info.get("consolidation") or {}).get("channel") or "ENGINEERING_CHANGE") != "REVIEW"
+    """Опубликовано = элемент итогового представления, в который входит карточка, стоит в канале отчёта и допущен проверкой.
+
+    То же определение, что в серии Consolidator (score_consolidator.py). Карточка, которой нет в итоговом представлении,
+    опубликованной не считается.
+    """
+    place = (card.get("e2e") or {}).get("consolidation") or {}
+    return place.get("channel") in PUBLISHED and place.get("item_verification_state") in PUBLISHABLE
 
 
 def published(kit: Path) -> None:
