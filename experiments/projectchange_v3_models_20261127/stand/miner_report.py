@@ -32,7 +32,7 @@ def main() -> None:
     args = ap.parse_args()
     kit = common.kit()
     scores = common.read_json(kit / "scoring" / f"scores_{args.series}.json")
-    markup = common.read_json(kit / "scoring" / "gold" / "markup_preliminary.json")
+    markup = common.read_json(common.markup_path())
     main_units = [c["id"] for c in markup["candidates"] if c["class"] == "ИЗМЕНЕНИЕ"]
     titles = {c["id"]: c["title"] for c in markup["candidates"]}
     core = common.main_core_claims(markup)

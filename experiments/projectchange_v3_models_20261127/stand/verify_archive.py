@@ -12,8 +12,8 @@
      ``miner_validation_detail.py``;
   4. файлы комплекта до и после пересчёта сравниваются по содержимому — изменений быть не должно (JSON сравнивается
      по разобранному значению: порядок ключей в части итогов score.py зависит от запуска, числа — нет);
-  5. пересчёт под другой эталон: оценка серии Miner пересчитывается с изменённой копией разметки (одна единица
-     переведена в класс «СПОРНО») — итог обязан измениться, модели при этом не вызываются.
+  5. пересчёт под другой эталон: оценка и сводка серии Miner пересчитываются с изменённой копией разметки (одна
+     единица переведена в класс «СПОРНО») — итог и число единиц в сводке обязаны измениться, модели не вызываются.
 
 Исполняемые файлы CLI моделей на время проверки подменены на ``/bin/false``, а из PATH убраны все каталоги, кроме
 системных: любой вызов модели завершился бы ошибкой.
@@ -133,10 +133,16 @@ def main() -> int:
     removed = sorted(k for k in before if k not in after)
     step("пересчёт не изменил ни одного файла комплекта", not changed and not removed, files=len(after), changed=changed[:10], removed=removed[:10])
 
-    # Пересчёт под другой эталон: копия папки оценки, в копии разметки одна единица класса «ИЗМЕНЕНИЕ» переведена в «СПОРНО».
+    # Пересчёт под другой эталон: копия нужной части комплекта, в копии разметки одна единица класса «ИЗМЕНЕНИЕ»
+    # переведена в «СПОРНО». Проверяется вся цепочка, а не только score.py: сводка серии поиска обязана взять новую
+    # разметку (дефект, найденный внешней проверкой 28.11.2026: miner_report.py читал прежний файл).
     if "miner_G1" in series:
-        demo = work / "newgold_demo"
+        demo_kit = work / "newgold_kit"
+        demo = demo_kit / "scoring"
         shutil.copytree(scoring, demo, ignore=shutil.ignore_patterns("blind", "blind_keys", "__pycache__"))
+        for rel in ("miner/MINER_G1.json", "miner/VALIDATION_DETAIL.json", "logs/runs.csv"):
+            (demo_kit / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / rel, demo_kit / rel)
         markup = json.loads((demo / "gold" / "markup_preliminary.json").read_text(encoding="utf-8"))
         moved = None
         for candidate in markup["candidates"]:
@@ -145,11 +151,18 @@ def main() -> int:
                 candidate[klass], moved = "СПОРНО", candidate.get("id") or candidate.get("candidate_id")
                 break
         (demo / "markup_changed.json").write_text(json.dumps(markup, ensure_ascii=False, indent=1), encoding="utf-8")
+        demo_env = {"PCV3_MARKUP": str(demo / "markup_changed.json"), "PCV3_MODELS_KIT": str(demo_kit)}
         old = content(demo / "scores_miner_G1.json")
-        run("оценка серии Miner с изменённой разметкой (PCV3_MARKUP)", ["score.py", "report", "series/miner_G1"], demo,
-            {"PCV3_MARKUP": str(demo / "markup_changed.json")})
+        before_summary = json.loads((demo_kit / "miner" / "MINER_G1.json").read_text(encoding="utf-8"))
+        run("оценка серии Miner с изменённой разметкой (PCV3_MARKUP)", ["score.py", "report", "series/miner_G1"], demo, demo_env)
         step("итог оценки изменился вслед за разметкой, модели не вызывались",
              moved is not None and content(demo / "scores_miner_G1.json") != old, unit_moved=moved)
+        run("сводка серии Miner с изменённой разметкой (miner_report.py)", [str(stand / "miner_report.py")], demo_kit, demo_env)
+        after_summary = json.loads((demo_kit / "miner" / "MINER_G1.json").read_text(encoding="utf-8"))
+        step("сводка серии поиска взяла новую разметку: число единиц основного класса уменьшилось на одну",
+             after_summary.get("main_units") == before_summary.get("main_units", 0) - 1,
+             main_units_before=before_summary.get("main_units"), main_units_after=after_summary.get("main_units"),
+             core_claims_before=before_summary.get("core_claims"), core_claims_after=after_summary.get("core_claims"))
 
     report["ok"] = all(s["ok"] for s in report["steps"])
     (work / "VERIFY_REPORT.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")

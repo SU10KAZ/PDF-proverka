@@ -78,7 +78,7 @@ def med(values: list) -> str:
 def main() -> None:
     kit = common.kit()
     scoring = kit / "scoring"
-    markup_path = Path(os.environ.get("PCV3_MARKUP") or (scoring / "gold" / "markup_preliminary.json"))
+    markup_path = common.markup_path()
     markup = common.read_json(markup_path)
     core: dict[str, list[str]] = {}
     titles: dict[str, str] = {}
@@ -131,7 +131,9 @@ def main() -> None:
             else:
                 place = "LOST_CONSOLIDATION"
             units[unit] = {**o, "hint": unit in hinted, "place": place,
-                           "found_partial_only": o["found"] == "PARTIAL"}
+                           "found_partial_only": o["found"] == "PARTIAL",
+                           # единица перестала быть раскрытой полностью, но часть её утверждений в отчёте осталась
+                           "lost_but_partial_in_report": place in ("LOST_VERIFICATION", "LOST_CONSOLIDATION") and o["published"] == "PARTIAL"}
         held = [c for c in cards if not is_verified(c)]
         review = [c for c in cards if is_verified(c) and not is_published(c)]
         row.update({
@@ -145,6 +147,7 @@ def main() -> None:
             "out_of_markup_claims": {name: counts[name]["OUT_OF_GOLD_PENDING"] for name in slices},
             "negative_violations": violations,
             "places": {p: sum(1 for u in units.values() if u["place"] == p) for p in SIGN},
+            "lost_but_partial_in_report": sum(1 for u in units.values() if u["lost_but_partial_in_report"]),
             "ref_region_mapped": mapped, "units": units})
         runs.append(row)
     # Прогоны ЭОМ, которых нет в серии (нет итогового результата): видимый пробел.
@@ -165,15 +168,19 @@ def main() -> None:
              "Срезы: «найдено» — все карточки области в результате прогона; «допущено» — карточки, допущенные стадией проверки; "
              "«в отчёте» — карточки, чей элемент итогового представления стоит в канале отчёта. Карточки размечены после "
              "применения вердиктов проверки, поэтому потеря «на поиске» включает и случаи, когда значение испорчено исправлением.", "",
+             "Как читать потери. «Найдено» — это состояние ПОСЛЕ слияния дублей и применения вердиктов проверки, а не ответ поиска: "
+             "единица, которой здесь нет, могла быть пропущена поиском, потеряна при слиянии либо испорчена исправлением — разделить "
+             "эти причины по комплекту нельзя. «Потеряно на проверке» и «на сведении» значит, что единица перестала быть раскрытой "
+             "ПОЛНОСТЬЮ; часть её утверждений может остаться в отчёте (колонка «из потерянных осталось частично»).", "",
              "## По прогонам", "",
              "| Прогон | Модель | Карточек области: найдено / допущено / в отчёте | Единиц полностью: найдено / допущено / в отчёте | "
              "Основных утверждений: найдено / в отчёте | Ложных утверждений: найдено / в отчёте | Потеряно на поиске (нет / только подсказка) | "
-             "Потеряно на проверке | Потеряно на сведении | В отчёте частично | Нарушенные запреты в отчёте |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "Потеряно на проверке | Потеряно на сведении | В отчёте частично (не найдено полностью) | Из потерянных осталось частично | Нарушенные запреты в отчёте |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         name = NAMES.get(r["variant"], str(r["variant"]))
         if "units_full" not in r:
-            lines.append(f"| {r['label']} | {name} | прогон не дошёл до отчёта: {r.get('run_status')} / {r.get('reason_code')} |" + " — |" * 8)
+            lines.append(f"| {r['label']} | {name} | прогон не дошёл до отчёта: {r.get('run_status')} / {r.get('reason_code')} |" + " — |" * 9)
             continue
         p = r["places"]
         lines.append(
@@ -181,7 +188,7 @@ def main() -> None:
             f"{r['units_full']['found']} / {r['units_full']['verified']} / {r['units_full']['published']} | "
             f"{r['core_claims']['found']} / {r['core_claims']['published']} | {r['false_claims']['found']} / {r['false_claims']['published']} | "
             f"{p['SEARCH_MISSED'] + p['MAPPING']} / {p['SEARCH_HINT_ONLY']} | {p['LOST_VERIFICATION']} | {p['LOST_CONSOLIDATION']} | "
-            f"{p['REPORT_PARTIAL']} | {', '.join(r['negative_violations']['published']) or '—'} |")
+            f"{p['REPORT_PARTIAL']} | {r['lost_but_partial_in_report']} | {', '.join(r['negative_violations']['published']) or '—'} |")
     lines += ["", f"## По моделям: медиана (в скобках — прогоны), из {len(core)} единиц", "",
               "| Модель | Прогонов с отчётом | Единиц полностью найдено | допущено проверкой | в отчёте | Основных утверждений в отчёте | "
               "Ложных утверждений в отчёте | Потеряно на поиске | на проверке | на сведении |", "|---|---|---|---|---|---|---|---|---|---|"]

@@ -157,7 +157,9 @@ def main() -> None:
     common.write_json(kit / "scoring" / "adjudication_consolidator_published.json", adjudication)
     subprocess.run([sys.executable, str(kit / "scoring" / "score.py"), "report", str(series_dir)], check=True, cwd=kit / "scoring")
     scores = {c["call"]: c for c in load(kit / "scoring" / "scores_consolidator_published.json")["calls"]}
-    main_core = common.main_core_claims(load(kit / "scoring" / "gold" / "markup_preliminary.json"))
+    markup = load(common.markup_path())
+    main_core = common.main_core_claims(markup)
+    main_units = {c["id"] for c in markup["candidates"] if c["class"] == "ИЗМЕНЕНИЕ"}
     for call in scores.values():
         call["core_claims_tp"] = len(common.tp_claims(call) & main_core)      # только единицы класса «ИЗМЕНЕНИЕ» (из 32)
     for row in rows:
@@ -168,8 +170,11 @@ def main() -> None:
             row["units_partial_published"] = pc.get("PARTIAL")
             row["core_claims_tp_published"] = call.get("core_claims_tp")
             row["false_claims_published"] = call["claim_labels"]["FP_SEMANTIC"]
-            row["units_lost_vs_input"] = sorted(u for u, o in scores["0_input_all_cards"]["outcomes"].items()
-                                                if o == "FULL" and call["outcomes"].get(u) != "FULL")
+            lost = sorted(u for u, o in scores["0_input_all_cards"]["outcomes"].items()
+                          if o == "FULL" and call["outcomes"].get(u) != "FULL")
+            # Список — в том же составе, что и соседние показатели: только единицы класса «ИЗМЕНЕНИЕ».
+            row["units_lost_vs_input"] = [u for u in lost if u in main_units]
+            row["units_lost_vs_input_other_classes"] = [u for u in lost if u not in main_units]
     base = scores["0_input_all_cards"]
     reference = scores["0_stage3_sol61"]
     out = {"input": {"source_run": manifest["source_label"], "cards": len(source), "region_cards": len(region_ids),

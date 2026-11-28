@@ -133,6 +133,15 @@ def read_json(path: Path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def markup_path() -> Path:
+    """Файл разметки для всех расчётов: PCV3_MARKUP, иначе замороженная предварительная разметка комплекта.
+
+    Все скрипты оценки обязаны брать разметку отсюда: иначе пересчёт под новый эталон даёт смесь старых и новых
+    знаменателей (так было в miner_report.py и score_consolidator.py до 28.11.2026, замечание внешней проверки).
+    """
+    return Path(os.environ.get("PCV3_MARKUP") or (kit() / "scoring" / "gold" / "markup_preliminary.json"))
+
+
 def main_core_claims(markup: dict, cls: str = "ИЗМЕНЕНИЕ") -> set[str]:
     """Основные утверждения единиц основного класса разметки (знаменатель показателя «основных утверждений»)."""
     return {c["claim_id"] for cand in markup["candidates"] if cand["class"] == cls for c in cand["claims"] if c["core"]}

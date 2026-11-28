@@ -68,7 +68,10 @@ def main() -> None:
         mandatory = (r.get("mandatory") or {})
         note = []
         if r.get("status") == "FAILED":
-            note.append(f"прогон не дошёл до отчёта: {r.get('reason_code')}")
+            note.append(f"прогон не дошёл до отчёта: {r.get('reason_code')}; время и расход — до отказа")
+        unknown = journal.get("launches_usage_unknown") or 0
+        if unknown:
+            note.append(f"расход неполный: {unknown} попытка без счётчиков, показана только известная часть токенов")
         if r.get("set") != "eom":
             note.append("разметки для набора нет: качество не оценивается")
         elif not scored and r.get("status") != "FAILED":
@@ -81,6 +84,8 @@ def main() -> None:
             "variant": variant, "model": NAMES.get(variant, variant), "set": r.get("set"), "object": SETS.get(r.get("set"), r.get("set")),
             "repeat": repeat, "label": label, "status": r.get("status"), "reason_code": r.get("reason_code"),
             "started_utc": r.get("started"), "minutes_to_report": round(r["wall_s_to_report"] / 60, 1) if r.get("wall_s_to_report") else None,
+            # Сводки считаются по неокруглённым секундам: округление каждой длительности до медианы смещает итог.
+            "seconds_to_report": r.get("wall_s_to_report"), "usage_incomplete": bool(unknown),
             "calls": journal.get("calls"), "calls_error": journal.get("calls_error"), "waits": journal.get("waits"),
             "truncated_requests": journal.get("truncated_requests"),
             "input_tokens": journal.get("input_tokens"), "cached_input_tokens": journal.get("cached_input_tokens"),
@@ -126,7 +131,8 @@ def main() -> None:
              "Собрана скриптом `code/stand/final_tables.py` из итогов расчётов комплекта; те же строки — в `final_table_runs.csv`.", "",
              f"Качество сквозных отчётов оценивается только на ЭОМ и только в области разметки (схема 1.5ВРУ): {quality_note}. "
              "Для ИОС3.1 объекта 272 разметки нет — там только факты прохождения. «—» означает, что данных нет; причина — в колонке "
-             "примечаний файла CSV. Стоимость — расчёт CLI Claude; Codex CLI стоимость не сообщает.", "",
+             "примечаний файла CSV. Стоимость — расчёт CLI Claude; Codex CLI стоимость не сообщает. У прогонов, не дошедших до отчёта, "
+             "время и расход показаны до отказа; «не менее» — расход известен не полностью. Медианы считаются по неокруглённым значениям.", "",
              "## 1. Сквозные прогоны: модель, набор, повтор", "",
              "### 1а. Ход и расход", "",
              "| Модель | Набор | Повтор | Исход | Время до отчёта, мин | Обращений (неуспешных; обрезанных ответов; ожиданий лимита) | Вход, млн ток. (из кэша) | Выход, тыс. ток. | "
@@ -141,8 +147,9 @@ def main() -> None:
         mandatory = "—" if x["mandatory_ok"] is None else ("выполнены" if x["mandatory_ok"] else "НЕ выполнены")
         lines.append(
             f"| {x['model']} | {x['object']} | {x['repeat']} | {outcome} | {num(x['minutes_to_report'])} | "
-            f"{x['calls']} ({x['calls_error']}; {x['truncated_requests']}; {x['waits']}) | {num(x['input_tokens'], 2, 1e6)} ({num(x['cached_input_tokens'], 2, 1e6)}) | "
-            f"{num(x['output_tokens'], 0, 1e3)} | {num(x['cost_usd_cli_estimate'], 2)} | {q(x['cards_result']) if x['status'] != 'FAILED' else '—'} | "
+            f"{x['calls']} ({x['calls_error']}; {x['truncated_requests']}; {x['waits']}) | "
+            f"{'не менее ' if x['usage_incomplete'] else ''}{num(x['input_tokens'], 2, 1e6)} ({num(x['cached_input_tokens'], 2, 1e6)}) | "
+            f"{'не менее ' if x['usage_incomplete'] else ''}{num(x['output_tokens'], 0, 1e3)} | {num(x['cost_usd_cli_estimate'], 2)} | {q(x['cards_result']) if x['status'] != 'FAILED' else '—'} | "
             f"{q(x['report_items']) if x['status'] != 'FAILED' else '—'} | {q(x['review_items']) if x['status'] != 'FAILED' else '—'} | "
             f"{q(x['units_in_report'])} | {q(x['core_claims_in_report'])} | {q(x['false_claims_in_report'])} | {lost} | {mandatory} |")
 
@@ -195,7 +202,8 @@ def main() -> None:
             ok = [x for x in rs if x["status"] != "FAILED"]
             m[f"e2e_{set_name}"] = {
                 "expected": EXPECTED[set_name], "started": len(rs), "completed": len(ok),
-                "minutes_to_report": [x["minutes_to_report"] for x in ok], "input_tokens": [x["input_tokens"] for x in ok],
+                "minutes_to_report": [x["seconds_to_report"] / 60 if x["seconds_to_report"] else None for x in ok],
+                "input_tokens": [x["input_tokens"] for x in ok],
                 "output_tokens": [x["output_tokens"] for x in ok], "cost_usd_cli_estimate": [x["cost_usd_cli_estimate"] for x in ok],
                 "report_items": [x["report_items"] for x in ok], "review_items": [x["review_items"] for x in ok],
                 "units_in_report": [x["units_in_report"] for x in ok], "core_claims_in_report": [x["core_claims_in_report"] for x in ok],
