@@ -94,7 +94,8 @@ def e2e(kit: Path) -> None:
             # Карточка стоит в итоговом представлении либо сама (SOURCE_CARD), либо в составе сведённой карточки
             # (CONSOLIDATED, lineage.members): канал и состояние проверки берутся у элемента представления.
             for item in json.loads(view_path.read_text(encoding="utf-8")).get("consolidated") or []:
-                members = [item["projectchange_id"]] if item.get("projectchange_id") else list((item.get("lineage") or {}).get("members") or [])
+                members = [item["projectchange_id"]] if item.get("projectchange_id") else [
+                    m["id"] if isinstance(m, dict) else m for m in (item.get("lineage") or {}).get("members") or []]
                 for member in members:
                     channels[member] = {"channel": item.get("channel"), "decision": item.get("decision"),
                                         "flags": item.get("flags"), "kind": item.get("kind"),

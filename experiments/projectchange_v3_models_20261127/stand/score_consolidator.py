@@ -105,7 +105,8 @@ def main() -> None:
             items = load(view_path)["consolidated"]
             placement: dict[str, dict] = {}
             for item in items:
-                members = [item["projectchange_id"]] if item.get("projectchange_id") else list((item.get("lineage") or {}).get("members") or [])
+                members = [item["projectchange_id"]] if item.get("projectchange_id") else [
+                    m["id"] if isinstance(m, dict) else m for m in (item.get("lineage") or {}).get("members") or []]
                 for cid in members:
                     placement[cid] = item
             published_ids, review_reasons, promoted, param = [], Counter(), [], Counter()
