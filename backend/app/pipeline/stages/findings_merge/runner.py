@@ -864,10 +864,10 @@ async def run_findings_merge(ctx: PipelineStageContext) -> FindingsMergeResult:
         await ctx.log(f"Учёт кандидатов: {candidate_report['candidate_count']}, "
                       f"без явной связи с итогом: {unresolved}; сохранение смысла требует проверки",
                       "warn" if unresolved or candidate_report['missing_inputs'] else "info")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-        error = f"Candidate coverage accounting failed: {exc}"
-        ctx.update_pipeline_log("findings_merge", "error", error=error)
-        return FindingsMergeResult(success=False, error=error)
+    except Exception as exc:  # noqa: BLE001 — служебный учёт не должен ронять свод
+        # 03_findings.json уже записан и проверен; файл учёта читает только
+        # исследовательская повторная проверка, боевым этапам он не нужен.
+        await ctx.log(f"Учёт кандидатов пропущен: {type(exc).__name__}: {exc}", "warn")
 
     try:
         findings_count = len(
