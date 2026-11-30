@@ -6,7 +6,8 @@
 Что делается:
   1. архив распаковывается, каждая запись сверяется с SHA256SUMS; ``restore.py`` раскладывает одинаковые файлы;
   2. журналы пересобираются из сырых потоков (``normalize.py`` → ``logs_recomputed/``) и сравниваются с ``logs/`` побайтно;
-  3. повторяется сверка (``reconcile.py``) и все расчёты оценки: ``to_series.py e2e`` и ``published`` (серии сквозных
+  3. повторяется сверка (``reconcile.py``) и все расчёты оценки: приёмка книги инженера, проверка единых решений и
+     сборка меток серий из обезличенных меток (``harmonize_labels.py --check``, ``unblind.py``), ``to_series.py e2e`` и ``published`` (серии сквозных
      прогонов из результатов прогонов), ``score.py report`` по каждой серии с разметкой, ``score_verifier.py``,
      ``compare_mdfix.py``, ``score_consolidator.py``, ``analyze_e2e.py``, ``unit_paths.py``, ``final_tables.py``,
      ``miner_validation_detail.py``;
@@ -17,6 +18,11 @@
 
 Исполняемые файлы CLI моделей на время проверки подменены на ``/bin/false``, а из PATH убраны все каталоги, кроме
 системных: любой вызов модели завершился бы ошибкой.
+
+Изоляция от рабочих каталогов автора: ключ ``--forbid <каталог>`` (можно несколько раз) запрещает шагам пересчёта
+открывать файлы и читать каталоги внутри названного пути — обращение завершается ошибкой и попадает в отчёт. Так
+проверяется, что расчёты идут только по содержимому архива (внешняя проверка от 30.11.2026 нашла обращение расчёта
+сведения к каталогу прежнего этапа). Папка ``--work`` не должна лежать внутри запрещённого пути.
 """
 from __future__ import annotations
 
@@ -32,6 +38,33 @@ from pathlib import Path
 
 NAME = "PCV3_models_20261127"
 LOG_FILES = ("runs.csv", "stages.csv", "calls.jsonl", "attempts.jsonl", "usage_raw.jsonl")
+
+# Подключается к каждому шагу пересчёта через PYTHONPATH: обращение к запрещённому каталогу — ошибка и запись в журнал.
+GUARD = '''import os
+import sys
+
+_FORBID = [p.rstrip("/") for p in os.environ.get("PCV3_VERIFY_FORBID", "").split(os.pathsep) if p]
+_LOG = os.environ.get("PCV3_VERIFY_FORBID_LOG")
+
+
+def _hook(event, args):
+    if event not in ("open", "os.listdir", "os.scandir") or not args or not isinstance(args[0], (str, bytes, os.PathLike)):
+        return
+    try:
+        path = os.path.realpath(os.fsdecode(args[0]))
+    except (TypeError, ValueError):
+        return
+    for prefix in _FORBID:
+        if path == prefix or path.startswith(prefix + "/"):
+            if _LOG:
+                with open(_LOG, "a", encoding="utf-8") as fh:
+                    fh.write(f"{event}\\t{path}\\t{sys.argv[0]}\\n")
+            raise PermissionError(f"обращение к запрещённому каталогу: {path}")
+
+
+if _FORBID:
+    sys.addaudithook(_hook)
+'''
 
 
 def sha(path: Path) -> str:
@@ -62,8 +95,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--archive", required=True)
     ap.add_argument("--work", required=True)
+    ap.add_argument("--forbid", action="append", default=[], help="каталог, к которому шагам пересчёта обращаться запрещено")
     args = ap.parse_args()
     work = Path(args.work).resolve()
+    forbid = [str(Path(p).resolve()) for p in args.forbid]
+    if any(str(work) == p or str(work).startswith(p + "/") for p in forbid):
+        raise SystemExit("папка --work лежит внутри запрещённого каталога")
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"папка {work} не пуста")
     work.mkdir(parents=True, exist_ok=True)
@@ -87,6 +124,13 @@ def main() -> int:
            "PCV3_MODELS_CLAUDE_BIN": "/bin/false", "PCV3_MODELS_CODEX_BIN": "/bin/false"}
     (work / "home").mkdir()
     stand = root / "code" / "stand"
+    guard_log = work / "FORBIDDEN_ACCESS.log"
+    if forbid:
+        (work / "guard").mkdir()
+        (work / "guard" / "sitecustomize.py").write_text(GUARD, encoding="utf-8")
+        env.update({"PYTHONPATH": f"{work / 'guard'}{os.pathsep}{env['PYTHONPATH']}", "PCV3_VERIFY_FORBID": os.pathsep.join(forbid),
+                    "PCV3_VERIFY_FORBID_LOG": str(guard_log)})
+        report["forbidden_paths"] = forbid
 
     def run(name: str, argv: list[str], cwd: Path, extra_env: dict | None = None, expect: int = 0) -> subprocess.CompletedProcess:
         proc = subprocess.run([sys.executable, *argv], cwd=cwd, env={**env, **(extra_env or {})}, capture_output=True, text=True)
@@ -110,6 +154,18 @@ def main() -> int:
     books = sorted((scoring / "gold").glob("*.xlsx"))
     if (scoring / "gold" / "ACTIVE.json").exists() and books:
         run("приёмка эталона инженера из книги (import_engineer_gold.py)", [str(stand / "import_engineer_gold.py"), "--xlsx", str(books[0])], root)
+    # Метки серий собираются заново из меток разметчиков: единые решения применены полностью (--check), файл меток серии
+    # получается из обезличенных меток и ключа (unblind.py) тем же, что лежит в комплекте.
+    for key_path in sorted((scoring / "blind_keys").glob("*.json")):
+        name = key_path.stem
+        target = scoring / f"adjudication_{name}.json"
+        if not (scoring / f"harmonization_{name}.json").exists() or not target.exists():
+            continue
+        run(f"единые решения по меткам применены полностью, набор {name} (harmonize_labels.py --check)",
+            [str(stand / "harmonize_labels.py"), name, "--check"], root)
+        evaluator = json.loads(target.read_text(encoding="utf-8")).get("evaluator") or ""
+        run(f"метки серии из обезличенных меток и ключа, набор {name} (unblind.py)",
+            [str(stand / "unblind.py"), name, "--evaluator", evaluator], root)
     # Серии сквозных прогонов строятся заново из результатов прогонов; метки опубликованных карточек — из меток полной серии.
     if (scoring / "adjudication_e2e_eom_final.json").exists():
         run("серия сквозных прогонов ЭОМ из результатов прогонов (to_series.py e2e)", [str(stand / "to_series.py"), "e2e"], root)
@@ -174,6 +230,9 @@ def main() -> int:
              main_units_before=before_summary.get("main_units"), main_units_after=after_summary.get("main_units"),
              core_claims_before=before_summary.get("core_claims"), core_claims_after=after_summary.get("core_claims"))
 
+    if forbid:
+        blocked = guard_log.read_text(encoding="utf-8").splitlines() if guard_log.exists() else []
+        step("шаги пересчёта не обращались к каталогам вне архива", not blocked, forbidden=forbid, blocked=blocked[:10])
     report["ok"] = all(s["ok"] for s in report["steps"])
     (work / "VERIFY_REPORT.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"итог: {sum(s['ok'] for s in report['steps'])} из {len(report['steps'])}; отчёт: {work / 'VERIFY_REPORT.json'}")

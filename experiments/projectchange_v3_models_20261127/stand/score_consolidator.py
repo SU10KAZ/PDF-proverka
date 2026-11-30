@@ -39,6 +39,7 @@ def region_labels(kit: Path) -> dict:
     target = kit / "inputs" / "consolidator" / "REGION_LABELS_A1_r4.json"
     if target.exists():
         return load(target)
+    # Ниже — первичное создание файла на стенде автора из каталога этапа 3; в комплекте файл уже есть.
     series = load(S3 / "miner_series" / "e2e_eom_final" / "A1_r4" / "response_attempt_1.json")
     adjudication = load(S3 / "scoring" / "adjudication_e2e_eom_final.json")["calls"]["A1_r4"]
     cards = {c["e2e"]["source_projectchange_id"]: adjudication["cards"][c["projectchange_id"]] for c in series["projectchanges"]}
@@ -79,7 +80,9 @@ def main() -> None:
 
     # Опорные строки: весь вход (верхняя граница для сведения) и результат сведения в прогоне этапа 3.
     add_call("0_input_all_cards", "вход: все карточки области", 0, region_ids)
-    stage3_view = load(S3 / "e2e" / "runs" / "A1_r4" / "collected" / "consolidated_view.json")
+    # Результат сведения этапа 3 лежит в комплекте (копия без изменений, происхождение — STAGE3_REFERENCE.json):
+    # расчёт не должен зависеть от рабочего каталога этапа 3 вне комплекта.
+    stage3_view = load(kit / "inputs" / "consolidator" / "STAGE3_A1_r4_consolidated_view.json")
     stage3_published = [i["projectchange_id"] for i in stage3_view["consolidated"] if i.get("projectchange_id") and i["channel"] in PUBLISHED
                         and (i.get("verification") or {}).get("state") in PUBLISHABLE]
     add_call("0_stage3_sol61", "этап 3: gpt-6.1-sol (A1_r4)", 0, stage3_published)

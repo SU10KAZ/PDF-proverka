@@ -136,6 +136,19 @@ def main() -> None:
                            "lost_but_partial_in_report": place in ("LOST_VERIFICATION", "LOST_CONSOLIDATION") and o["published"] == "PARTIAL"}
         held = [c for c in cards if not is_verified(c)]
         review = [c for c in cards if is_verified(c) and not is_published(c)]
+        # Карточки, допущенные проверкой и не попавшие в отчёт на сведении: сколько из них «составные» и что в них было.
+        review_cards = []
+        for c in review:
+            verdicts = labels["cards"][c["projectchange_id"]]["claims"]
+            positive = sorted({g for v in verdicts if v["label"] in ("TP", "DUP") for g in v.get("gold") or []})
+            review_cards.append({
+                "card": c["projectchange_id"],
+                "composite": "COMPOSITE_CARD" in (((c.get("e2e") or {}).get("consolidation") or {}).get("flags") or []),
+                "positive_claims": positive, "positive_claims_main": [g for g in positive if g.split(".")[0] in core],
+                "false_claims": [{"gold": v.get("gold") or [], "text": v.get("text", "")} for v in verdicts if v["label"] == "FP_SEMANTIC"]})
+        composite_ids = {rc["card"] for rc in review_cards if rc["composite"]}
+        with_composite, _, _ = claim_state(slices["published"] + [c for c in review if c["projectchange_id"] in composite_ids], labels)
+        full_if_composite = sum(1 for claims in core.values() if outcome(claims, with_composite) == "FULL")
         row.update({
             "cards_found": len(cards), "cards_verified": len(slices["verified"]), "cards_published": len(slices["published"]),
             "cards_held_by_verification": len(held), "cards_sent_to_review_by_consolidation": len(review),
@@ -148,6 +161,7 @@ def main() -> None:
             "negative_violations": violations,
             "places": {p: sum(1 for u in units.values() if u["place"] == p) for p in SIGN},
             "lost_but_partial_in_report": sum(1 for u in units.values() if u["lost_but_partial_in_report"]),
+            "review_cards": review_cards, "units_full_if_composite_published": full_if_composite,
             "ref_region_mapped": mapped, "units": units})
         runs.append(row)
     # Прогоны ЭОМ, которых нет в серии (нет итогового результата): видимый пробел.
@@ -206,6 +220,30 @@ def main() -> None:
             f"{med([r['core_claims']['published'] for r in rs])} | {med([r['false_claims']['published'] for r in rs])} | "
             f"{med([r['places']['SEARCH_MISSED'] + r['places']['SEARCH_HINT_ONLY'] + r['places']['MAPPING'] for r in rs])} | "
             f"{med([r['places']['LOST_VERIFICATION'] for r in rs])} | {med([r['places']['LOST_CONSOLIDATION'] for r in rs])} |")
+    lines += ["", "## Карточки, не дошедшие до отчёта на сведении", "",
+              "Карточка допущена проверкой, но её элемент итогового представления стоит в канале ручной проверки. «Составная» — элемент "
+              "с флагом COMPOSITE_CARD. «Верных утверждений» — число разных утверждений разметки с меткой TP или DUP в карточке (сумма по "
+              "карточкам); «ложных» — меток FP_SEMANTIC. Последняя колонка — расчёт, а не опыт: сколько единиц было бы в отчёте, если бы "
+              "составные карточки были опубликованы как есть, вместе с их ложными утверждениями.", "",
+              "| Прогон | Модель | Карточек вне отчёта на сведении | из них составных | В составных: верных утверждений | из них основного класса | "
+              "ложных утверждений | Единиц в отчёте | Единиц в отчёте, если опубликовать составные |", "|---|---|---|---|---|---|---|---|---|"]
+    total = {"cards": 0, "composite": 0, "positive": 0, "positive_main": 0, "false": 0, "by_model": {}}
+    for r in runs:
+        if "review_cards" not in r:
+            continue
+        comp = [rc for rc in r["review_cards"] if rc["composite"]]
+        row = (len(r["review_cards"]), len(comp), sum(len(rc["positive_claims"]) for rc in comp),
+               sum(len(rc["positive_claims_main"]) for rc in comp), sum(len(rc["false_claims"]) for rc in comp))
+        for key, value in zip(("cards", "composite", "positive", "positive_main", "false"), row):
+            total[key] += value
+        total["by_model"][r["variant"]] = total["by_model"].get(r["variant"], 0) + len(comp)
+        lines.append(f"| {r['label']} | {NAMES.get(r['variant'], r['variant'])} | {row[0]} | {row[1]} | {row[2]} | {row[3]} | {row[4]} | "
+                     f"{r['units_full']['published']} | {r['units_full_if_composite_published']} |")
+    lines += ["", f"Всего: карточек вне отчёта на сведении — {total['cards']}, из них составных — {total['composite']} ("
+              + ", ".join(f"{NAMES.get(v, v)} — {n}" for v, n in total["by_model"].items() if n) + f"); в составных верных утверждений — "
+              f"{total['positive']} (основного класса — {total['positive_main']}), ложных — {total['false']}."]
+    out["review_cards_total"] = total
+    common.write_json(kit / "e2e" / "E2E_UNIT_PATHS.json", out)
     lines += ["", "## По единицам разметки", "",
               "П — в отчёте полностью; ч — в отчёте частично; В — найдена, задержана проверкой; С — найдена и допущена, ушла на ручную "
               "проверку при сведении; н — только подсказка; · — не найдена; М — область не сопоставлена; × — прогон не дошёл до отчёта. "

@@ -26,7 +26,7 @@ def main() -> None:
     base = scoring / "blind" / args.blind_set
     # Ключ соответствия хранится отдельно от папки, которую получает оценщик.
     key = common.read_json(scoring / "blind_keys" / f"{args.blind_set}.json")
-    markup = common.read_json(scoring / "gold" / "markup_preliminary.json")
+    markup = common.read_json(common.markup_path())
     claims = {c["claim_id"] for cand in markup["candidates"] for c in cand["claims"]}
     units = {cand["id"] for cand in markup["candidates"]}
     negatives = {n["id"] for n in markup["negative_examples"]}
@@ -73,7 +73,8 @@ def main() -> None:
     for series, calls in by_series.items():
         target = scoring / f"adjudication_{series}.json"
         common.write_json(target, {"series": series, "markup": markup.get("status"), "evaluator": args.evaluator,
-                                   "blind": True, "blind_set": args.blind_set, "rules": "scoring/RULES.md (R1–R19)", "calls": calls})
+                                   "blind": True, "blind_set": args.blind_set,
+                                   "rules": "scoring/RULES.md (R1–R19, единые решения H1–H9)", "calls": calls})
         print("записано:", target.name, "вызовов:", len(calls))
 
 

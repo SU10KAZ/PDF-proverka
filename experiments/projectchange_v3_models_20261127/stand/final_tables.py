@@ -181,13 +181,16 @@ def main() -> None:
     miner = common.read_json(kit / "miner" / "MINER_G1.json")
     verifier_scores = common.read_json(kit / "scoring" / "verifier_verifier_scores.json")
     verifier = verifier_scores["selection"]
-    consolidator = common.read_json(kit / "scoring" / "consolidator_scores.json")["runs"]
+    consolidator_scores = common.read_json(kit / "scoring" / "consolidator_scores.json")
+    consolidator = consolidator_scores["runs"]
+    cons_input = consolidator_scores.get("input") or {}
     models = {}
     for variant in ORDER:
         m: dict = {"model": NAMES[variant]}
         answers = [a for a in miner["answers"] if a["profile"] == variant]
         if answers:
             m["miner"] = {"units_full": [a.get("units_full") for a in answers], "core_claims_tp": [a.get("core_claims_tp") for a in answers],
+                          "false_claims": [(a.get("labels") or {}).get("FP_SEMANTIC") for a in answers],
                           "engine_rejected": sum(1 for a in answers if a.get("engine_validation") not in ("PASS", None)),
                           "wall_s": [a.get("wall_s") for a in answers], "answers": len(answers)}
         if variant in verifier:
@@ -216,17 +219,20 @@ def main() -> None:
                                                         "markup_status": (paths or {}).get("markup_status"), "models": models})
 
     lines += ["", "## 2. Изолированные серии (по три запуска на модель): медиана (минимум–максимум)", "",
-              "| Модель | Поиск: единиц найдено полностью из 20 | Поиск: ответов отклонено проверкой движка | Поиск: время, с | "
+              f"| Модель | Поиск: единиц найдено полностью из {units_total} | Поиск: основных утверждений из {claims_total} | "
+              "Поиск: ложных утверждений | Поиск: ответов отклонено проверкой движка | Поиск: время, с | "
               "Проверка: критических ошибок за 3 прохода | Проверка: верных исправлений | Проверка: время прохода, с | "
-              "Сведение: единиц в отчёте из 15 во входе | Сведение: ложных утверждений в отчёте из 4 во входе | Сведение: время, с |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+              f"Сведение: единиц в отчёте из {cons_input.get('units_full_in_input', '?')} во входе | "
+              f"Сведение: ложных утверждений в отчёте из {cons_input.get('false_claims_in_input', '?')} во входе | Сведение: время, с |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for variant in ORDER:
         m = models[variant]
         if "miner" not in m:
             continue
         v, c = m.get("verifier") or {}, m.get("consolidator") or {}
         lines.append(
-            f"| {m['model']} | {mm(m['miner']['units_full'], 0)} | {m['miner']['engine_rejected']} из {m['miner']['answers']} | "
+            f"| {m['model']} | {mm(m['miner']['units_full'], 0)} | {mm(m['miner']['core_claims_tp'], 0)} | {mm(m['miner']['false_claims'], 0)} | "
+            f"{m['miner']['engine_rejected']} из {m['miner']['answers']} | "
             f"{mm(m['miner']['wall_s'], 0)} | {v.get('critical', '—')} | {v.get('right_correction', '—')} | {mm(v.get('pass_wall_s') or [], 0)} | "
             f"{mm(c.get('units_full_published') or [], 0)} | {mm(c.get('false_claims_published') or [], 0)} | {mm(c.get('wall_s') or [], 0)} |")
     lines += ["", "### 2б. Проверка по проходам (изолированная серия; задания с известной истинностью, один и тот же набор у всех)", "",
