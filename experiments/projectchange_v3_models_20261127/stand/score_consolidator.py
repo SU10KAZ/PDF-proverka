@@ -64,7 +64,8 @@ def main() -> None:
     labels = region_labels(kit)
     region_ids = [cid for cid, c in source.items() if set(c.get("old_pages") or []) & REF_OLD and set(c.get("new_pages") or []) & REF_NEW]
     series_dir = kit / "scoring" / "series" / "consolidator_published"
-    adjudication = {"series": "consolidator_published", "markup": "предварительная", "evaluator": labels["evaluator"], "blind": False, "calls": {}}
+    adjudication = {"series": "consolidator_published", "markup": "метки поставлены по предварительной разметке preliminary-0",
+                    "evaluator": labels["evaluator"], "blind": False, "calls": {}}
     rows = []
 
     def add_call(name: str, variant: str, repeat: int, keep_ids: list[str], seconds=None, usage=None) -> None:
@@ -186,14 +187,15 @@ def main() -> None:
            "runs": rows}
     common.write_json(kit / "scoring" / "consolidator_scores.json", out)
     names = {r["profile"]: r["requested_name"] for r in common.REQUESTED}
-    lines = ["# Изолированная серия Consolidator: предварительная оценка", "",
+    lines = ["# Изолированная серия Consolidator: оценка по действующей разметке", "",
+             f"Разметка: {markup.get('status')}.", "",
              f"Вход у всех моделей один: {len(source)} карточек после проверки прогона A1_r4 (автор карточек и вердиктов — gpt-6.1-sol), "
-             f"из них {len(region_ids)} на области предварительной разметки. Во входе найдено полностью "
-             f"{out['input']['units_full_in_input']} единиц из 20, основных утверждений {out['input']['core_claims_tp_in_input']} из 32, "
+             f"из них {len(region_ids)} на области разметки. Во входе найдено полностью "
+             f"{out['input']['units_full_in_input']} единиц из {len(main_units)}, основных утверждений {out['input']['core_claims_tp_in_input']} из {len(main_core)}, "
              f"ложных утверждений {out['input']['false_claims_in_input']} — это верхняя граница для сведения.",
              f"Справочно, сведение в прогоне этапа 3 (gpt-6.1-sol): в отчёте {out['stage3_reference']['units_full_published']} единиц, "
              f"{out['stage3_reference']['core_claims_tp_published']} основных утверждений, ложных {out['stage3_reference']['false_claims_published']}.", "",
-             "Метки карточек взяты из разметки этапа 3 (не слепой); они одни для всех моделей. Разметка предварительная.", "",
+             "Метки карточек взяты из разметки этапа 3 (не слепой); они одни для всех моделей и инженером не проверялись.", "",
              "| Запуск | Модель | Исход | Время, с | Вызовы: принято / откат | В отчёте, карточек из 34 | Не в отчёте | из них составные | Единиц найдено полностью в отчёте | Основных утверждений в отчёте | Ложных утверждений в отчёте | Потеряно единиц относительно входа | Параметры: сохранено / изменено / нет | Повышено без проверки |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     order = lambda r: (common.PROFILES.index(r["profile"]), r["repeat"])  # noqa: E731

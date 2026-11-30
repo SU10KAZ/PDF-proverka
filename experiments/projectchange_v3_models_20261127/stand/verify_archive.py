@@ -106,6 +106,10 @@ def main() -> int:
     step("итог сверки совпал с итогом комплекта", same)
 
     scoring = root / "scoring"
+    # Эталон инженера переводится заново из его книги: действующая разметка обязана получиться той же.
+    books = sorted((scoring / "gold").glob("*.xlsx"))
+    if (scoring / "gold" / "ACTIVE.json").exists() and books:
+        run("приёмка эталона инженера из книги (import_engineer_gold.py)", [str(stand / "import_engineer_gold.py"), "--xlsx", str(books[0])], root)
     # Серии сквозных прогонов строятся заново из результатов прогонов; метки опубликованных карточек — из меток полной серии.
     if (scoring / "adjudication_e2e_eom_final.json").exists():
         run("серия сквозных прогонов ЭОМ из результатов прогонов (to_series.py e2e)", [str(stand / "to_series.py"), "e2e"], root)
@@ -118,6 +122,8 @@ def main() -> int:
         run(f"оценка проверки, серия {name} (score_verifier.py)", [str(stand / "score_verifier.py"), "--series", name], root)
     if (scoring / "verifier_mdfix_comparison.json").exists():
         run("сравнение правил о Markdown внутри модели (compare_mdfix.py)", [str(stand / "compare_mdfix.py")], root)
+    if (root / "miner" / "MINER_G1.json").exists():
+        run("сводка серии поиска (miner_report.py)", [str(stand / "miner_report.py")], root)
     if (scoring / "consolidator_scores.json").exists():
         run("оценка сведения (score_consolidator.py)", [str(stand / "score_consolidator.py")], root)
     if (root / "e2e" / "E2E_FACTS.json").exists():
@@ -126,6 +132,8 @@ def main() -> int:
         run("путь единиц разметки по стадиям (unit_paths.py)", [str(stand / "unit_paths.py")], root)
     if (root / "FINAL_TABLE.md").exists():
         run("итоговые таблицы (final_tables.py)", [str(stand / "final_tables.py")], root)
+    if (root / "GOLD_V1_COMPARISON.md").exists():
+        run("сравнение показателей до и после эталона (gold_compare.py)", [str(stand / "gold_compare.py")], root)
     if (root / "miner" / "VALIDATION_DETAIL.json").exists():
         run("проверка прослеживаемости Miner по карточкам", [str(stand / "miner_validation_detail.py")], root)
     after = tree(root, ("logs_recomputed", "code"))
@@ -143,7 +151,9 @@ def main() -> int:
         for rel in ("miner/MINER_G1.json", "miner/VALIDATION_DETAIL.json", "logs/runs.csv"):
             (demo_kit / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / rel, demo_kit / rel)
-        markup = json.loads((demo / "gold" / "markup_preliminary.json").read_text(encoding="utf-8"))
+        active = demo / "gold" / "ACTIVE.json"
+        active_name = json.loads(active.read_text(encoding="utf-8"))["markup"] if active.exists() else "markup_preliminary.json"
+        markup = json.loads((demo / "gold" / active_name).read_text(encoding="utf-8"))
         moved = None
         for candidate in markup["candidates"]:
             klass = next((k for k in ("class", "klass", "category") if candidate.get(k) == "ИЗМЕНЕНИЕ"), None)

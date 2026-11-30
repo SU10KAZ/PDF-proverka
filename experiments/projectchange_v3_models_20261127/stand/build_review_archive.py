@@ -2,10 +2,11 @@
 
 Запуск из корня рабочей копии ветки:
   python experiments/projectchange_v3_models_20261127/stand/build_review_archive.py --out <папка>
-Результат: <out>/PCV3_models_review_20261128_v2.zip, внутри — MANIFEST.json и SHA256SUMS. Редакция 1
-(PCV3_models_review_20261128.zip) — архив, по которому шла внешняя проверка 28.11.2026; он не пересобирается.
+Результат: <out>/PCV3_models_review_20261130_v3.zip, внутри — MANIFEST.json и SHA256SUMS. Редакция 1
+(PCV3_models_review_20261128.zip) — архив, по которому шла внешняя проверка 28.11.2026; редакция 2 — исправления по
+её итогам; редакция 3 — пересчёт по эталону инженера. Прежние редакции не пересобираются.
 
-Состав (корень архива — папка PCV3_models_review_20261128_v2/):
+Состав (корень архива — папка PCV3_models_review_20261130_v3/):
   REVIEW_BRIEF.md          задание проверяющему (из review/REVIEW_BRIEF.md комплекта)
   TASK.md                  исходное задание дословно
   kit/...                  отобранные файлы комплекта по тем же относительным путям: протокол и отступления, журналы,
@@ -33,10 +34,11 @@ import common
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-NAME = "PCV3_models_review_20261128_v2"
+NAME = "PCV3_models_review_20261130_v3"
 
 KIT_PATTERNS = [
     "README.md", "FINAL_TABLE.md", "final_table_runs.csv", "final_table_models.json",
+    "GOLD_V1_COMPARISON.md", "gold_v1_comparison.json", "preliminary_0/**/*.md", "preliminary_0/**/*.json", "preliminary_0/*.csv",
     "review/EXTERNAL_REVIEW_chatgpt_20261128.txt", "review/REVIEW_RESPONSE.md",
     "protocol/TASK.md", "protocol/PROTOCOL.md", "protocol/MIXED_RULE.md", "protocol/MIXED_DECISION.md",
     "protocol/VERIFIER_MDFIX.md", "protocol/DEVIATIONS.md", "protocol/SCHEDULE.json", "protocol/BASE_FIXATION.json",
