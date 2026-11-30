@@ -903,6 +903,16 @@ def _v2_versions_summary(adapter, doc: dict, doc_dir: Path, latest_id: str) -> d
     }
 
 
+def _apply_investigation_message(status: PipelineStatus, stages: dict) -> None:
+    """Текст состояния исследовательской проверки для плитки портала."""
+    info = stages.get("investigation") if isinstance(stages, dict) else None
+    if isinstance(info, dict):
+        if info.get("status") in ("error", "interrupted"):
+            status.investigation_message = str(info.get("error") or "не состоялась")
+        else:
+            status.investigation_message = str(info.get("message") or "")
+
+
 def _v2_pipeline_status(adapter, doc_dir: Path, version_id: str) -> PipelineStatus:
     status = PipelineStatus()
     log = adapter.read_pipeline_log(doc_dir, version_id) or {}
@@ -923,8 +933,10 @@ def _v2_pipeline_status(adapter, doc_dir: Path, version_id: str) -> PipelineStat
         "excel": "excel",
         "prepare": "crop_blocks",
         "main_audit": "findings",
+        "investigation": "investigation",
     }
     valid = {"done", "error", "partial", "running", "skipped", "interrupted"}
+    _apply_investigation_message(status, stages)
     for log_key, field in mapping.items():
         raw = (stages.get(log_key) or {}).get("status")
         if raw in valid:
@@ -1770,11 +1782,15 @@ def _get_pipeline_status(output_dir: Path, *, project_id: Optional[str] = None) 
             "debt_control": "debt_control",
             "decision_carryover": "decision_carryover",
             "excel": "excel",
+            # Без файла-индикатора в output_files: «не состоялась» не должна
+            # превращаться в «выполнена» из-за наличия 02b_investigation.json.
+            "investigation": "investigation",
             # Legacy aliases
             "prepare": "crop_blocks",
             "tile_audit": "blocks_analysis",
             "main_audit": "findings",
         }
+        _apply_investigation_message(status, stages)
         valid_statuses = ("done", "error", "partial", "running", "skipped", "interrupted")
         # Маппинг: ключ pipeline_log → файл-индикатор завершения
         output_files = {

@@ -28,6 +28,10 @@ class PipelineStatus(BaseModel):
     optimization_corrector: str = "pending" # pending / running / done / error / skipped
     debt_control: str = "pending"           # pending / running / done / error / skipped
     decision_carryover: str = "pending"     # pending / running / done / error / skipped
+    # Исследовательская проверка: pending = не было записи (старые аудиты / функция
+    # выключена), skipped = «не запрашивалась», done = «выполнена», error = «не состоялась».
+    investigation: str = "pending"
+    investigation_message: str = ""
     excel: str = "pending"                  # pending / running / done / error / skipped
 
 

@@ -3058,6 +3058,10 @@ const app = createApp({
         // Фактический маршрут по этапам (сервер разбирает тот же план, что и при
         // запуске аудита): какие модели работают, с каким усилием, сколько ног.
         const stageRouting = ref({ stages: {}, error: '' });
+        // Исследовательская проверка: галочка в окне запуска (видна при включённом
+        // выключателе AUDIT_INVESTIGATION_ENABLED на сервере).
+        const investigationFeature = ref(false);
+        const investigationRequested = ref(false);
         let stageRoutingTimer = null;
         let stageRoutingSeq = 0;
         async function refreshStageRouting() {
@@ -3349,6 +3353,8 @@ const app = createApp({
                 stageModelHints.value = data.hints || {};
                 stageEnsembleDetails.value = data.ensemble_details || {};
                 stageRouting.value = data.routing || { stages: {}, error: '' };
+                investigationFeature.value = !!(data.features && data.features.investigation);
+                if (!investigationFeature.value) investigationRequested.value = false;
                 if (data.config_errors && Object.keys(data.config_errors).length > 0) {
                     stageModelSaveError.value = `Текущая конфигурация моделей невалидна: ${formatRejected(data.config_errors)}`;
                 }
@@ -3408,6 +3414,7 @@ const app = createApp({
             modelConfigPendingProjectId.value = projectId;
             pendingRetryStage.value = retryStage;
             pendingActionFn.value = afterSaveFn;
+            investigationRequested.value = false;  // выбор — при каждом запуске заново
 
             loadStageModels().then(() => {
                 if (presetKey) {
@@ -3745,6 +3752,7 @@ const app = createApp({
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         project_ids: ids,
+                        investigation: investigationRequested.value,
                         action: action,
                         execution_mode: executionMode,
                     }),
@@ -4168,7 +4176,8 @@ const app = createApp({
             return _withSubmitLock(`start:${projectId}`, async () => {
                 try {
                     auditRunning.value = true;
-                    await apiPost(`/audit/${encodeURIComponent(projectId)}/full-audit`);
+                    const invQuery = investigationRequested.value ? '?investigation=true' : '';
+                    await apiPost(`/audit/${encodeURIComponent(projectId)}/full-audit${invQuery}`);
                     _afterAuditStart(projectId);
                 } catch (e) { _friendlyAuditError(e); auditRunning.value = false; }
             });
@@ -11020,6 +11029,16 @@ const app = createApp({
         });
 
         // ─── Helpers ───
+        function investigationStatusText(pipeline) {
+            const st = pipeline && pipeline.investigation;
+            const msg = (pipeline && pipeline.investigation_message) || '';
+            if (st === 'skipped') return 'не запрашивалась';
+            if (st === 'running') return 'выполняется';
+            if (st === 'error') return 'не состоялась';
+            if (st === 'done') return msg && msg.startsWith('выполнена') ? msg : 'выполнена';
+            return '';
+        }
+
         function stepClass(status) {
             if (status === 'done') return 'step-done';
             if (status === 'error') return 'step-error';
@@ -11094,6 +11113,18 @@ const app = createApp({
 
         function findingDetectorBadge(finding) {
             if (!finding) return null;
+            // Исследовательская проверка: источник показывается всегда, поверх
+            // детекторных меток (решение 30.11.2026 — система помнит и показывает).
+            if (finding.source_stage === 'investigation') {
+                const target = finding.supplements_finding_id;
+                return {
+                    text: target ? `Иссл. проверка · дополняет ${target}` : 'Иссл. проверка',
+                    tone: 'investigation',
+                    title: target
+                        ? `Исследовательская проверка: дополняет замечание ${target}`
+                        : 'Исследовательская проверка',
+                };
+            }
             const provenance = finding.provenance || {};
             const foundBy = Array.isArray(provenance.found_by) ? provenance.found_by : [];
             let summary = finding.detector_summary || provenance.detector_summary || '';
@@ -22171,7 +22202,7 @@ const app = createApp({
             secondsSinceHeartbeat, isHeartbeatStale, getHeartbeatInfo,
             formatETA, heartbeatStatusText, isClaudeStage, getRunningStage,
             // Methods
-            navigate, refreshProjects, stepClass, combinedCriticStatus, sevClass, sevIcon, findingDetectorBadge,
+            navigate, refreshProjects, stepClass, investigationStatusText, combinedCriticStatus, sevClass, sevIcon, findingDetectorBadge,
             findingsBreakdownTitle, optimizationBreakdownTitle,
             debounceSearch, clearLog, copyLog,
             // Prompts
@@ -22213,7 +22244,7 @@ const app = createApp({
             stageModelRestrictions, stageModelHints, isModelAllowed,
             isBaseStageModelChecked, isCodexStageChecked, isCodexStageAllowed,
             codexStageModelsLabel, selectBaseStageModel, toggleStageCodex,
-            stageRouting, routingStage, routingEffortLabel, routingEffortTitle, routingLegsBadge,
+            stageRouting, investigationFeature, investigationRequested, pendingRetryStage, routingStage, routingEffortLabel, routingEffortTitle, routingLegsBadge,
             modelPresets, activePreset, activePresetHint, isCustomStageConfig, applyPreset,
             stageBatchModes, isFindingsOnlyMode,
             loadStageModels, saveStageModels, openModelConfig, saveAndStartAudit,

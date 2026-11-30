@@ -1488,6 +1488,7 @@ td:has(> .sev-badge--sm) { vertical-align: middle; text-align: center; }
 .finding-detector-badge--gpt { color: #166534; background: #dcfce7; border-color: #86efac; }
 .finding-detector-badge--codex { color: #1e40af; background: #dbeafe; border-color: #93c5fd; }
 .finding-detector-badge--claude { color: #7c2d12; background: #ffedd5; border-color: #fdba74; }
+.finding-detector-badge--investigation { color: #134e4a; background: #ccfbf1; border-color: #5eead4; }
 .finding-detector-badge--both { color: #6b21a8; background: #f3e8ff; border-color: #d8b4fe; }
 .finding-blocks-count { font-size: 9px; font-weight: 700; background: var(--teal-light); color: var(--teal); border-radius: 3px; padding: 1px 4px; margin-left: 4px; font-family: 'JetBrains Mono', monospace; }
 .finding-group-badge { font-size: 9px; font-weight: 700; background: #fef3c7; color: #d97706; border-radius: 3px; padding: 1px 5px; margin-left: 4px; font-family: 'JetBrains Mono', monospace; }
@@ -7118,3 +7119,4 @@ tr.row-rejected td.sc-cell-goto {
 .sc-member-order { display: inline-flex; align-items: center; gap: 2px; }
 .sc-member-order button { border: 0; background: transparent; color: var(--text3); padding: 0 2px; cursor: pointer; }
 .sc-member-order button:disabled { opacity: .35; cursor: default; }
+.model-config-investigation { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; cursor: pointer; }

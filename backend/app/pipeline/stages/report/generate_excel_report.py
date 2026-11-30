@@ -286,7 +286,28 @@ def f_norm_quote(f, _):
     return " ".join(quote.split())[:900]
 
 
+def f_source(f, idx):
+    """Источник замечания: только у листов с замечаниями исследовательской проверки."""
+    if f.get("source_stage") != "investigation":
+        return "Основной аудит"
+    target = f.get("supplements_finding_id")
+    return f"Исследовательская проверка (дополняет {target})" if target else "Исследовательская проверка"
+
+
+# Колонка «Источник» добавляется только в лист проекта, где есть замечания
+# исследовательской проверки: у остальных проектов выгрузка прежняя.
+SOURCE_COLUMN = ("source", "Источник", 22)
+
+
+def project_columns(findings) -> list:
+    if any(isinstance(f, dict) and f.get("source_stage") == "investigation" for f in findings or []):
+        at = [k for k, _, _ in PROJ_COLUMNS].index("expert_decision")
+        return [*PROJ_COLUMNS[:at], SOURCE_COLUMN, *PROJ_COLUMNS[at:]]
+    return list(PROJ_COLUMNS)
+
+
 FIELD_FUNCS = {
+    "source":           f_source,
     "num":              f_num,
     "finding_id":       f_finding_id,
     "sheet":            f_sheet,
@@ -678,20 +699,21 @@ def build_project_sheet(wb, pd_entry: dict):
     findings   = data.get("findings", [])
     meta       = data.get("meta", {})
     sheet_name = pd_entry["sheet_name"]
+    columns    = project_columns(findings)
 
     ws = wb.create_sheet(title=sheet_name)
     ws.sheet_view.showGridLines = False
     ws.sheet_view.zoomScale = 90
 
-    last_col_letter = get_column_letter(len(PROJ_COLUMNS))
+    last_col_letter = get_column_letter(len(columns))
 
     # ── Установка ширин столбцов ──────────────────────────────────────
-    for i, (_, _, width) in enumerate(PROJ_COLUMNS, 1):
+    for i, (_, _, width) in enumerate(columns, 1):
         ws.column_dimensions[get_column_letter(i)].width = width
 
     # ── Строка 1: заголовки столбцов ─────────────────────────────────
     row = 1
-    for col, (key, header, _) in enumerate(PROJ_COLUMNS, 1):
+    for col, (key, header, _) in enumerate(columns, 1):
         cell(ws, row, col, header,
              bg=HEADER_BG, fg=HEADER_FG, bold=True,
              align_h="center" if key == "num" else "left",
@@ -731,7 +753,7 @@ def build_project_sheet(wb, pd_entry: dict):
     ws.row_dimensions[row].height = 22
 
     # Скрытый столбец: полный project_id (для обратной загрузки решений)
-    pid_col = len(PROJ_COLUMNS) + 1
+    pid_col = len(columns) + 1
     pid_letter = get_column_letter(pid_col)
     cell(ws, 1, pid_col, "project_id", bg=HEADER_BG, fg=HEADER_FG, bold=True, font_size=8)
     cell(ws, 2, pid_col, project_id, bg=PROJ_HDR_BG, fg=PROJ_HDR_FG, font_size=8)
@@ -771,7 +793,7 @@ def build_project_sheet(wb, pd_entry: dict):
             cfg     = get_sev_cfg(sev)
             row_bg  = cfg["bg"] if idx % 2 != 0 else cfg["bg_alt"]
 
-            for col, (key, _, _) in enumerate(PROJ_COLUMNS, 1):
+            for col, (key, _, _) in enumerate(columns, 1):
                 func = FIELD_FUNCS[key]
                 if key in ("expert_decision", "rejection_reason"):
                     val = func(finding, idx, folder=pd_entry.get("folder", ""))

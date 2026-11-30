@@ -2131,6 +2131,11 @@
                     серым — шаги без модели, зачёркнуто — нога выключена.
                     <span v-if="stageRouting.error" class="model-config-error" :title="stageRouting.error">Описание маршрута недоступно: {{ stageRouting.error }}</span>
                 </p>
+                <label v-if="investigationFeature && !pendingRetryStage" class="model-config-investigation"
+                       title="Модель сама ищет по комплекту расхождения между листами, спецификациями и расчётами. Новые замечания попадут в общий список с меткой «Иссл. проверка». Дольше и дороже обычного аудита.">
+                    <input type="checkbox" v-model="investigationRequested">
+                    С исследовательской проверкой
+                </label>
                 <div class="model-config-actions">
                     <button class="btn" @click="showModelConfig = false">Отмена</button>
                     <button class="btn btn-accent" @click="saveAndStartAudit()">Запустить аудит</button>
@@ -2482,6 +2487,17 @@
                             </div>
                             <div class="stage-model" v-if="stageModel('text_analysis')">{{ stageModel('text_analysis') }}</div>
                         </div>
+                        <template v-if="currentProject.pipeline.investigation && currentProject.pipeline.investigation !== 'pending'">
+                        <div class="pipeline-arrow pipeline-arrow--sm">&rarr;</div>
+                        <div class="pipeline-stage pipeline-stage--sm"
+                             :class="[stepClass(currentProject.pipeline.investigation)]"
+                             :title="'Исследовательская проверка: ' + investigationStatusText(currentProject.pipeline)"
+                        >
+                            <div class="stage-num">ИП</div>
+                            <div class="stage-label">Иссл.</div>
+                            <div class="stage-model">{{ investigationStatusText(currentProject.pipeline) }}</div>
+                        </div>
+                        </template>
                         <div class="pipeline-arrow">&rarr;</div>
                         <div class="pipeline-stage"
                              :class="[stepClass(currentProject.pipeline.findings), {'pipeline-stage--clickable': canStartFrom('findings')}]"

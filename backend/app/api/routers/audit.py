@@ -178,7 +178,13 @@ async def get_stage_model_config():
         },
         "config_errors": validate_current_stage_model_config(),
         "routing": _describe_routing_safe(dict(STAGE_MODEL_CONFIG)),
+        "features": {"investigation": _investigation_feature_enabled()},
     }
+
+
+def _investigation_feature_enabled() -> bool:
+    from backend.app.pipeline.stages.investigation.runner import investigation_enabled
+    return investigation_enabled()
 
 
 def _describe_routing_safe(stage_models: dict) -> dict:
@@ -415,7 +421,10 @@ async def start_batch_action(request: dict):
     if not valid_ids:
         raise HTTPException(400, "Нет валидных проектов для обработки")
 
-    queue = await pipeline_manager.start_batch(valid_ids, req.action.value, execution_mode=req.execution_mode)
+    queue = await pipeline_manager.start_batch(
+        valid_ids, req.action.value, execution_mode=req.execution_mode,
+        investigation=req.investigation,
+    )
     return {
         "status": "started",
         "queue": queue.model_dump(),
@@ -496,7 +505,9 @@ async def add_to_batch(request: dict):
         raise HTTPException(400, "Нет валидных проектов для добавления")
 
     try:
-        queue = await pipeline_manager.add_to_batch(valid_ids, action)
+        queue = await pipeline_manager.add_to_batch(
+            valid_ids, action, investigation=bool(request.get("investigation")),
+        )
         return {"status": "added", "added": len(valid_ids), "queue": queue.model_dump()}
     except RuntimeError as e:
         raise HTTPException(409, str(e))
@@ -948,11 +959,14 @@ async def start_main_audit(project_id: str, version_id: Optional[str] = Query(No
 async def start_audit(
     project_id: str,
     version_id: Optional[str] = Query(None),
+    investigation: bool = Query(False),
 ):
     """Аудит (OCR): кроп блоков → текст → все блоки → свод → нормы."""
     _check_project(project_id, version_id)
     try:
-        job = await pipeline_manager.start_audit(project_id, version_id=version_id)
+        job = await pipeline_manager.start_audit(
+            project_id, version_id=version_id, investigation=investigation,
+        )
         return {
             "status": "started",
             "job": job.model_dump(),

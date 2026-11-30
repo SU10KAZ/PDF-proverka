@@ -107,6 +107,9 @@ class BatchRequest(BaseModel):
     project_ids: list[str]
     action: BatchAction
     execution_mode: Literal["sequential", "parallel"] = "sequential"
+    # Галочка «С исследовательской проверкой» (учитывается при включённом
+    # AUDIT_INVESTIGATION_ENABLED).
+    investigation: bool = False
 
 
 class BatchQueueItem(BaseModel):

@@ -758,6 +758,13 @@ async def run_findings_merge(ctx: PipelineStageContext) -> FindingsMergeResult:
             f"из {renumber_report.get('total', 0)} ID",
         )
 
+    # ── Исследовательская проверка (по галочке при запуске) ──────────────────
+    # После объединения и перенумерации: основные F-001…F-N уже окончательны,
+    # добавленные встают в конец и дальше проходят все штатные шаги наравне с
+    # остальными. Выключено/не запрошено — no-op; сбой — основной свод цел.
+    from backend.app.pipeline.stages.investigation.integrate import integrate_in_findings_merge
+    await integrate_in_findings_merge(ctx)
+
     # ── Контракт нормативных кандидатов ──────────────────────────────────────
     # После всех merge/dedup-проходов: именно они могут собрать в одном finding
     # несколько разных норм. Каждую ссылку публикуем отдельным кандидатом.

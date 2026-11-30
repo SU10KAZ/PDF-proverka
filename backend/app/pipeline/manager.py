@@ -94,6 +94,10 @@ from backend.app.pipeline.stages.block_analysis.runner import (
     runtime_batch_failure_entry as _runtime_batch_failure_entry,
     write_block_analysis_runtime_summary as _write_block_analysis_runtime_summary,
 )
+from backend.app.pipeline.stages.investigation.runner import (
+    INVESTIGATION_FILENAME as _INVESTIGATION_FILENAME,
+    REQUEST_FILENAME as _INVESTIGATION_REQUEST_FILENAME,
+)
 from backend.app.pipeline.stages.findings_merge.runner import (
     run_findings_merge as _run_findings_merge_stage,
 )
@@ -117,6 +121,19 @@ from backend.app.pipeline.stages.block_context.runner import (
     run_block_context_stage as _run_block_context_stage_fn,
 )
 from backend.app.pipeline.stages.block_context.contract import crops_materialized
+
+# Файлы исследовательской проверки, выкладываемые в latest: по ним возобновление
+# узнаёт галочку и готовый результат (засев run dir из latest).
+INVESTIGATION_PROMOTED_FILES = (_INVESTIGATION_REQUEST_FILENAME, _INVESTIGATION_FILENAME)
+
+
+def _investigation_extra_params(requested: bool) -> Optional[dict]:
+    """Галочка «С исследовательской проверкой» → extra_params задания.
+
+    Учитывается только при включённом выключателе AUDIT_INVESTIGATION_ENABLED.
+    """
+    from backend.app.pipeline.stages.investigation.runner import investigation_enabled
+    return {"investigation": True} if requested and investigation_enabled() else None
 # ──────────────────────────────────────────────────────────────────────────
 
 
@@ -4050,6 +4067,11 @@ class PipelineManager:
                             "Нельзя запускать findings_merge: 01_blocks_analysis.json отсутствует. "
                             "Сначала выполните block_analysis."
                         )
+                # Исследовательская проверка: признак засеян из latest; готовый
+                # результат этого запуска используется повторно без обращений.
+                if not await self._run_investigation_stage(job):
+                    return
+
                 # Retry merge перенумерует F-ID — бэкап findings + слепок вердиктов.
                 self._backup_findings_before_restart(pid)
                 self._clean_stage_files(pid, [
@@ -4069,7 +4091,7 @@ class PipelineManager:
                     raise RuntimeError(_fm_result.error or "Свод замечаний: ошибка")
 
                 self._promote_v2_analysis_artifacts(
-                    job, ("03_findings.json", "pipeline_log.json")
+                    job, ("03_findings.json", "pipeline_log.json", *INVESTIGATION_PROMOTED_FILES)
                 )
 
                 # Перепривязать вердикты эксперта к новым F-ID (fail-soft).
@@ -5144,6 +5166,7 @@ class PipelineManager:
         project_id: str,
         *,
         version_id: Optional[str] = None,
+        investigation: bool = False,
     ) -> AuditJob:
         """Аудит: кроп блоков → текстовый анализ → ВСЕ блоки → свод.
 
@@ -5156,6 +5179,7 @@ class PipelineManager:
         self._assert_stage_model_config_ready()
         return await self._enqueue_single(
             project_id, action="full", version_id=version_id,
+            extra_params=_investigation_extra_params(investigation),
         )
 
     # Legacy aliases
@@ -5443,7 +5467,52 @@ class PipelineManager:
             promote.append(BLOCKS_FOR_TEXT_FILENAME)
         self._promote_v2_analysis_artifacts(job, tuple(promote))
 
-    async def _run_ocr_pipeline(self, job: AuditJob, include_optimization: bool = True):
+    def _write_investigation_marker(self, job: AuditJob, output_dir: Path, requested: bool) -> None:
+        """Признак «с исследовательской проверкой» в каталоге прогона и в latest.
+
+        При выключенном выключателе ничего не пишет — поведение прежнее. Признак
+        переписывается при КАЖДОМ полном аудите, чтобы возобновление не
+        подхватило из latest признак прошлого запуска.
+        """
+        from backend.app.pipeline.stages.investigation.runner import (
+            REQUEST_FILENAME, investigation_enabled, write_request_marker,
+        )
+        if not investigation_enabled():
+            return
+        try:
+            write_request_marker(output_dir, requested=requested)
+            self._promote_v2_analysis_artifacts(job, (REQUEST_FILENAME,))
+        except Exception as exc:  # noqa: BLE001 — без признака проверка просто не пойдёт
+            print(f"[{job.project_id}] investigation marker: {exc}")
+
+    async def _run_investigation_stage(self, job: AuditJob) -> bool:
+        """Этап «Исследовательская проверка». False — задание отменено.
+
+        Fail-soft: любой сбой этапа (кроме отмены) не срывает аудит.
+        """
+        from backend.app.pipeline.stages.investigation.runner import (
+            investigation_enabled, run_investigation_stage,
+        )
+        if not investigation_enabled():
+            return True
+        self._reset_job_progress(job)
+        try:
+            state = await run_investigation_stage(self._make_stage_context(job))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            await self._log(job, f"Исследовательская проверка: сбой ({exc}); аудит продолжается", "warn")
+            self._update_pipeline_log(job.project_id, "investigation", "error", error=f"не состоялась: {exc}")
+            return True
+        self._promote_v2_analysis_artifacts(job, INVESTIGATION_PROMOTED_FILES)
+        if state.get("status") == "cancelled" or job.status == JobStatus.CANCELLED:
+            job.status = JobStatus.CANCELLED
+            return False
+        return True
+
+    async def _run_ocr_pipeline(
+        self, job: AuditJob, include_optimization: bool = True, investigation: bool = False,
+    ):
         """
         Полный аудит блоков.
 
@@ -5523,6 +5592,7 @@ class PipelineManager:
             # Полный аудит перенумерует F-ID — бэкап findings + слепок вердиктов.
             self._backup_findings_before_restart(pid)
             self._clean_stage_files(pid, files_to_clean)
+            self._write_investigation_marker(job, output_dir, investigation)
             self._reset_job_progress(job)
             job.stage = AuditStage.TEXT_ANALYSIS
             job.status = JobStatus.RUNNING
@@ -5568,6 +5638,10 @@ class PipelineManager:
                 if job.status == JobStatus.CANCELLED:
                     return
 
+            # ═══ Исследовательская проверка (по галочке; без неё — no-op) ═══
+            if not await self._run_investigation_stage(job):
+                return
+
             # ═══ ЭТАП 6: Свод замечаний ═══
             self._reset_job_progress(job)
             job.stage = AuditStage.FINDINGS_MERGE
@@ -5581,7 +5655,7 @@ class PipelineManager:
                 raise RuntimeError(_fm_result.error or "Свод замечаний: ошибка")
 
             self._promote_v2_analysis_artifacts(
-                job, ("03_findings.json", "pipeline_log.json")
+                job, ("03_findings.json", "pipeline_log.json", *INVESTIGATION_PROMOTED_FILES)
             )
 
             # Перепривязать вердикты эксперта к новым F-ID (fail-soft).
@@ -5710,6 +5784,7 @@ class PipelineManager:
         project_ids: list[str],
         action: str,
         execution_mode: str | None = None,
+        investigation: bool = False,
     ) -> BatchQueueStatus:
         """Запустить групповое действие для списка проектов.
 
@@ -5762,6 +5837,7 @@ class PipelineManager:
                         action=action,
                         status="pending",
                         job_id=str(uuid4()),
+                        extra_params=_investigation_extra_params(investigation) or {},
                     )
                 )
 
@@ -6972,14 +7048,15 @@ class PipelineManager:
             await self._log(job, job.error_message, "error")
             return
 
+        investigation = bool(extra.get("investigation"))
         if action == "full":
-            await self._run_ocr_pipeline(job, include_optimization=True)
+            await self._run_ocr_pipeline(job, include_optimization=True, investigation=investigation)
             return
         if action in ("audit", "standard", "pro"):
-            await self._run_ocr_pipeline(job)
+            await self._run_ocr_pipeline(job, investigation=investigation)
             return
         if action in ("audit+optimization", "standard+optimization", "pro+optimization"):
-            await self._run_ocr_pipeline(job, include_optimization=True)
+            await self._run_ocr_pipeline(job, include_optimization=True, investigation=investigation)
             return
 
         # fallback
@@ -7224,7 +7301,9 @@ class PipelineManager:
         self._persist_queue()
         return True
 
-    async def add_to_batch(self, project_ids: list[str], action: str | None = None) -> BatchQueueStatus:
+    async def add_to_batch(
+        self, project_ids: list[str], action: str | None = None, investigation: bool = False,
+    ) -> BatchQueueStatus:
         """Добавить проекты в общую очередь.
 
         Сохраняет совместимость с прежним API роутера. Под капотом — то же,
@@ -7239,7 +7318,7 @@ class PipelineManager:
         effective_action = action or (
             self._batch_queue.action if self._batch_queue else "full"
         )
-        return await self.start_batch(project_ids, effective_action)
+        return await self.start_batch(project_ids, effective_action, investigation=investigation)
 
     async def add_retry_to_batch(
         self,
