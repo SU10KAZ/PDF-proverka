@@ -1058,6 +1058,18 @@ STAGE01_BLOCK_MAX_FINDINGS = _parse_int_env("STAGE01_BLOCK_MAX_FINDINGS", 0)
 FINDING_EVIDENCE_OCR_OBSERVER_ENABLED = _env_bool(
     "FINDING_EVIDENCE_OCR_OBSERVER_ENABLED", False
 )
+
+
+def experimental_candidate_passes_enabled() -> bool:
+    """Экспериментальные проходы исследования AuditManager (ноябрь 2026).
+
+    Повторная проверка кандидатов (candidate_recovery) и операции над объектами
+    (object_operation_passes) добавляются к адресным проходам свода на Codex.
+    На сохранённых прогонах шести проектов прироста находимости они не показали
+    при входе ×2,65, поэтому до приёмки выключены. Читается при каждом вызове,
+    чтобы исследовательская обвязка могла включать проходы переменной окружения.
+    """
+    return _env_bool("AUDIT_EXPERIMENTAL_CANDIDATE_PASSES", False)
 # Порядок пост-findings: вывести norm_verify из параллельного блока и запускать его
 # ПОСЛЕ финализации findings (Верификатор → debt_control merge/stable-id → нормы).
 # Так нормы всегда верифицируются против финальных, стабильных F-ID (убирает

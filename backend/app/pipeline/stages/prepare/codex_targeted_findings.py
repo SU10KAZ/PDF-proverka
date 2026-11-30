@@ -764,6 +764,9 @@ def build_targeted_findings_passes(project_info: dict[str, Any], project_id: str
                 ),
             )
         )
+    from backend.app.core.config import experimental_candidate_passes_enabled
+    if not experimental_candidate_passes_enabled():
+        return passes
     from .candidate_recovery import build_recovery_passes
     passes.extend(build_recovery_passes(_version_output_dir(project_id), md_path))
     from .object_operation_passes import build_object_operation_passes

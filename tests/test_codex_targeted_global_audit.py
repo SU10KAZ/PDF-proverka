@@ -356,5 +356,24 @@ def test_object_operation_budget_is_explicitly_forwarded(monkeypatch,tmp_path):
     monkeypatch.setattr(targeted,'_version_output_dir',lambda *_:tmp_path)
     monkeypatch.setattr(object_operation_passes,'build_object_operation_passes',lambda *args,**kwargs:seen.append(kwargs) or [])
     monkeypatch.setenv('AUDIT_OBJECT_OPERATION_MAX_REQUESTS','128')
+    monkeypatch.setenv('AUDIT_EXPERIMENTAL_CANDIDATE_PASSES','1')
     targeted.build_targeted_findings_passes({'section':'KM'},'doc')
     assert seen[0]['max_requests']==128
+
+
+def test_experimental_candidate_passes_are_off_by_default(monkeypatch,tmp_path):
+    """Без явного флага свод на Codex не получает проходы исследования."""
+    from backend.app.pipeline.stages.prepare import candidate_recovery, object_operation_passes
+    md=_write_md(tmp_path);seen=[]
+    monkeypatch.setattr(targeted,'_get_md_file_path',lambda *_:str(md))
+    monkeypatch.setattr(targeted,'_read_existing_findings',lambda *a,**k:'{"findings":[]}')
+    monkeypatch.setattr(targeted,'_version_output_dir',lambda *_:tmp_path)
+    monkeypatch.setattr(candidate_recovery,'build_recovery_passes',lambda *a,**k:seen.append('recovery') or [])
+    monkeypatch.setattr(object_operation_passes,'build_object_operation_passes',lambda *a,**k:seen.append('operations') or [])
+    monkeypatch.delenv('AUDIT_EXPERIMENTAL_CANDIDATE_PASSES',raising=False)
+    baseline=targeted.build_targeted_findings_passes({'section':'KM'},'doc')
+    assert seen==[]
+    monkeypatch.setenv('AUDIT_EXPERIMENTAL_CANDIDATE_PASSES','1')
+    enabled=targeted.build_targeted_findings_passes({'section':'KM'},'doc')
+    assert seen==['recovery','operations']
+    assert [p.stage for p in enabled]==[p.stage for p in baseline]
