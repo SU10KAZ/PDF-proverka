@@ -490,6 +490,60 @@ def _build_page_contexts_from_graph(
 # Этап 1: Анализ текста
 # ═══════════════════════════════════════════════════════════════════════════
 
+# Потолок вложенного компактного вида блоков. На 70 боевых прогонах ноября 2026
+# он занимал 4–91 тыс. символов (медиана 26 тыс.); потолок с запасом на крупные.
+_INLINE_BLOCKS_FOR_TEXT_MAX_CHARS = 200_000
+
+
+def _inline_blocks_for_text_section(blocks_path) -> str:
+    """Вложить компактный вид этапа блоков в запрос текстового этапа.
+
+    Шаблон текстового этапа отсылает модель к файлу «READ via Read tool», но
+    текстовые этапы запускаются без файловых инструментов (Claude — `--tools=`,
+    Codex — запрет инструментов), и модель получала только путь. В 68 из 70
+    боевых прогонов 16–26.11.2026 сверка с блоками из-за этого не выполнялась.
+
+    При нарезке большого MD вид вкладывается в каждый проход целиком: чанки не
+    несут надёжных номеров страниц, а сам вид мал относительно бюджета прохода.
+    Нет файла или он нечитаем — пустая строка (поведение прежнее).
+    """
+    try:
+        data = json.loads(Path(blocks_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+
+    notes: list[str] = []
+
+    def _dump(payload: dict) -> str:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    body = _dump(data)
+    if len(body) > _INLINE_BLOCKS_FOR_TEXT_MAX_CHARS:
+        data = {k: v for k, v in data.items()
+                if k not in ("context_requests", "context_request_backlog")}
+        notes.append("Deferred context requests are omitted to fit the input budget.")
+        body = _dump(data)
+    if len(body) > _INLINE_BLOCKS_FOR_TEXT_MAX_CHARS:
+        blocks = list(data.get("blocks") or [])
+        total = len(blocks)
+        while blocks and len(_dump({**data, "blocks": blocks})) > _INLINE_BLOCKS_FOR_TEXT_MAX_CHARS:
+            blocks.pop()
+        data = {**data, "blocks": blocks}
+        notes.append(f"Only the first {len(blocks)} of {total} blocks are included to fit the input budget.")
+        body = _dump(data)
+
+    return (
+        "\n\n## Stage 01 block analysis — compact view (INLINE)\n\n"
+        "File tools are not available at this stage. The compact view that the "
+        "instructions above ask you to read from a file is provided here in full; "
+        "treat it as the content of that file. Use it for the blocks cross-check "
+        "and fill `items_verified_from_blocks[]` accordingly. "
+        + " ".join(notes) + "\n\n" + body
+    )
+
+
 def build_text_analysis_messages(
     project_info: dict,
     project_id: str,
@@ -512,11 +566,15 @@ def build_text_analysis_messages(
             добавляемый в user reference-only ради перекрёстной сверки.
     """
     from backend.app.pipeline.stages.prepare.task_builder import _absence_guard_block
+    blocks_for_text_path = resolve_existing(_version_output_dir(project_id), BLOCKS_FOR_TEXT_FILENAME)
     system_prompt = _load_and_clean_template(
         TEXT_ANALYSIS_TASK_TEMPLATE, project_info, project_id,
         ABSENCE_GUARD=_absence_guard_block(),
-        BLOCKS_ANALYSIS_PATH=str(resolve_existing(_version_output_dir(project_id), BLOCKS_FOR_TEXT_FILENAME)),
+        BLOCKS_ANALYSIS_PATH=str(blocks_for_text_path),
     )
+    from backend.app.core.config import text_analysis_inline_blocks_enabled
+    if text_analysis_inline_blocks_enabled():
+        system_prompt += _inline_blocks_for_text_section(blocks_for_text_path)
 
     text_source, source_text, user_prefix = _resolve_text_analysis_source(project_info, project_id)
     if md_override is not None:
