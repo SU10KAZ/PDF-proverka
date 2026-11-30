@@ -44,11 +44,13 @@ FORMALIZE_PROMPT = """Ты эксперт по проверке рабочей �
 Для КАЖДОГО кандидата реши его отношение к основному списку:
 - "duplicate": в MAIN уже есть замечание о ТОМ ЖЕ объекте и ТОМ ЖЕ расхождении, и кандидат
   не добавляет существенных фактов. Укажи target_id — id этого замечания.
-- "supplements": в MAIN есть замечание о том же расхождении, но кандидат добавляет новые
-  факты (другие листы, другие позиции, дополнительные числа). Укажи target_id и оформи
-  замечание только о новых фактах.
+- "supplements": в MAIN есть замечание о том же расхождении, но кандидат добавляет СУЩЕСТВЕННЫЙ
+  новый факт, которого в этом замечании MAIN нет: другой объект, позицию, систему или лист
+  либо другие числовые значения. Перечисли эти факты в new_facts, укажи target_id и оформи
+  замечание только о них. Пересказ, вопрос-уточнение, пояснение или толкование тех же
+  значений — это "duplicate", а не "supplements".
 - "new": в MAIN такого замечания нет. Оформи замечание.
-Если сомневаешься между "duplicate" и другим вариантом — выбирай не "duplicate".
+Если сомневаешься между "duplicate" и "new" — выбирай "new".
 Похожая тема или тот же раздел ещё не означают тот же объект и то же расхождение.
 
 Оформление (для "supplements" и "new"):
@@ -71,12 +73,13 @@ FORMALIZE_SCHEMA: dict[str, Any] = {
     "required": ["decisions"],
     "properties": {"decisions": {"type": "array", "items": {
         "type": "object", "additionalProperties": False,
-        "required": ["candidate_id", "relation", "target_id", "severity", "category",
+        "required": ["candidate_id", "relation", "target_id", "new_facts", "severity", "category",
                      "problem", "description", "solution", "risk", "norm"],
         "properties": {
             "candidate_id": {"type": "string"},
             "relation": {"type": "string", "enum": list(RELATIONS)},
             "target_id": {"type": ["string", "null"]},
+            "new_facts": {"type": "string"},
             "severity": {"type": "string", "enum": list(SEVERITIES)},
             "category": {"type": "string"},
             "problem": {"type": "string"},
@@ -175,6 +178,9 @@ def build_findings(decisions: list[dict], candidates: list[dict], main_ids: set[
                  "risk": "", "norm": "", "_unformalized": True}
         relation = d.get("relation")
         target = d.get("target_id") if d.get("target_id") in main_ids else None
+        if relation == "supplements" and target and not str(d.get("new_facts") or "").strip():
+            # «Дополняет» без названных новых фактов — повтор существующего замечания.
+            relation = "duplicate"
         if relation == "duplicate" and target:
             ledger.append({"candidate_id": cid, "outcome": "covered_by", "target_id": target})
             continue
@@ -208,6 +214,7 @@ def build_findings(decisions: list[dict], candidates: list[dict], main_ids: set[
         }
         if relation == "supplements":
             finding["supplements_finding_id"] = target
+            finding["investigation"]["new_facts"] = str(d.get("new_facts") or "").strip()
         if d.get("_unformalized"):
             finding["investigation"]["formalized"] = False
         findings.append(finding)

@@ -222,7 +222,9 @@ def _with_candidates(out: Path, marker: dict):
 
 
 def _decision(cid, relation, target=None):
-    return {"candidate_id": cid, "relation": relation, "target_id": target, "severity": "ЭКОНОМИЧЕСКОЕ",
+    return {"candidate_id": cid, "relation": relation, "target_id": target,
+            "new_facts": "лист 7: другое количество" if relation == "supplements" else "",
+            "severity": "ЭКОНОМИЧЕСКОЕ",
             "category": "quantities", "problem": f"p {cid}", "description": f"d {cid}", "solution": "s",
             "risk": "r", "norm": ""}
 
@@ -338,3 +340,11 @@ def test_missing_sources_fail_soft(tmp_path, enabled):
     state = asyncio.run(runner.run_investigation_stage(ctx, call=never))
     assert state["status"] == "failed" and "blocks.json" in state["error"]
     assert ctx._pipeline["investigation"]["status"] == "error"
+
+
+def test_supplements_without_new_facts_is_duplicate():
+    meta = {"blk_a": {"block_id": "blk_a", "page_index": 0, "block_type": "text"}}
+    cands = [{"id": "F001", "claim": "c", "source_ids": ["blk_a"], "evidence": "e", "status": "candidate"}]
+    dec = [{**_decision("F001", "supplements", "F-001"), "new_facts": "  "}]
+    findings, ledger = integrate.build_findings(dec, cands, {"F-001"}, meta, {})
+    assert findings == [] and ledger == [{"candidate_id": "F001", "outcome": "covered_by", "target_id": "F-001"}]
