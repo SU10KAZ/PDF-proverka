@@ -2131,7 +2131,7 @@
                     серым — шаги без модели, зачёркнуто — нога выключена.
                     <span v-if="stageRouting.error" class="model-config-error" :title="stageRouting.error">Описание маршрута недоступно: {{ stageRouting.error }}</span>
                 </p>
-                <label v-if="investigationFeature && !pendingRetryStage" class="model-config-investigation"
+                <label v-if="investigationFeature && investigationApplicable" class="model-config-investigation"
                        title="Модель сама ищет по комплекту расхождения между листами, спецификациями и расчётами. Новые замечания попадут в общий список с меткой «Иссл. проверка». Дольше и дороже обычного аудита.">
                     <input type="checkbox" v-model="investigationRequested">
                     С исследовательской проверкой

@@ -115,8 +115,13 @@ def _sheet_by_page(output_dir: Path) -> dict[int, str]:
     return mapping
 
 
-def _block_meta(source_dir: Path) -> dict[str, dict]:
-    data = _read_json(Path(source_dir) / "blocks.json")
+def _block_meta(version_dir: Path, document_code: Optional[str] = None) -> dict[str, dict]:
+    from .corpus import resolve_sources
+
+    try:
+        data = _read_json(resolve_sources(Path(version_dir), document_code)["blocks.json"])
+    except FileNotFoundError:
+        data = None
     blocks = (data or {}).get("blocks", []) if isinstance(data, dict) else []
     return {b["block_id"]: b for b in blocks if isinstance(b, dict) and b.get("block_id")}
 
@@ -132,7 +137,10 @@ def _ground(candidate: dict, meta: dict[str, dict], sheets: dict[int, str]) -> O
         try:
             page = int(m.get("page_index")) + 1
         except (TypeError, ValueError):
-            continue
+            try:
+                page = int(str(m.get("page_label")).strip())
+            except (TypeError, ValueError):
+                continue
         pages.append(page)
         evidence.append({"type": "image" if m.get("block_type") == "image" else "text",
                          "block_id": bid, "page": page})
@@ -160,8 +168,11 @@ def build_findings(decisions: list[dict], candidates: list[dict], main_ids: set[
     for cid, cand in by_id.items():
         d = decided.get(cid)
         if d is None:
-            ledger.append({"candidate_id": cid, "outcome": "not_formalized"})
-            continue
+            # Модель пропустила кандидата (обрезанный ответ, другой вид id) —
+            # при сомнении сохраняем: оформление из тезиса и доказательства.
+            d = {"relation": "new", "severity": "ПРОВЕРИТЬ ПО СМЕЖНЫМ", "category": "documentation",
+                 "problem": cand.get("claim"), "description": cand.get("evidence"), "solution": "",
+                 "risk": "", "norm": "", "_unformalized": True}
         relation = d.get("relation")
         target = d.get("target_id") if d.get("target_id") in main_ids else None
         if relation == "duplicate" and target:
@@ -197,17 +208,20 @@ def build_findings(decisions: list[dict], candidates: list[dict], main_ids: set[
         }
         if relation == "supplements":
             finding["supplements_finding_id"] = target
+        if d.get("_unformalized"):
+            finding["investigation"]["formalized"] = False
         findings.append(finding)
-        ledger.append({"candidate_id": cid, "outcome": relation,
+        ledger.append({"candidate_id": cid, "outcome": relation if not d.get("_unformalized") else "new_unformalized",
                        **({"target_id": target} if target else {})})
     return findings, ledger
 
 
 async def formalize_and_merge(
     output_dir: Path,
-    source_dir: Path,
+    version_dir: Path,
     *,
     project_id: str,
+    document_code: Optional[str] = None,
     model: str,
     log: Optional[Callable[..., Awaitable[None]]] = None,
     record_usage: Optional[Callable[..., None]] = None,
@@ -222,7 +236,7 @@ async def formalize_and_merge(
     if result is None:
         return report
     if not candidates:
-        report["status"] = "no_candidates"
+        report["status"] = "investigation_failed" if result.get("status") == "failed" else "no_candidates"
         return _store_report(output_dir, result, report)
 
     findings_path = output_dir / "03_findings.json"
@@ -256,7 +270,8 @@ async def formalize_and_merge(
         if not isinstance(data, dict) or not isinstance(data.get("decisions"), list):
             raise ValueError("formalize: expected {decisions: [...]}")
         new_findings, ledger = build_findings(
-            data["decisions"], candidates, main_ids, _block_meta(source_dir), _sheet_by_page(output_dir))
+            data["decisions"], candidates, main_ids, _block_meta(version_dir, document_code),
+            _sheet_by_page(output_dir))
 
         from backend.app.pipeline.stages.prepare.codex_targeted_findings import combine_findings_with_targeted
         # Новые id нельзя оставлять «F001»: combine выдаст F-номера по порядку,
@@ -314,8 +329,10 @@ async def integrate_in_findings_merge(ctx) -> Optional[dict]:
     if not investigation_enabled() or not is_requested(Path(ctx.output_dir)):
         return None
     try:
+        info = ctx.project_info or {}
         report = await formalize_and_merge(
-            Path(ctx.output_dir), Path(ctx.project_dir) / "02_work", project_id=ctx.project_id,
+            Path(ctx.output_dir), Path(ctx.project_dir), project_id=ctx.project_id,
+            document_code=info.get("document_code") or info.get("project_id"),
             model=investigation_model(), log=ctx.log, record_usage=getattr(ctx, "record_cli_usage", None))
     except Exception as exc:  # noqa: BLE001 — свод уже записан, проверка не должна его сорвать
         report = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}

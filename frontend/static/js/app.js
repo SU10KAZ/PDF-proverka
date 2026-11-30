@@ -3062,6 +3062,8 @@ const app = createApp({
         // выключателе AUDIT_INVESTIGATION_ENABLED на сервере).
         const investigationFeature = ref(false);
         const investigationRequested = ref(false);
+        // Галочка действует только на запуск аудита (не оптимизация, не повтор этапа).
+        const investigationApplicable = ref(false);
         let stageRoutingTimer = null;
         let stageRoutingSeq = 0;
         async function refreshStageRouting() {
@@ -3415,6 +3417,7 @@ const app = createApp({
             pendingRetryStage.value = retryStage;
             pendingActionFn.value = afterSaveFn;
             investigationRequested.value = false;  // выбор — при каждом запуске заново
+            investigationApplicable.value = !retryStage && !afterSaveFn;
 
             loadStageModels().then(() => {
                 if (presetKey) {
@@ -3733,6 +3736,7 @@ const app = createApp({
             // Показываем выбор моделей перед запуском пакета
             const executionMode = batchExecutionMode.value;
             openModelConfig(null, null, () => startBatchAction(action, executionMode));
+            investigationApplicable.value = action !== 'optimization';
         }
 
         async function startBatchAction(action, executionMode = 'sequential') {
@@ -3752,7 +3756,7 @@ const app = createApp({
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         project_ids: ids,
-                        investigation: investigationRequested.value,
+                        investigation: investigationRequested.value && action !== 'optimization',
                         action: action,
                         execution_mode: executionMode,
                     }),
@@ -11034,7 +11038,7 @@ const app = createApp({
             const msg = (pipeline && pipeline.investigation_message) || '';
             if (st === 'skipped') return 'не запрашивалась';
             if (st === 'running') return 'выполняется';
-            if (st === 'error') return 'не состоялась';
+            if (st === 'error' || st === 'interrupted') return 'не состоялась';
             if (st === 'done') return msg && msg.startsWith('выполнена') ? msg : 'выполнена';
             return '';
         }
@@ -22244,7 +22248,7 @@ const app = createApp({
             stageModelRestrictions, stageModelHints, isModelAllowed,
             isBaseStageModelChecked, isCodexStageChecked, isCodexStageAllowed,
             codexStageModelsLabel, selectBaseStageModel, toggleStageCodex,
-            stageRouting, investigationFeature, investigationRequested, pendingRetryStage, routingStage, routingEffortLabel, routingEffortTitle, routingLegsBadge,
+            stageRouting, investigationFeature, investigationRequested, investigationApplicable, routingStage, routingEffortLabel, routingEffortTitle, routingLegsBadge,
             modelPresets, activePreset, activePresetHint, isCustomStageConfig, applyPreset,
             stageBatchModes, isFindingsOnlyMode,
             loadStageModels, saveStageModels, openModelConfig, saveAndStartAudit,

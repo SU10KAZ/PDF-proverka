@@ -20,11 +20,25 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def resolve_sources(version_dir: Path, document_code: str | None = None) -> dict[str, Path]:
+    """MD / PDF / blocks.json версии штатным резолвером: нормализованный 02_work,
+    иначе исходники 01_input (старые версии без 02_work/blocks.json)."""
+    from backend.app.services.storage.projects_v2_source_resolver import resolve_v2_source_files
+
+    files = resolve_v2_source_files(version_dir, document_code)
+    paths = {"document.md": files.md_path, "document.pdf": files.pdf_path, "blocks.json": files.blocks_json_path}
+    missing = [name for name, path in paths.items() if path is None]
+    if missing:
+        raise FileNotFoundError(f"нет исходников версии: {', '.join(missing)}")
+    return {name: Path(path) for name, path in paths.items()}
+
+
 class Corpus:
-    def __init__(self, source: Path, images: Path):
-        self.source, self.images = Path(source), Path(images)
+    def __init__(self, sources: dict[str, Path], images: Path):
+        self.paths = {name: Path(p) for name, p in sources.items()}
+        self.images = Path(images)
         self.images.mkdir(parents=True, exist_ok=True)
-        md = (self.source / "document.md").read_text(encoding="utf-8")
+        md = self.paths["document.md"].read_text(encoding="utf-8")
         self.blocks: dict[str, dict] = {}
         pattern = r"^### BLOCK #\d+ \[([^\]]+)\]: (\S+)\s*$"
         matches = list(re.finditer(pattern, md, re.M))
@@ -34,7 +48,7 @@ class Corpus:
             body = re.split(r"^## Page \d+", body, flags=re.M)[0]
             body = re.sub(r"^>.*$", "", body, flags=re.M).strip()
             self.blocks[match[2]] = {"kind": match[1], "text": body}
-        blocks_json = json.loads((self.source / "blocks.json").read_text(encoding="utf-8"))
+        blocks_json = json.loads(self.paths["blocks.json"].read_text(encoding="utf-8"))
         self.meta = {b["block_id"]: b for b in blocks_json["blocks"]}
         if not self.blocks:
             raise ValueError("No authoritative MD blocks")
@@ -42,7 +56,7 @@ class Corpus:
         self.viewed: set[str] = set()
 
     def source_hashes(self) -> dict[str, str]:
-        return {name: _sha(self.source / name) for name in SOURCE_FILES}
+        return {name: _sha(self.paths[name]) for name in SOURCE_FILES}
 
     def catalogue(self) -> list[dict]:
         return [{"id": k, "kind": b["kind"], "page": self.meta.get(k, {}).get("page_label"),
@@ -96,7 +110,7 @@ class Corpus:
                    bx0 + x1 * (bx1 - bx0), by0 + y1 * (by1 - by0))
             # PyMuPDF рендерит с учётом поворота страницы; кроп в той же
             # ориентации, что и normalized_page_top_left в метаданных блоков.
-            with fitz.open(self.source / "document.pdf") as pdf:
+            with fitz.open(self.paths["document.pdf"]) as pdf:
                 page = pdf[meta["page_index"]]
                 scale = min(4, (36000000 / (page.rect.width * page.rect.height)) ** 0.5,
                             3000 / max((box[2] - box[0]) * page.rect.width,

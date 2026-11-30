@@ -23,7 +23,7 @@ import re
 import time
 from typing import Any, Awaitable, Callable, Optional
 
-from .corpus import Corpus
+from .corpus import Corpus, resolve_sources
 from .prompt import PROMPT, PROMPT_SHA256
 
 logger = logging.getLogger(__name__)
@@ -184,11 +184,12 @@ async def call_with_retry(call: ModelCall, messages, *, sleep=asyncio.sleep,
 @dataclass
 class InvestigationRun:
     project_id: str
-    source_dir: Path            # папка 02_work версии
+    source_dir: Path            # папка версии (источники — штатным резолвером)
     output_dir: Path            # каталог прогона
     project_label: str
     model: str
     request_id: Optional[str] = None
+    document_code: Optional[str] = None
     log: Callable[..., Awaitable[None]] = None
     record_usage: Callable[..., None] = None
     check_pause: Callable[[], Awaitable[bool]] = None
@@ -218,8 +219,10 @@ async def run_investigation_loop(run: InvestigationRun) -> dict:
         "rejected_candidate_records": [], "error": None,
     }
     try:
-        corpus = Corpus(run.source_dir, out / IMAGES_DIRNAME)
-        state["source_sha256"] = corpus.source_hashes()
+        sources = resolve_sources(run.source_dir, run.document_code)
+        corpus = await asyncio.to_thread(Corpus, sources, out / IMAGES_DIRNAME)
+        state["source_sha256"] = await asyncio.to_thread(corpus.source_hashes)
+        state["source_files"] = {k: str(v) for k, v in sources.items()}
     except Exception as exc:  # noqa: BLE001 — нет источника: проверка не состоялась
         state.update(status="failed", error=f"source: {type(exc).__name__}: {exc}",
                      elapsed_s=0.0, finished_at=time.time())
@@ -293,7 +296,12 @@ async def run_investigation_loop(run: InvestigationRun) -> dict:
                 raise ValueError("At most six actions")
             for action in actions:
                 try:
-                    evidence, attached = corpus.execute(action)
+                    # Рендер страницы PDF (до 36 Мпикс) — в поток: event loop бэкенда
+                    # не должен блокироваться (вотчдог, инциденты 03.07).
+                    if isinstance(action, dict) and action.get("tool") == "image":
+                        evidence, attached = await asyncio.to_thread(corpus.execute, action)
+                    else:
+                        evidence, attached = corpus.execute(action)
                     images.extend(attached)
                 except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError) as e:
                     evidence = {"error": str(e)}
@@ -366,8 +374,9 @@ async def run_investigation_stage(ctx, *, call: Optional[ModelCall] = None) -> d
     project_info = ctx.project_info or {}
     label = str(project_info.get("project_id") or project_info.get("name") or ctx.project_id)
     run = InvestigationRun(
-        project_id=ctx.project_id, source_dir=Path(ctx.project_dir) / "02_work", output_dir=output_dir,
-        project_label=label, model=model, request_id=marker.get("request_id"), log=ctx.log,
+        project_id=ctx.project_id, source_dir=Path(ctx.project_dir), output_dir=output_dir,
+        project_label=label, model=model, request_id=marker.get("request_id"),
+        document_code=project_info.get("document_code") or project_info.get("project_id"), log=ctx.log,
         record_usage=getattr(ctx, "record_cli_usage", None), check_pause=getattr(ctx, "check_pause", None),
         **({"call": call} if call is not None else {}))
     state = await run_investigation_loop(run)

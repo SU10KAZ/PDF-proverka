@@ -159,7 +159,7 @@ def test_transient_error_retried_at_most_four_times(tmp_path, enabled):
     async def no_sleep(_):
         return None
 
-    run = runner.InvestigationRun(project_id="P", source_dir=version / "02_work", output_dir=out,
+    run = runner.InvestigationRun(project_id="P", source_dir=version, output_dir=out,
                                   project_label="P", model="m", call=call, sleep=no_sleep)
     state = asyncio.run(runner.run_investigation_loop(run))
     assert state["status"] == "failed" and len(calls) == runner.MAX_ATTEMPTS
@@ -170,7 +170,7 @@ def test_time_budget_stops_loop_and_keeps_status(tmp_path, enabled, monkeypatch)
     version, out = _version(tmp_path)
     ticks = iter([0, 0, 0, 30, 30, 61, 61, 61, 61, 61])
     call, calls = _scripted_call(lambda step: {"actions": [], "findings": [], "operations": []})
-    run = runner.InvestigationRun(project_id="P", source_dir=version / "02_work", output_dir=out,
+    run = runner.InvestigationRun(project_id="P", source_dir=version, output_dir=out,
                                   project_label="P", model="m", call=call, clock=lambda: next(ticks, 61))
     state = asyncio.run(runner.run_investigation_loop(run))
     assert state["status"] == "time_exhausted"
@@ -241,7 +241,7 @@ def test_formalize_appends_without_touching_main(tmp_path, enabled):
                                       _decision("F003", "new"), _decision("F004", "new")]})
 
     ctx = _ctx(version, out)
-    report = asyncio.run(integrate.formalize_and_merge(out, version / "02_work", project_id="P",
+    report = asyncio.run(integrate.formalize_and_merge(out, version, project_id="P",
                                                        model="m", call=call, log=ctx.log))
     assert report["status"] == "done" and report["added"] == 2
     assert seen["output_schema"] is integrate.FORMALIZE_SCHEMA
@@ -268,9 +268,13 @@ def test_duplicate_without_valid_target_is_kept(tmp_path, enabled):
     async def call(messages, **kw):
         return _result({"decisions": [_decision("F001", "duplicate", "F-999")]})
 
-    report = asyncio.run(integrate.formalize_and_merge(out, version / "02_work", project_id="P", model="m", call=call))
-    assert report["added"] == 1
-    assert {x["candidate_id"]: x["outcome"] for x in report["ledger"]}["F002"] == "not_formalized"
+    report = asyncio.run(integrate.formalize_and_merge(out, version, project_id="P", model="m", call=call))
+    outcomes = {x["candidate_id"]: x["outcome"] for x in report["ledger"]}
+    # F001: «повтор» без существующей цели — сохранён; F002/F003 модель пропустила —
+    # сохранены из тезиса; F004 без блоков документа — отброшен.
+    assert outcomes == {"F001": "new", "F002": "new_unformalized", "F003": "new_unformalized",
+                        "F004": "dropped_no_block_refs"}
+    assert report["added"] == 3
 
 
 def test_formalize_failure_leaves_main_list(tmp_path, enabled):
@@ -283,7 +287,7 @@ def test_formalize_failure_leaves_main_list(tmp_path, enabled):
         return _result(error="model_not_found")
 
     ctx = _ctx(version, out)
-    report = asyncio.run(integrate.formalize_and_merge(out, version / "02_work", project_id="P", model="m",
+    report = asyncio.run(integrate.formalize_and_merge(out, version, project_id="P", model="m",
                                                        call=call, log=ctx.log))
     assert report["status"] == "failed"
     assert (out / "03_findings.json").read_text(encoding="utf-8") == before
@@ -308,3 +312,29 @@ def test_excel_source_column_only_with_investigation_findings():
     assert xr.f_source({"source_stage": "investigation", "supplements_finding_id": "F-001"}, 1) \
         == "Исследовательская проверка (дополняет F-001)"
     assert xr.f_source({}, 1) == "Основной аудит"
+
+
+def test_failed_investigation_is_not_reported_as_done(tmp_path, enabled):
+    version, out = _version(tmp_path)
+    _base_findings(out)
+    marker = runner.write_request_marker(out, requested=True)
+    runner._write_json(out / runner.INVESTIGATION_FILENAME,
+                       {"status": "failed", "request_id": marker["request_id"], "findings": [], "error": "x"})
+    ctx = _ctx(version, out)
+    report = asyncio.run(integrate.integrate_in_findings_merge(ctx))
+    assert report["status"] == "investigation_failed"
+    assert "investigation" not in ctx._pipeline  # ошибку этапа не затираем «выполнена»
+
+
+def test_missing_sources_fail_soft(tmp_path, enabled):
+    version, out = _version(tmp_path)
+    (version / "02_work" / "blocks.json").unlink()
+    runner.write_request_marker(out, requested=True)
+
+    async def never(*a, **k):
+        raise AssertionError("no call without sources")
+
+    ctx = _ctx(version, out)
+    state = asyncio.run(runner.run_investigation_stage(ctx, call=never))
+    assert state["status"] == "failed" and "blocks.json" in state["error"]
+    assert ctx._pipeline["investigation"]["status"] == "error"

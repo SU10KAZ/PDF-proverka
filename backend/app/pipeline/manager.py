@@ -5539,6 +5539,11 @@ class PipelineManager:
             # ═══ Проверка MD-файла (version-aware, обязательный источник текста) ═══
             self._require_project_md(pid, _root_dir, project_dir, info_path)
 
+            # Признак исследовательской проверки — ДО блоков (самых долгих этапов):
+            # при обрыве на них возобновление должно знать галочку этого запуска,
+            # а не взять из latest признак/результат прошлого.
+            self._write_investigation_marker(job, output_dir, investigation)
+
             # ═══ ЭТАП 1: Кроп image-блоков ═══
             job.stage = AuditStage.CROP_BLOCKS
             self._update_pipeline_log(pid, "crop_blocks", "running")
@@ -5592,7 +5597,6 @@ class PipelineManager:
             # Полный аудит перенумерует F-ID — бэкап findings + слепок вердиктов.
             self._backup_findings_before_restart(pid)
             self._clean_stage_files(pid, files_to_clean)
-            self._write_investigation_marker(job, output_dir, investigation)
             self._reset_job_progress(job)
             job.stage = AuditStage.TEXT_ANALYSIS
             job.status = JobStatus.RUNNING
