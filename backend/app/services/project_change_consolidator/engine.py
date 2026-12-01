@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .contracts import (
-    CONSOLIDATOR_PROMPT, CONSOLIDATOR_PROMPT_SHA256, DECISION_CONTRACT, DECISION_SCHEMA, DECISION_SCHEMA_SHA256,
+    CONSOLIDATOR_PROMPT, CONSOLIDATOR_PROMPT_SHA256, composite_publish, composite_publish_prompt, DECISION_CONTRACT, DECISION_SCHEMA, DECISION_SCHEMA_SHA256,
     ENGINE_NAME, ENGINE_VERSION, INPUT_CONTRACT, INPUT_SCHEMA_SHA256, MAX_CLUSTER_CARDS, MODE_CLUSTER,
     MODE_SINGLETON_REVIEW, RUNTIME_CONTRACT, STAGE, sha256_json,
 )
@@ -88,6 +88,7 @@ class PreparedRun:
     # 1.2.0: source cards with verified revisions (empty/False for a source run without them).
     verification_inputs: bool = False
     held_by_verification: list[str] = field(default_factory=list)
+    composite_publish: bool = False
 
     @property
     def ready_calls(self) -> list[PlannedCall]:
@@ -101,7 +102,8 @@ class PreparedRun:
                 "decision_contract": DECISION_CONTRACT, "decision_schema_sha256": DECISION_SCHEMA_SHA256,
                 "prompt_sha256": self.prompt_sha256, "prefilter": PREFILTER_PARAMS, "stage": STAGE,
                 **({"verification_inputs": True, "held_by_verification": list(self.held_by_verification)}
-                   if self.verification_inputs else {})}
+                   if self.verification_inputs else {}),
+                **({"composite_publish": True} if self.composite_publish else {})}
 
     def input_freeze(self) -> dict[str, Any]:
         """Everything the model will see, hashed, before the first call."""
@@ -153,8 +155,12 @@ def prepare(bundle: SourceBundle, *, prompt: str = CONSOLIDATOR_PROMPT) -> Prepa
     # Cards the verification did not confirm stay out of every model call (and out of every merge).
     held = [c.card_id for c in every if not verification_gate.publishable(c.card)]
     ordered = [c for c in every if c.card_id not in set(held)]
-    if verification_inputs and prompt == CONSOLIDATOR_PROMPT:
-        prompt = CONSOLIDATOR_PROMPT + verification_gate.PROMPT_ADDENDUM
+    base_prompt = prompt == CONSOLIDATOR_PROMPT
+    composite = base_prompt and composite_publish()
+    if composite:
+        prompt = composite_publish_prompt(prompt)
+    if verification_inputs and base_prompt:
+        prompt = prompt + verification_gate.PROMPT_ADDENDUM
     plan = build_plan([c.card for c in ordered], [c.region_id for c in ordered], [e.hint for e in hints.entries])
     attached: dict[str, list[HintEntry]] = {}
     for a in sorted(plan.attachments, key=lambda a: (a.card_index, a.rank_in_card)):
@@ -186,7 +192,7 @@ def prepare(bundle: SourceBundle, *, prompt: str = CONSOLIDATOR_PROMPT) -> Prepa
             model_visible_chars=visible_chars, status=status, reason=reason))
     return PreparedRun(bundle=bundle, cards=cards, hints=hints, plan=plan, registry=registry, calls=calls,
                        prompt=prompt, prompt_sha256=_sha_text(prompt), attached=attached,
-                       verification_inputs=verification_inputs, held_by_verification=held)
+                       verification_inputs=verification_inputs, held_by_verification=held, composite_publish=composite)
 
 
 def provider_config(provider: Any) -> dict[str, str]:

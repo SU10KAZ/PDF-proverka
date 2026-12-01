@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import os
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,16 @@ MODE_SINGLETON_REVIEW = "SINGLETON_REVIEW"
 MERGE, KEEP_SEPARATE, UNCERTAIN = "MERGE", "KEEP_SEPARATE", "UNCERTAIN"
 ENGINEERING, DOCUMENTARY, REVIEW = "ENGINEERING_CHANGE", "DOCUMENTARY_CHANGE", "REVIEW"
 COMPOSITE_CARD = "COMPOSITE_CARD"
+# A2: a card the model flags COMPOSITE_CARD (several independent events in one card) is not routed to REVIEW
+# for that reason alone: it stays a single KEEP_SEPARATE card, gets its channel by the general rules and is marked
+# «составная» in the view, the portal and Excel.  Off by default — without the flag 1.1.0 behaviour is unchanged.
+COMPOSITE_PUBLISH_ENV = "PROJECTCHANGE_CONSOLIDATOR_COMPOSITE_PUBLISH"
+
+
+def composite_publish() -> bool:
+    return os.environ.get(COMPOSITE_PUBLISH_ENV, "0").strip() == "1"
+
+
 SCOPE_TYPES = ("SYSTEM_WIDE", "MULTI_BUILDING", "BUILDING_SPECIFIC", "LOCAL_ELEMENT", "DESIGN_BASIS")
 SCOPE_BASES = ("EXPLICIT_GENERAL_STATEMENT", "ALL_LOCATION_UNITS_COVERED", "UNION_OF_MANIFESTATIONS",
                "SINGLE_MANIFESTATION", "CALCULATION_BASIS")
@@ -198,3 +209,22 @@ DECISION_SCHEMA_SHA256 = sha256_json(DECISION_SCHEMA)
 PROMPT_FILE = "CONSOLIDATOR_PROMPT.txt"
 CONSOLIDATOR_PROMPT = (Path(__file__).resolve().parent / "prompts" / PROMPT_FILE).read_text(encoding="utf-8")
 CONSOLIDATOR_PROMPT_SHA256 = hashlib.sha256(CONSOLIDATOR_PROMPT.encode("utf-8")).hexdigest()
+COMPOSITE_RULE_REVIEW = (
+    "- Если одна карточка смешивает несколько независимых событий, поставь ей флаг COMPOSITE_CARD: отдельная\n"
+    "  группа KEEP_SEPARATE из одной этой карточки, channel = REVIEW. Не сливай её ни с чем и не используй как\n"
+    "  мост между другими карточками. Делить карточку не нужно.\n")
+COMPOSITE_RULE_PUBLISH = (
+    "- Если одна карточка смешивает несколько независимых событий, поставь ей флаг COMPOSITE_CARD: отдельная\n"
+    "  группа KEEP_SEPARATE из одной этой карточки. Не сливай её ни с чем и не используй как мост между другими\n"
+    "  карточками. Делить карточку не нужно. Канал выбирай по общим правилам ниже: составность сама по себе не\n"
+    "  повод для REVIEW — в отчёте карточка будет помечена как составная.\n")
+REVIEW_RULE_OLD = "- REVIEW — инженерный вывод опирается только на документальную правку, или карточка составная, или\n"
+REVIEW_RULE_NEW = "- REVIEW — инженерный вывод опирается только на документальную правку, или\n"
+
+
+def composite_publish_prompt(prompt: str) -> str:
+    """The base prompt with the A2 composite-card rule; fails loudly if the base text has drifted."""
+    for old in (COMPOSITE_RULE_REVIEW, REVIEW_RULE_OLD):
+        if prompt.count(old) != 1:
+            raise ValueError("consolidator prompt: composite-card rule not found, A2 rewrite is not applicable")
+    return prompt.replace(COMPOSITE_RULE_REVIEW, COMPOSITE_RULE_PUBLISH).replace(REVIEW_RULE_OLD, REVIEW_RULE_NEW)

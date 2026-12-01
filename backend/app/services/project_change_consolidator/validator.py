@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .contracts import (
-    COMPOSITE_CARD, DECISION_SCHEMA, DOCUMENTARY, ENGINEERING, EVIDENCE_REF_RE, KEEP_SEPARATE, LOCATION_ID_RE,
+    COMPOSITE_CARD, composite_publish, DECISION_SCHEMA, DOCUMENTARY, ENGINEERING, EVIDENCE_REF_RE, KEEP_SEPARATE, LOCATION_ID_RE,
     MERGE, MODE_SINGLETON_REVIEW, PARAM_REF_RE, PLACEHOLDER_RE, REVIEW, UNCERTAIN, sha256_json,
 )
 from . import verification_gate
@@ -175,8 +175,12 @@ def _group_common(g: dict[str, Any], resp: dict[str, Any], ctx: _Ctx, cluster_ca
     related = g["related_engineering_card_ref"] or ""
     if related and related not in cluster_cards:
         raise GroupInvalid("R1", f"related_engineering_card_ref {related!r} is not a card of the cluster")
-    if COMPOSITE_CARD in flags and not (g["decision"] == KEEP_SEPARATE and len(g["member_refs"]) == 1
-                                        and g["channel"] == REVIEW):
+    if COMPOSITE_CARD in flags and composite_publish():
+        # A2: a composite card keeps its own channel; it is still never merged or used as a bridge.
+        if not (g["decision"] == KEEP_SEPARATE and len(g["member_refs"]) == 1):
+            raise GroupInvalid("M1", "COMPOSITE_CARD must be a single KEEP_SEPARATE card")
+    elif COMPOSITE_CARD in flags and not (g["decision"] == KEEP_SEPARATE and len(g["member_refs"]) == 1
+                                          and g["channel"] == REVIEW):
         raise GroupInvalid("M1", "COMPOSITE_CARD must be a single KEEP_SEPARATE card routed to REVIEW")
     if related:
         if g["channel"] != DOCUMENTARY:

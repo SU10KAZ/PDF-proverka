@@ -121,6 +121,35 @@ def test_composite_card_is_a_barrier(fx):
     assert all(p["decision"] == "FALLBACK" for p in out.pass_through)
 
 
+
+def test_composite_card_outside_review_is_rejected_without_a2(fx, monkeypatch):
+    monkeypatch.delenv("PROJECTCHANGE_CONSOLIDATOR_COMPOSITE_PUBLISH", raising=False)
+    prepared, bld, _, _ = fx
+    ok = R.keep_all(bld.payload)
+    ok["groups"][0].update(flags=["COMPOSITE_CARD"], channel="ENGINEERING_CHANGE")
+    assert failed(run(prepared, bld, ok)) == ["M1"]
+
+
+def test_a2_composite_card_keeps_its_channel_and_is_still_a_barrier(fx, monkeypatch):
+    monkeypatch.setenv("PROJECTCHANGE_CONSOLIDATOR_COMPOSITE_PUBLISH", "1")
+    prepared, bld, _, _ = fx
+    ok = R.keep_all(bld.payload)
+    ok["groups"][0].update(flags=["COMPOSITE_CARD"], channel="ENGINEERING_CHANGE")
+    out = run(prepared, bld, ok)
+    first = next(p for p in out.pass_through if p["projectchange_id"] == "A1")
+    assert failed(out) == [] and first["channel"] == "ENGINEERING_CHANGE" and "COMPOSITE_CARD" in first["flags"]
+    out = run(prepared, bld, R.merge(bld.payload, flags=["COMPOSITE_CARD"]))
+    assert failed(out) == ["M1"] and out.consolidated == []
+
+
+def test_a2_prompt_rewrites_only_the_composite_rule():
+    from backend.app.services.project_change_consolidator import contracts as C
+    text = C.composite_publish_prompt(C.CONSOLIDATOR_PROMPT)
+    assert "channel = REVIEW" not in text.split("СОСТАВНАЯ КАРТОЧКА")[1].split("КАНАЛ")[0]
+    assert "или карточка составная" not in text and "помечена как составная" in text
+    assert text.replace(C.COMPOSITE_RULE_PUBLISH, C.COMPOSITE_RULE_REVIEW).replace(
+        C.REVIEW_RULE_NEW, C.REVIEW_RULE_OLD) == C.CONSOLIDATOR_PROMPT
+
 def test_documentary_change_goes_to_documentary_channel(fx):
     prepared, _, _, single = fx
     out = run(prepared, single, R.keep_all(single.payload, channel="DOCUMENTARY_CHANGE", flags=["DOCUMENTARY_SUSPECTED"]))

@@ -646,7 +646,8 @@
                         <div :id="'pcc-details-' + c.id" class="pc-card pcc-card pcc-expanded-details">
                         <p v-if="c.region_id" class="pc-meta">Регион {{ c.region_id }}</p>
                         <p v-if="c.decision && decisions[c.decision]" class="pc-meta">{{ decisions[c.decision] }}</p>
-                        <p v-if="c.flags && c.flags.includes('COMPOSITE_CARD')" class="pc-review">Карточка смешивает несколько событий — не объединялась, нужна проверка инженера.</p>
+                        <p v-if="c.flags && c.flags.includes('COMPOSITE_CARD') && c.channel === 'REVIEW'" class="pc-review">Карточка смешивает несколько событий — не объединялась, нужна проверка инженера.</p>
+                        <p v-else-if="c.flags && c.flags.includes('COMPOSITE_CARD')" class="pc-review">Составная карточка: описывает несколько изменений, не объединялась с другими.</p>
                         <p v-if="c.claim_status && claims[c.claim_status]" class="pc-review">{{ claims[c.claim_status] }}</p>
                         <div v-if="c.verification" class="pc-conflict pcc-verification" role="status">
                             <strong>Проверка по источникам: {{ c.verification.label || c.verification.state }}</strong>

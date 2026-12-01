@@ -97,7 +97,7 @@ ENGINE_NAME = "projectchange_v3"
 #         * PROJECT_COMPARISON_V3_TOC_INTEGRITY — contents of the volume as a register of sheets in every
 #           Mapper call; a contents table is never cut between NEW portions (toc_register.py);
 #         * PROJECT_COMPARISON_V3_CLAIM_GUARDS — limits of a conclusion (claim_guards.py);
-#         * PROJECT_COMPARISON_V3_PROMPT_SET — base | r1 | a1 (prompts/<set>/).
+#         * PROJECT_COMPARISON_V3_PROMPT_SET — base | r1 | a1 | a2 (prompts/<set>/).
 ENGINE_VERSION = "3.30.0"
 SCHEMA_VERSION = "projectchange_v3_schema/1"
 # /3: MD is the complete text source; TEXT is authoritative, no raw PDF transcript.
@@ -216,17 +216,23 @@ def _sha256_text(value: str) -> str:
 # 3.29.1 byte for byte; a set overrides only the prompts it has a file for (``prompts/<set>/<name>``):
 #   r1 — the Miner prompt frozen in the A–D experiment (legible sources, no other rule changed);
 #   a1 — r1 plus the limits of a conclusion (added/removed requirement, absence on one board, contents
-#        of the volume), the Mapper / unmatched / verification prompts that know the same material.
+#        of the volume), the Mapper / unmatched / verification prompts that know the same material;
+#   a2 — a1 plus the verification rule on the recognised text: structured MD is a strong source, not ground
+#        truth; where the image or the PDF text layer is readable they decide (tested as «mdfix», 30.11.2026).
+#        A set falls back to its parent (a2 → a1 → base) for the prompts it does not override.
 PROMPT_SET = os.environ.get("PROJECT_COMPARISON_V3_PROMPT_SET", "base").strip().lower() or "base"
-if PROMPT_SET not in {"base", "r1", "a1"}:
-    raise ValueError("PROJECT_COMPARISON_V3_PROMPT_SET must be base, r1 or a1")
+_PROMPT_SET_PARENT = {"r1": "base", "a1": "base", "a2": "a1"}
+if PROMPT_SET not in {"base", *_PROMPT_SET_PARENT}:
+    raise ValueError("PROJECT_COMPARISON_V3_PROMPT_SET must be base, r1, a1 or a2")
 
 
 def _load_prompt(name: str) -> str:
-    if PROMPT_SET != "base":
-        override = _PROMPTS_DIR / PROMPT_SET / name
+    current = PROMPT_SET
+    while current != "base":
+        override = _PROMPTS_DIR / current / name
         if override.is_file():
             return override.read_text(encoding="utf-8")
+        current = _PROMPT_SET_PARENT[current]
     return (_PROMPTS_DIR / name).read_text(encoding="utf-8")
 
 

@@ -407,6 +407,8 @@ PARAMETER_LABELS = {
 def _status(c: dict[str, Any]) -> str:
     """Channel of the item plus the verdict of the source verification, when the run applied it."""
     channel = CHANNELS.get(c.get("channel"), c.get("channel") or "")
+    if "COMPOSITE_CARD" in (c.get("flags") or []) and c.get("channel") != "REVIEW":
+        channel += "\nСоставная карточка: несколько изменений в одной"
     label = (c.get("verification") or {}).get("label")
     return f"{channel}\n{label}" if label else channel
 
