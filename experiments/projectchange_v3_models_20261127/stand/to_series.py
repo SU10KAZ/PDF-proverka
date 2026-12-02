@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import re
 from pathlib import Path
 
 import common
@@ -75,7 +76,8 @@ def e2e(kit: Path) -> None:
         runs = glob.glob(str(stand / "comparison/sessions/*/pairs/*/production/runs/*"))
         result_path = Path(runs[0]) / "project_change_v3_result.json" if runs else None
         call = out / f"{ORDER.get(variant, len(ORDER)) + 1}_{label}"
-        repeat = int(label.rsplit("_e", 1)[1].split("_")[0]) if "_e" in label else 0
+        found = re.search(r"_e(\d+)", label)   # sol62_e1, sol62_a2_e1b, sol62_a2r_e3
+        repeat = int(found.group(1)) if found else 0
         usage = summary.get("usage_total_by_engine") or {}
         meta = {"order": 0, "variant": variant, "repeat": repeat, "label": label, "final_attempt": 1, "final": True,
                 "source": f"e2e/runs/{label}", "run_status": summary.get("status"),
