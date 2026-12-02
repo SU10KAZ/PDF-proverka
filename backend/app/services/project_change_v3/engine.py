@@ -146,6 +146,22 @@ def miner_max_attempts() -> int:
     return int(raw)
 
 
+# Вариант A2t (02.12.2026): один повтор того же вызова поиска, если модель не ответила за предельное время
+# (код провайдера TIMEOUT у Codex, provider_timeout у Claude). Повтор при таймауте не расходует попытки на отказы
+# проверки. Без флага таймаут, как и прежде, окончателен.
+MINER_TIMEOUT_RETRY_ENV = "PROJECT_COMPARISON_V3_MINER_TIMEOUT_RETRY"
+MINER_TIMEOUT_CODES = frozenset({"TIMEOUT", "provider_timeout"})
+
+
+def miner_timeout_retries() -> int:
+    raw = os.environ.get(MINER_TIMEOUT_RETRY_ENV, "").strip()
+    if raw in ("", "0"):
+        return 0
+    if raw == "1":
+        return 1
+    raise RuntimeError(f"{MINER_TIMEOUT_RETRY_ENV}={raw!r}: допустимо 0 или 1")
+
+
 MINER_ATTEMPT_SCHEMA = "projectchange_v3_miner_attempt/1"
 # A Mapper portion whose answer places no page at all (no regions, no unmatched
 # pages — validate.MapperEmptyAnswerError) is asked ONCE more with the identical
@@ -208,7 +224,10 @@ def miner_contract(compact: bool) -> dict[str, Any]:
     if not compact:
         result = {"format": MINER_FORMAT_V3, "prompt": MINER_PROMPT, "prompt_sha256": MINER_PROMPT_SHA256,
                 "schema": MINER_SCHEMA, "max_attempts": miner_max_attempts(),
-                "retry_policy": {**MINER_RETRY_POLICY, "max_attempts": miner_max_attempts()}}
+                "retry_policy": {**MINER_RETRY_POLICY, "max_attempts": miner_max_attempts(),
+                                 # без флага запись политики в прогоне прежняя
+                                 **({"timeout_retries": miner_timeout_retries()} if miner_timeout_retries() else {})},
+                "timeout_retries": miner_timeout_retries()}
     else:
         result = {"format": MINER_FORMAT_V31_COMPACT, "prompt": MINER_PROMPT_V31,
             "prompt_sha256": MINER_PROMPT_V31_SHA256, "schema": MINER_SCHEMA_V31,
@@ -1628,7 +1647,9 @@ def _run_admitted(
                                 saved=attempts_ref.get("saved", 0) + 1,
                                 rejected=attempts_ref.get("rejected", 0) + (0 if row["accepted"] else 1))
 
-        for attempt in range(1, contract["max_attempts"] + 1):
+        timeout_left = int(contract.get("timeout_retries") or 0)
+        answered_attempts = 0  # попытки, на которые модель ответила: им одним положен предел max_attempts
+        for attempt in range(1, contract["max_attempts"] + timeout_left + 1):
             if mining_control.stopped or cancelled():
                 return
             call_id = base_call_id if attempt == 1 else f"{base_call_id}_RETRY_{attempt - 1}"
@@ -1669,7 +1690,13 @@ def _run_admitted(
                         "schema": "FAILED" if exc.code == "schema_invalid" else "NOT_REACHED",
                         "provenance": "NOT_REACHED", "structural": "NOT_REACHED",
                         **({"source_ref_resolution": "NOT_REACHED"} if compact else {})}, [])
+                if exc.code in MINER_TIMEOUT_CODES and answered is None and timeout_left > 0:
+                    timeout_left -= 1
+                    logger.warning("V3 Miner call timed out, one identical retry: session=%s pair=%s run=%s call=%s",
+                                   session_id, pair_id, run_id, call_id)
+                    continue
                 raise provider_failure("Miner", exc) from exc
+            answered_attempts += 1
             row.update(transport=receipt.get("transport") or ("test_provider" if using_test_provider else None),
                        usage=receipt.get("usage"),
                        transport_payload_sha256=receipt.get("model_visible_payload_sha256"))
@@ -1747,7 +1774,7 @@ def _run_admitted(
                 raise fail("miner_source_ref_unresolvable",
                            f"V3.1 Miner: ссылка на источник не разрешается однозначно ({exc})", exc) from exc
             except MinerStructuralError as exc:
-                if attempt < contract["max_attempts"]:
+                if answered_attempts < contract["max_attempts"]:
                     logger.warning("V3 Miner answer rejected by structural check, one identical retry: session=%s "
                                    "pair=%s run=%s call=%s: %s", session_id, pair_id, run_id, call_id, exc)
                     continue
@@ -1755,7 +1782,7 @@ def _run_admitted(
                            f"V3 Miner: ответ отвергнут структурной проверкой в {contract['max_attempts']} попытках "
                            f"из {contract['max_attempts']} ({exc})", exc) from exc
             except EvidenceTraceabilityError as exc:
-                if attempt < contract["max_attempts"]:
+                if answered_attempts < contract["max_attempts"]:
                     logger.warning("V3 Miner answer rejected by provenance check, one retry: session=%s pair=%s "
                                    "run=%s call=%s: %s", session_id, pair_id, run_id, call_id, exc)
                     continue

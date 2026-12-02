@@ -334,3 +334,71 @@ def test_flag_rejects_values_outside_two_or_three(monkeypatch, value):
     monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_MAX_ATTEMPTS", value)
     with pytest.raises(RuntimeError):
         engine.miner_max_attempts()
+
+
+def timeout_on(attempts=(1,), code="TIMEOUT", then=None):
+    """Script: provider timeout on the given attempts; otherwise the answer (optionally passed through ``then``)."""
+    def script(answer, attempt, kwargs):
+        from backend.app.services.project_change_v3.provider import ProviderError
+        if attempt in attempts:
+            raise ProviderError(code, "превышен таймаут")
+        return then(answer, attempt, kwargs) if then else answer
+    return script
+
+
+def test_timeout_without_flag_stays_final(env):
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={"R-001": timeout_on()})
+    state = _run(env, provider)
+    assert state["status"] == "FAILED"
+    assert len(_r1(provider)) == 1
+
+
+@pytest.mark.parametrize("code", ["TIMEOUT", "provider_timeout"])
+def test_timeout_retry_flag_repeats_the_same_call_once(env, monkeypatch, code):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_TIMEOUT_RETRY", "1")
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={"R-001": timeout_on(code=code)})
+    state = _run(env, provider)
+    assert state["status"] == "REVIEW" and state["reason_code"] == "v3_completed"
+    calls = _r1(provider)
+    assert [c["call_id"] for c in calls] == [R1, f"{R1}_RETRY_1"]
+    for key in ("payload_sha256", "prompt_sha256", "data_sha256", "schema_sha256", "images"):
+        assert calls[0][key] == calls[1][key], key
+    attempts = [a for a in state["provenance"]["miner_attempts"] if a["region_id"] == "R-001"]
+    assert [(a["attempt"], a["validation"], a["accepted"]) for a in attempts] == [
+        (1, "PROVIDER_FAILED", False), (2, "ACCEPTED", True)]
+    assert state["provenance"]["miner_retry_policy"]["timeout_retries"] == 1
+
+
+def test_second_timeout_is_final(env, monkeypatch):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_TIMEOUT_RETRY", "1")
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={"R-001": timeout_on((1, 2))})
+    state = _run(env, provider)
+    assert state["status"] == "FAILED"
+    assert len(_r1(provider)) == 2
+
+
+def test_timeout_retry_does_not_spend_provenance_attempts(env, monkeypatch):
+    """Таймаут, затем отказ проверки, затем принятый ответ: при пределе 2 ответа это допустимо."""
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_TIMEOUT_RETRY", "1")
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={
+        "R-001": timeout_on((1,), then=untraceable_first((2,)))})
+    state = _run(env, provider)
+    assert state["status"] == "REVIEW"
+    assert [c["call_id"] for c in _r1(provider)] == [R1, f"{R1}_RETRY_1", f"{R1}_RETRY_2"]
+
+
+def test_timeout_then_two_provenance_rejections_fails(env, monkeypatch):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_TIMEOUT_RETRY", "1")
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={
+        "R-001": timeout_on((1,), then=untraceable_first((2, 3)))})
+    state = _run(env, provider)
+    assert state["status"] == "FAILED" and state["reason_code"] == "miner_provenance_rejected"
+    assert len(_r1(provider)) == 3
+
+
+@pytest.mark.parametrize("value", ["2", "x", "yes"])
+def test_timeout_flag_rejects_other_values(monkeypatch, value):
+    from backend.app.services.project_change_v3 import engine
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_TIMEOUT_RETRY", value)
+    with pytest.raises(RuntimeError):
+        engine.miner_timeout_retries()
