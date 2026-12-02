@@ -131,6 +131,21 @@ MINER_RETRY_POLICY = {
     "same_model_visible_input_required": True,
     "corrective_prompt": False,
 }
+# Вариант A2r (02.12.2026): число попыток того же вызова можно поднять до 3 флагом окружения. Повтор остаётся
+# тем же вызовом с тем же входом и только для отказов из ``retry_only_on``; без флага — прежние 2 попытки.
+MINER_MAX_ATTEMPTS_ENV = "PROJECT_COMPARISON_V3_MINER_MAX_ATTEMPTS"
+MINER_MAX_ATTEMPTS_ALLOWED = (2, 3)
+
+
+def miner_max_attempts() -> int:
+    raw = os.environ.get(MINER_MAX_ATTEMPTS_ENV, "").strip()
+    if not raw:
+        return MINER_MAX_ATTEMPTS
+    if not raw.isdigit() or int(raw) not in MINER_MAX_ATTEMPTS_ALLOWED:
+        raise RuntimeError(f"{MINER_MAX_ATTEMPTS_ENV}={raw!r}: допустимо {MINER_MAX_ATTEMPTS_ALLOWED}")
+    return int(raw)
+
+
 MINER_ATTEMPT_SCHEMA = "projectchange_v3_miner_attempt/1"
 # A Mapper portion whose answer places no page at all (no regions, no unmatched
 # pages — validate.MapperEmptyAnswerError) is asked ONCE more with the identical
@@ -192,7 +207,8 @@ def miner_contract(compact: bool) -> dict[str, Any]:
     """Prompt, schema and retry policy of the Miner call in the selected output format."""
     if not compact:
         result = {"format": MINER_FORMAT_V3, "prompt": MINER_PROMPT, "prompt_sha256": MINER_PROMPT_SHA256,
-                "schema": MINER_SCHEMA, "max_attempts": MINER_MAX_ATTEMPTS, "retry_policy": MINER_RETRY_POLICY}
+                "schema": MINER_SCHEMA, "max_attempts": miner_max_attempts(),
+                "retry_policy": {**MINER_RETRY_POLICY, "max_attempts": miner_max_attempts()}}
     else:
         result = {"format": MINER_FORMAT_V31_COMPACT, "prompt": MINER_PROMPT_V31,
             "prompt_sha256": MINER_PROMPT_V31_SHA256, "schema": MINER_SCHEMA_V31,

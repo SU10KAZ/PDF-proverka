@@ -303,3 +303,34 @@ def test_json_events_answer_is_read_only_from_the_output_file(tmp_path, fake_cli
     events_only = call_codex("hello", model="m", retries=0, json_events=True)
     assert not events_only.ok and events_only.parsed is None  # stdout events are never an answer
     assert exec_event_usage('{"type":"turn.completed","usage":{"input_tokens":7}}\nnoise\n') == {"input_tokens": 7}
+
+
+def test_third_attempt_with_flag_after_two_provenance_failures(env, monkeypatch):
+    """A2r: флаг PROJECT_COMPARISON_V3_MINER_MAX_ATTEMPTS=3 даёт второй повтор того же вызова с тем же входом."""
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_MAX_ATTEMPTS", "3")
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={"R-001": untraceable_first((1, 2))})
+    state = _run(env, provider)
+    assert state["status"] == "REVIEW" and state["reason_code"] == "v3_completed"
+    calls = _r1(provider)
+    assert [c["call_id"] for c in calls] == [R1, f"{R1}_RETRY_1", f"{R1}_RETRY_2"]
+    for key in ("payload_sha256", "prompt_sha256", "data_sha256", "schema_sha256", "images"):
+        assert calls[0][key] == calls[1][key] == calls[2][key], key
+    attempts = [a for a in state["provenance"]["miner_attempts"] if a["region_id"] == "R-001"]
+    assert [(a["attempt"], a["accepted"]) for a in attempts] == [(1, False), (2, False), (3, True)]
+    assert state["provenance"]["miner_retry_policy"]["max_attempts"] == 3
+
+
+def test_flag_three_still_fails_after_three_rejections(env, monkeypatch):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_MAX_ATTEMPTS", "3")
+    provider = RecordingFake(gf.fake_handlers(), mining_answers={"R-001": untraceable_first((1, 2, 3))})
+    state = _run(env, provider)
+    assert state["status"] == "FAILED" and state["reason_code"] == "miner_provenance_rejected"
+    assert len(_r1(provider)) == 3
+
+
+@pytest.mark.parametrize("value", ["1", "4", "x"])
+def test_flag_rejects_values_outside_two_or_three(monkeypatch, value):
+    from backend.app.services.project_change_v3 import engine
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MINER_MAX_ATTEMPTS", value)
+    with pytest.raises(RuntimeError):
+        engine.miner_max_attempts()
