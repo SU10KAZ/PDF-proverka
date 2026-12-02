@@ -1598,7 +1598,7 @@ def _subscription_price(model_id: str):
 _OSA_SHORT_CODES = {
     "RI": ("repnikov", "Репников И. А."),
     "MP": ("maksheev", "Макшеев П.Ю."),
-    "KA": ("kulik", "Кулик А.С."),
+    "KA": ("kulik", "Кулик А.С."),   # выведен 02.12.2026, см. _SUBSCRIPTION_EXCLUDED_IDS
     "KAE": ("kalinina", "Калинина А."),
     "KF": ("kuldiaev", "Кульдяев Ф. С."),
     "GA": ("grivapsch", "Гривапш А. А."),
@@ -1626,11 +1626,24 @@ def _subscription_folder_label(dirname: str) -> str:
     return d
 
 
+# Сотрудники, выведенные из портала, в «Расходе подписки» не показываются.
+# kulik — Кулик А. С., выведен 02.12.2026.
+_SUBSCRIPTION_EXCLUDED_IDS = frozenset({"kulik"})
+
+
 def _subscription_person(dirname: str):
     """Папка транскрипта (~/.claude/projects/<dir>) → (id, ФИО) инженера.
 
-    Людмила (-home-coder-Uzun) и всё прочее намеренно не показываются.
+    Людмила (-home-coder-Uzun), выведенные сотрудники
+    (`_SUBSCRIPTION_EXCLUDED_IDS`) и всё прочее намеренно не показываются.
     """
+    person = _subscription_person_raw(dirname)
+    if person is not None and person[0] in _SUBSCRIPTION_EXCLUDED_IDS:
+        return None
+    return person
+
+
+def _subscription_person_raw(dirname: str):
     d = dirname or ""
     if d == _OSA_LEGACY_CYRILLIC_KA:
         return _OSA_SHORT_CODES["KAE"]

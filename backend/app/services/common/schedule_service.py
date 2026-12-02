@@ -407,6 +407,12 @@ def build_engineers(
     return sorted(seen.values(), key=lambda x: x["name"].lower())
 
 
+# Сотрудники, выведенные из портала: в графике работ их строк нет, но их
+# экспертные решения в decisions_log и отчётах по проектам остаются как есть.
+# kulik — Кулик А. С., выведен 02.12.2026.
+SCHEDULE_EXCLUDED_ENGINEER_IDS = frozenset({"kulik"})
+
+
 def build_schedule(
     entries: list[dict],
     *,
@@ -420,6 +426,7 @@ def build_schedule(
     events = aggregate_events(
         entries, from_day=from_day, to_day=to_day, object_id=object_id, completions=completions
     )
+    events = [ev for ev in events if ev.get("engId") not in SCHEDULE_EXCLUDED_ENGINEER_IDS]
     remark_counts = count_remarks_by_engineer(
         entries, from_day=from_day, to_day=to_day, object_id=object_id
     )

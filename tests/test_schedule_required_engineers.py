@@ -13,12 +13,10 @@ def _required_engineers() -> list[tuple[str, str]]:
     return re.findall(r"id:\s*'([^']+)'\s*,\s*name:\s*'([^']+)'", block)
 
 
-def test_kulik_without_events_is_visible_once_with_existing_employee_id():
+def test_kulik_is_not_pinned_in_schedule_after_removal():
+    # Кулик выведен из портала 02.12.2026 — в закреплённом составе его нет.
     required = _required_engineers()
-    merged_without_events = dict(required)
-    assert required.count(("kulik", "Кулик А.С.")) == 1
-    assert list(merged_without_events).count("kulik") == 1
-    assert all(not employee_id.startswith("kulik-") for employee_id, _ in required)
+    assert all(not employee_id.startswith("kulik") for employee_id, _ in required)
 
 
 def test_required_engineer_merge_is_identity_safe_for_future_kulik_event():

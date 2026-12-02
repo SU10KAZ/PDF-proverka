@@ -96,12 +96,15 @@ def test_kulik_schedule_uses_existing_canonical_employee_identity():
     assert schedule_service.engineer_identity("Кулик А. С.") == ("kulik", "Кулик А.С.")
 
 
-def test_kulik_future_schedule_event_keeps_one_canonical_row():
+def test_kulik_is_hidden_from_schedule_after_removal():
+    """Кулик выведен из портала 02.12.2026: строки в графике нет, а запись
+    решения в decisions_log (его экспертный вывод) не трогается."""
+    entries = [_entry(
+        "Кулик А.С.", "2026-09-07T10:00:00Z", "EOM/Project",
+        item_id="F-1", expert_decision="accepted",
+    )]
     payload = schedule_service.build_schedule(
-        [_entry(
-            "Кулик А.С.", "2026-09-07T10:00:00Z", "EOM/Project",
-            item_id="F-1", expert_decision="accepted",
-        )],
+        entries,
         from_day="2026-09-01",
         to_day="2026-09-30",
         users=[{
@@ -110,14 +113,9 @@ def test_kulik_future_schedule_event_keeps_one_canonical_row():
         }],
     )
 
-    assert [event["engId"] for event in payload["events"]] == ["kulik"]
-    assert payload["engineers"] == [{
-        "id": "kulik",
-        "name": "Кулик А.С.",
-        "role": "expert",
-        "agreed": 1,
-        "disagreed": 0,
-    }]
+    assert payload["events"] == []
+    assert payload["engineers"] == []
+    assert entries[0]["expert_reviewer"] == "Кулик А.С."
 
 
 # ─── short_name ──────────────────────────────────────────────────────────────

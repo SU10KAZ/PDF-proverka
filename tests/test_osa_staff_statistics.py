@@ -39,14 +39,16 @@ def test_osa_target_folders_use_canonical_employee_names():
     assert usage_service._subscription_person(
         "-home-coder-projects-OSA-Maksheev"
     ) == ("maksheev", "Макшеев П.Ю.")
-    assert usage_service._subscription_person(
+    # Кулик выведен из портала 02.12.2026: папка распознаётся, но в расходе скрыта.
+    assert usage_service._subscription_person_raw(
         "-home-coder-projects-OSA-Kulik"
     ) == ("kulik", "Кулик А.С.")
+    assert usage_service._subscription_person("-home-coder-projects-OSA-Kulik") is None
 
 
 def test_existing_osa_employee_statistics_mappings_are_unchanged():
     expected = {
-        "-home-coder-projects-OSA-Kulik": ("kulik", "Кулик А.С."),
+        "-home-coder-projects-OSA-Kulik": None,  # выведен 02.12.2026
         "-home-coder-projects-OSA-Repnikov": ("repnikov", "Репников И. А."),
         "-home-coder-projects-OSA-Grivapsch": ("grivapsch", "Гривапш А. А."),
         "-home-coder-projects-OSA-Kuldiaev": ("kuldiaev", "Кульдяев Ф. С."),
@@ -77,12 +79,11 @@ def test_target_folders_reach_subscription_statistics_once_each(tmp_path, monkey
     result = usage_service.scan_subscription_by_person()
     people = {person["id"]: person for person in result["people"]}
 
-    assert set(people) == {"maksheev", "kulik"}
+    # Кулик выведен из портала 02.12.2026 — его расход в разбивке не показывается.
+    assert set(people) == {"maksheev"}
     assert people["maksheev"]["name"] == "Макшеев П.Ю."
     assert people["maksheev"]["total_tokens"] == 1_430
-    assert people["kulik"]["name"] == "Кулик А.С."
-    assert people["kulik"]["total_tokens"] == 2_200
-    assert result["totals"]["tokens"] == 3_630
+    assert result["totals"]["tokens"] == 1_430
 
     old_id = "makshee" + "va"
     old_name = "Макшее" + "ва П.Ю."
@@ -94,7 +95,7 @@ def test_initials_folders_map_to_engineers():
     expected = {
         "-home-coder-projects-OSA-RI": ("repnikov", "Репников И. А."),
         "-home-coder-projects-OSA-MP": ("maksheev", "Макшеев П.Ю."),
-        "-home-coder-projects-OSA-KA": ("kulik", "Кулик А.С."),
+        "-home-coder-projects-OSA-KA": None,  # Кулик, выведен 02.12.2026
         "-home-coder-projects-OSA-KAE": ("kalinina", "Калинина А."),
         "-home-coder-projects-OSA-KF": ("kuldiaev", "Кульдяев Ф. С."),
         "-home-coder-projects-OSA-GA": ("grivapsch", "Гривапш А. А."),
@@ -111,7 +112,7 @@ def test_initials_folders_map_to_engineers():
 def test_short_code_matches_whole_segment_only():
     # «KA» (Кулик) не должен поглощать «KAE» (Калинина) и наоборот.
     assert usage_service._subscription_person("-home-coder-projects-OSA-KAE")[0] == "kalinina"
-    assert usage_service._subscription_person("-home-coder-projects-OSA-KA")[0] == "kulik"
+    assert usage_service._subscription_person_raw("-home-coder-projects-OSA-KA")[0] == "kulik"
     assert usage_service._subscription_person("-home-coder-projects-OSA-XY") is None
     assert usage_service._subscription_person("-home-coder-projects-OSA-----") is None
 
@@ -130,7 +131,7 @@ def test_person_spend_is_split_by_source_folder(tmp_path, monkeypatch):
     fixtures = {
         "-home-coder-projects-OSA-KAE": (100, 10),
         "-home-coder-projects-OSA---": (50, 5),
-        "-home-coder-projects-OSA-KA": (700, 70),
+        "-home-coder-projects-OSA-MP": (700, 70),
     }
     for dirname, (input_tokens, output_tokens) in fixtures.items():
         project_dir = sessions / dirname
@@ -150,14 +151,14 @@ def test_person_spend_is_split_by_source_folder(tmp_path, monkeypatch):
     kalinina = {f["label"]: f["total_tokens"] for f in people["kalinina"]["folders"]}
     assert kalinina == {"OSA/KAE": 165}
     assert people["kalinina"]["total_tokens"] == 165
-    assert [f["label"] for f in people["kulik"]["folders"]] == ["OSA/KA"]
+    assert [f["label"] for f in people["maksheev"]["folders"]] == ["OSA/MP"]
 
 
 def test_one_request_split_into_content_blocks_is_counted_once(tmp_path, monkeypatch):
     """Claude Code пишет thinking/text/tool_use отдельными строками с usage
     всего запроса; возобновлённая сессия копирует историю в новый файл."""
     sessions = tmp_path / "projects"
-    project_dir = sessions / "-home-coder-projects-OSA-KA"
+    project_dir = sessions / "-home-coder-projects-OSA-MP"
     project_dir.mkdir(parents=True)
     block = _usage_record(input_tokens=1_000, output_tokens=100,
                           message_id="msg_1", request_id="req_1")
@@ -212,7 +213,7 @@ def test_week_and_limit_follow_subscription_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(usage_service, "CLAUDE_USAGE_CACHE_FILE", snapshot_file)
 
     sessions = tmp_path / "projects"
-    for dirname, mid in (("-home-coder-projects-OSA-KA", "m1"), ("-tmp", "m2")):
+    for dirname, mid in (("-home-coder-projects-OSA-MP", "m1"), ("-tmp", "m2")):
         project_dir = sessions / dirname
         project_dir.mkdir(parents=True)
         (project_dir / "s.jsonl").write_text(

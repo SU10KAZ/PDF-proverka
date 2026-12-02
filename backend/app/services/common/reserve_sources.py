@@ -25,7 +25,8 @@ from backend.app.services.common.employee_identity import reviewer_matches_user
 from backend.app.services.storage.projects_v2_adapter import document_lookup_snapshot
 
 
-RESERVE_EXCLUDED_ENGINEER_IDS = frozenset({'uzun', 'olar'})
+# kulik — сотрудник выведен из портала 02.12.2026 (его задачи переданы Калининой).
+RESERVE_EXCLUDED_ENGINEER_IDS = frozenset({'uzun', 'olar', 'kulik'})
 _CATALOG_CACHE_SECONDS = 120
 _catalog_cache_lock = threading.Lock()
 _catalog_cache: tuple[tuple, float, list[dict]] | None = None
