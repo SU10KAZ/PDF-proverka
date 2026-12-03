@@ -42,12 +42,12 @@ describe('assets and registration', () => {
 });
 
 describe('app.js state of stage 2 (additive)', () => {
-    it('starts on «Листы» and never persists the mode', () => {
-        expect(app).toContain("const scStage2Mode = ref('pages');");
+    it('shows only semantic blocks (the «Листы» viewer is removed) and never persists the mode', () => {
+        expect(app).toContain("const scStage2Mode = ref('blocks');");
         expect(blockSection).not.toMatch(/localStorage|sessionStorage/);
         expect(module).not.toContain('localStorage');
-        expect(blockSection).toContain("scStage2Mode.value = 'pages';");
-        expect(blockSection).toContain("watch(scProductionEvidence, v => v && (scStage2Mode.value = 'pages'));");
+        expect(blockSection).not.toContain("scStage2Mode.value = 'pages'");
+        expect(blockSection).not.toContain('watch(scProductionEvidence');
     });
 
     it('loads the store on pair/session change and follows the saved sheet links for the §12 notice', () => {
@@ -91,22 +91,19 @@ describe('app.js state of stage 2 (additive)', () => {
 });
 
 describe('index.html markup', () => {
-    it('puts the segment at the left of the viewer toolbar', () => {
-        const toolbar = html.slice(html.indexOf('<div class="sc-viewer-toolbar">'), html.indexOf('<div class="sc-viewer-layout"'));
+    it('keeps only the block filter in the toolbar — no «Листы» switch, no zoom', () => {
+        const toolbar = html.slice(html.indexOf('<div class="sc-viewer-toolbar">'), html.indexOf('<semantic-block-comparison'));
         expect(toolbar.indexOf('class="sbm-segment"')).toBeLessThan(toolbar.indexOf('sc-viewer-toolbar__spacer'));
-        expect(toolbar).toContain("@click=\"scSetStage2Mode('pages')\">Листы</button>");
-        expect(toolbar).toContain("@click=\"scSetStage2Mode('blocks')\">Смысловые блоки</button>");
-        expect(toolbar).toContain('v-if="scBlockStore && !pcBridgeActive" class="sbm-segment"');
+        expect(toolbar).not.toContain('>Листы</button>');
+        expect(toolbar).not.toContain('scZoomBy(');
+        expect(toolbar).toContain('<div v-if="scBlockStore" class="sbm-segment" role="group" aria-label="Показ блоков">');
     });
 
-    it('hides the sheet viewer with v-show and mounts the workspace as a sibling with v-if', () => {
-        expect(html).toContain('<div class="sc-viewer-layout" v-show="scStage2Mode !== \'blocks\'">');
-        const workspace = html.indexOf('<semantic-block-comparison v-if="scBlockStore && scStage2Mode === \'blocks\'"');
-        expect(workspace).toBeGreaterThan(html.indexOf('class="sc-view-mode-switch"'));
+    it('has no sheet viewer and mounts the workspace inside the shell with v-if', () => {
+        expect(html).not.toContain('class="sc-viewer-layout"');
+        expect(html).not.toContain('class="sc-view-mode-switch"');
+        const workspace = html.indexOf('<semantic-block-comparison v-if="scBlockStore"');
         expect(workspace).toBeGreaterThan(html.indexOf('<div class="sc-viewer-shell">'));
-        // After the closing tags of the viewer and the layout, before the one of the shell.
-        const tail = html.slice(html.indexOf('class="sc-view-mode-switch"'), workspace);
-        expect(tail.match(/<\/div>/g).length).toBe(3);
         const element = html.slice(workspace, html.indexOf('</semantic-block-comparison>', workspace));
         expect(element).toContain(':store="scBlockStore"');
         expect(element).not.toContain(':current-row');
@@ -136,8 +133,7 @@ describe('index.html markup', () => {
         expect(html).toContain('2. Сопоставление листов');
         expect(html).toContain('class="sc-shell sc-shell--viewer"');
         expect(html).toContain('<div class="sc-viewer-shell">');
-        const panel = html.slice(html.indexOf('class="sc-thumbs"'), html.indexOf('class="sc-vector-viewer"'));
-        expect(panel.match(/<button/g).length).toBe(1);
+        expect(html).not.toContain('class="sc-thumbs"');
         for (const bad of ['>Изменить</button>', '>+ Добавить</button>', '>Удалить</button>', 'class="sc-sheet-map__actions"']) {
             expect(sheetMapHtml).not.toContain(bad);
         }

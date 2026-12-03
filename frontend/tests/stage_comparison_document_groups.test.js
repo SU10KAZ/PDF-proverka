@@ -44,7 +44,8 @@ describe('группы документов на доске пар (1 → N, N �
     expect(html).toContain('v-else-if="!scGroupedComparison" class="sc-empty-state"');
     const sheetMap = html.slice(html.indexOf('class="sc-sheet-map"'),html.indexOf('Предложения соответствия ещё не построены.'));
     expect(sheetMap).toContain('<sbm-map-footer');
-    expect(app).toContain('if (!bridge && scGroupedComparison.value && scBlockStore.value)');
+    // Без просмотрщика «Листы» смысловые блоки открываются для любой пары, не только для сборки.
+    expect(app).toContain('if (!bridge && scBlockStore.value) {');
   });
 
   it('открывает доску пар, когда загружена только одна сторона', () => {

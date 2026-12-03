@@ -6476,38 +6476,6 @@
                             {{ scComparisonLaunchBusy ? 'Продолжаем…' : 'Подтвердить карту и продолжить' }}
                         </button>
                     </section>
-                    <section v-if="scProductionEvidence && !pcUiEnabled" class="sc-production-evidence-banner" role="status">
-                        <div>
-                            <strong>Доказательство изменения</strong>
-                            <span>Слева: {{ scProductionEvidenceSideNotice('left') }}</span>
-                            <span>Справа: {{ scProductionEvidenceSideNotice('right') }}</span>
-                            <span v-for="side in ['left', 'right']" :key="'evidence-pages-' + side"
-                                  v-show="scProductionEvidencePages(side).length > 1"
-                                  class="sc-production-evidence-pages">
-                                {{ scSideLabel(side) }}:
-                                <button v-for="page in scProductionEvidencePages(side)" :key="side + '-' + page"
-                                        type="button"
-                                        :class="{active: scProductionEvidence.sides[side].page === page}"
-                                        @click="scShowProductionEvidencePage(side, page)">{{ page }}</button>
-                            </span>
-                            <small v-if="!scProductionEvidenceVisible">
-                                Временная подсветка завершена. Нажмите строку изменения повторно, чтобы показать её снова.
-                            </small>
-                            <details class="sc-production-evidence-banner__diagnostics">
-                                <summary>Диагностика</summary>
-                                <small>{{ scProductionEvidence.target_id }}</small>
-                            </details>
-                        </div>
-                        <div class="sc-production-evidence-banner__actions">
-                            <button v-if="scProductionEvidenceReturn" type="button"
-                                    class="btn btn-sm btn-primary"
-                                    @click="scReturnToProductionReviewRow()">
-                                ← Вернуться к той же строке
-                            </button>
-                            <button type="button" class="btn btn-sm btn-secondary"
-                                    @click="scCloseProductionEvidence()">Закрыть</button>
-                        </div>
-                    </section>
                     <section v-if="!scGroupedComparison && scMatchState && scMatchState.suggestions" class="sc-sheet-map">
                         <div class="sc-sheet-map__head">
                             <strong>{{ pcBridgeActive ? 'Страницы доказательств · соответствие листов не утверждено' : 'Карта листов' }}</strong>
@@ -6657,238 +6625,16 @@
                     <div v-if="scProcessingError" class="sc-shell-error">{{ scProcessingError }}</div>
                     <div class="sc-viewer-shell">
                     <div class="sc-viewer-toolbar">
-                        <div v-if="scBlockStore && !pcBridgeActive" class="sbm-segment" role="group" aria-label="Режим этапа сопоставления">
-                            <button type="button" :class="{'is-active': scStage2Mode === 'pages'}"
-                                    :aria-pressed="String(scStage2Mode === 'pages')"
-                                    @click="scSetStage2Mode('pages')">Листы</button>
-                            <button type="button" :class="{'is-active': scStage2Mode === 'blocks'}"
-                                    :aria-pressed="String(scStage2Mode === 'blocks')"
-                                    @click="scSetStage2Mode('blocks')">Смысловые блоки</button>
-                        </div>
                         <!-- Semantic block filters -->
-                        <div v-if="scBlockStore && scStage2Mode === 'blocks'" class="sbm-segment" role="group" aria-label="Показ блоков">
+                        <div v-if="scBlockStore" class="sbm-segment" role="group" aria-label="Показ блоков">
                             <button v-for="mode in [{id:'all',label:'Все блоки'},{id:'connected',label:'Блоки со связями'},{id:'pending',label:'Блоки без связей'}]"
                                     :key="mode.id" type="button" :class="{'is-active': scBlocksFilterMode === mode.id}"
                                     :aria-pressed="scBlocksFilterMode === mode.id" @click="scBlocksFilterMode = mode.id">{{ mode.label }}</button>
                         </div>
                         <!-- /Semantic block filters -->
                         <span class="sc-viewer-toolbar__spacer"></span>
-                        <button v-if="pcUiEnabled && scProductionEvidenceReturn" type="button"
-                                class="btn btn-sm btn-secondary pc-viewer-return"
-                                @click="scReturnToProductionReviewRow()">← Вернуться к той же строке</button>
-                        <template v-if="scStage2Mode !== 'blocks'">
-                        <button class="btn btn-sm" title="Уменьшить" @click="scZoomBy(1 / 1.25)">−</button>
-                        <strong class="sc-viewer-zoom" title="100% — лист целиком">{{ scZoomPercent }}%</strong>
-                        <button class="btn btn-sm" title="Увеличить" @click="scZoomBy(1.25)">+</button>
-                        <button class="btn btn-sm" @click="scZoomFit()">Вписать</button>
-                        <button class="btn btn-sm" title="1 пункт PDF = 1 пиксель" @click="scZoomActualSize()">1:1</button>
-                        </template>
                     </div>
-                    <div class="sc-viewer-layout" v-show="scStage2Mode !== 'blocks'">
-                    <div class="sc-thumbs-rail">
-                        <button type="button" class="sc-thumbs-rail__btn"
-                                :class="{'is-active': scThumbsOpen}"
-                                :aria-pressed="scThumbsOpen ? 'true' : 'false'"
-                                :title="scThumbsOpen ? 'Скрыть миниатюры' : 'Показать миниатюры'"
-                                :aria-label="scThumbsOpen ? 'Скрыть миниатюры' : 'Показать миниатюры'"
-                                @click="scToggleThumbs()">
-                            <i class="sc-thumbs-rail__icon"></i>
-                        </button>
-                    </div>
-                    <aside v-if="scThumbsOpen" class="sc-thumbs" aria-label="Миниатюры листов">
-                        <div v-if="scThumbSelection.pages.length" class="sc-thumbs__head">
-                            <span class="sc-thumbs__picked">
-                                выбрано {{ scThumbSelection.pages.length }}
-                                <button type="button" @click.stop="scClearThumbSelection()">сбросить</button>
-                            </span>
-                        </div>
-                        <p class="sc-thumbs__hint">Ctrl или Shift — отметить листы, перетаскиванием — переставить</p>
-                        <div class="sc-thumbs__list">
-                            <div v-for="row in scThumbRows" :key="row.key"
-                                 class="sc-thumbs__row" :class="{'is-active': scThumbRowActive(row)}"
-                                 :title="scThumbRowTitle(row)" role="button" tabindex="0"
-                                 @click="scOpenThumbRow(row)"
-                                 @keydown.enter.prevent="scOpenThumbRow(row)">
-                                <span class="sc-thumbs__num">{{ row.index + 1 }}</span>
-                                <span v-for="side in ['left', 'right']" :key="row.key + '-' + side"
-                                      class="sc-thumbs__cell"
-                                      :class="{
-                                          'is-selected': scThumbSelected(side, scThumbPage(row, side)),
-                                          'is-empty': !scThumbPage(row, side),
-                                          'is-drop': scThumbDragOver.index === row.index && scThumbDragOver.side === side,
-                                      }"
-                                      :draggable="scThumbDraggable(row, side)"
-                                      @click.stop="scThumbCellClick($event, row, side)"
-                                      @dragstart="scThumbDragStart($event, row, side)"
-                                      @dragover.prevent="scThumbDragOverCell($event, row, side)"
-                                      @drop.prevent="scThumbDropOn(row, side)"
-                                      @dragend="scThumbDragEnd()">
-                                    <img v-if="scThumbPage(row, side)"
-                                         :src="scThumbUrl(side, scThumbPage(row, side))"
-                                         loading="lazy" decoding="async" draggable="false" alt="">
-                                    <i v-else>пусто</i>
-                                    <small v-if="scThumbPage(row, side)">{{ scThumbPage(row, side) }}</small>
-                                </span>
-                            </div>
-                            <div v-if="!scThumbRows.length" class="sc-thumbs__empty">Листов нет</div>
-                        </div>
-                    </aside>
-                    <div class="sc-vector-viewer">
-                        <section v-for="side in ['left', 'right']" :key="side" class="sc-vector-pane-wrap">
-                            <div class="sc-vector-pane-head">
-                                <div class="sc-vector-pane-head__document">
-                                    <span>{{ pcUiEnabled ? (side === 'left' ? 'OLD · исходная редакция' : 'NEW · новая редакция') : (side === 'left' ? 'Слева (исходная редакция)' : 'Справа (новая редакция)') }}</span>
-                                    <strong>{{ scActivePair[side].filename }}</strong>
-                                </div>
-                                <div class="sc-vector-pane-head__actions">
-                                    <form class="sc-text-search" role="search"
-                                          @submit.prevent="scSearchText(side)">
-                                        <input v-model="scTextSearchQuery[side]" type="search" :disabled="pcBridgeActive" :title="pcBridgeActive ? 'Поиск по опубликованным PDF пока недоступен' : ''"
-                                               maxlength="200" autocomplete="off"
-                                               :aria-label="'Поиск по тексту в документе ' + (side === 'left' ? 'слева' : 'справа')"
-                                               placeholder="Текст"
-                                               @input="scResetTextSearch(side)">
-                                        <button type="submit" class="btn btn-sm"
-                                                title="Найти" aria-label="Найти"
-                                                :disabled="pcBridgeActive || scViewerEmpty[side] || scTextSearchLoading[side] || !scTextSearchQuery[side].trim()">
-                                            <svg class="sc-action-icon" viewBox="0 0 24 24" aria-hidden="true">
-                                                <circle cx="10.5" cy="10.5" r="6.5"></circle>
-                                                <path d="M15.5 15.5 21 21"></path>
-                                            </svg>
-                                        </button>
-                                        <span class="sc-text-search__nav" aria-label="Переход по найденному тексту">
-                                            <button type="button" class="btn btn-sm"
-                                                    title="Предыдущее совпадение" aria-label="Предыдущее совпадение"
-                                                    :disabled="scTextSearchLoading[side] || !scTextSearchResultsCount(side)"
-                                                    @click="scNavigateTextSearch(side, -1)">↑</button>
-                                            <button type="button" class="btn btn-sm"
-                                                    title="Следующее совпадение" aria-label="Следующее совпадение"
-                                                    :disabled="scTextSearchLoading[side] || !scTextSearchResultsCount(side)"
-                                                    @click="scNavigateTextSearch(side, 1)">↓</button>
-                                        </span>
-                                        <small v-if="scTextSearchStatus(side)" class="sc-text-search__status"
-                                               :class="{'is-error': scTextSearchError[side]}"
-                                               :title="scTextSearchTitle(side)">
-                                            {{ scTextSearchStatus(side) }}
-                                        </small>
-                                    </form>
-                                    <div class="sc-sheet-slot-controls" aria-label="Управление связью текущих листов">
-                                        <button v-if="canOperate" type="button" class="btn btn-sm sc-icon-button sc-icon-button--danger"
-                                                title="Удалить текущую связь листов"
-                                                aria-label="Удалить текущую связь листов"
-                                                :disabled="pcReadOnlySources || scLinkSaving || !scCanDeleteCurrentSheetLink()"
-                                                @click="scDeleteCurrentSheetLink()">
-                                            <svg class="sc-action-icon" viewBox="0 0 24 24" aria-hidden="true">
-                                                <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"></path>
-                                            </svg>
-                                        </button>
-                                        <button v-if="canOperate" type="button" class="btn btn-sm sc-icon-button"
-                                                :title="'Добавить пустой лист ' + (side === 'left' ? 'слева' : 'справа')"
-                                                :aria-label="'Добавить пустой лист ' + (side === 'left' ? 'слева' : 'справа')"
-                                                :disabled="pcReadOnlySources || scLinkSaving || !scCanAddEmptySheet(side)"
-                                                @click="scAddEmptySheet(side)">
-                                            <svg class="sc-action-icon" viewBox="0 0 24 24" aria-hidden="true">
-                                                <path d="M6 3h8l4 4v14H6zM14 3v5h5M9 14h6M12 11v6"></path>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                    <div class="sc-page-controls">
-                                        <button class="btn btn-sm" :disabled="scViewerEmpty[side] || scCurrentPage[side] <= 1" @click="scChangePage(side, -1)">←</button>
-                                        <span v-if="scViewerEmpty[side]">Пусто</span>
-                                        <span v-else-if="scViewMode === 'continuous' && scContinuousCurrentIsPlaceholder(side)">Нет листа</span>
-                                        <span v-else>{{ scCurrentPage[side] }} / {{ scPageCount(side) }}</span>
-                                        <button class="btn btn-sm" :disabled="scViewerEmpty[side] || scCurrentPage[side] >= scPageCount(side)" @click="scChangePage(side, 1)">→</button>
-                                    </div>
-                                </div>
-                            </div>
-                            <div v-if="scViewMode === 'paged'" class="sc-vector-pane"
-                                 :class="{'is-empty': scViewerEmpty[side]}"
-                                 :ref="element => scSetPaneRef(side, element)">
-                                <div v-if="!scViewerEmpty[side]" class="sc-vector-stage"
-                                     :ref="element => scSetStageRef(side, element)">
-                                    <img v-if="scPagePreview[side]" class="sc-page-preview"
-                                         :src="scPagePreview[side]" decoding="async" draggable="false" alt=""
-                                         @load="scOnPagePreviewLoad(side, $event)"
-                                         @error="scOnPagePreviewError(side, $event)">
-                                    <img v-for="tile in scPageTiles[side]" :key="tile.key"
-                                         class="sc-page-tile" :src="tile.url" decoding="async"
-                                         draggable="false" alt=""
-                                         :style="{left: tile.left + 'px', top: tile.top + 'px', width: tile.width + 'px', height: tile.height + 'px'}">
-                                    <i v-for="overlay in scProductionEvidenceOverlaysFor(side, scCurrentPage[side])"
-                                       :key="'production-evidence-' + overlay.id"
-                                       class="sc-production-evidence-overlay"
-                                       :class="'is-' + String(overlay.source || 'unknown').toLowerCase()"
-                                       aria-hidden="true"
-                                       :style="scProductionEvidenceOverlayStyle(overlay)"></i>
-                                    <i v-for="(highlight, index) in scTextSearchHighlightsFor(side, scCurrentPage[side])"
-                                       :key="side + '-search-' + scCurrentPage[side] + '-' + index"
-                                       class="sc-text-highlight"
-                                       :class="{'is-active': scTextSearchHighlightActive(side, scCurrentPage[side], highlight)}"
-                                       aria-hidden="true"
-                                       :style="scTextSearchHighlightStyle(highlight)"></i>
-                                </div>
-                                <div v-if="scPageLoading[side]" class="sc-vector-pane__note">Загрузка страницы…</div>
-                                <div v-else-if="scPageError[side]" class="sc-vector-pane__note sc-vector-pane__note--error">
-                                    {{ scPageError[side] }}
-                                </div>
-                            </div>
-                            <div v-else class="sc-continuous-pane"
-                                 :class="{'is-empty': scViewerEmpty[side]}"
-                                 :ref="element => scSetContinuousPaneRef(side, element)"
-                                 @wheel="scOnContinuousWheel(side, $event)"
-                                 @scroll.passive="scOnContinuousScroll(side, $event)"
-                                 @pointerdown="scOnContinuousPanStart(side, $event)"
-                                 @pointermove="scOnContinuousPanMove($event)"
-                                 @pointerup="scOnContinuousPanEnd($event)"
-                                 @pointercancel="scOnContinuousPanEnd($event)"
-                                 @dblclick="scOnContinuousDoubleClick(side, $event)">
-                                <template v-if="!scViewerEmpty[side]">
-                                    <article v-for="entry in scContinuousEntries(side)" :key="side+'-continuous-'+entry.key"
-                                             class="sc-continuous-page"
-                                             :class="{'is-current': scContinuousSlotActive(side, entry), 'is-placeholder': entry.placeholder}"
-                                             :data-sc-slot="entry.key"
-                                             :data-sc-page="entry.page || null"
-                                             :data-sc-counterpart-page="entry.counterpartPage || null"
-                                             :style="scContinuousPageStyle(side, entry)">
-                                        <img v-if="entry.page && scContinuousPreview[side][entry.page]"
-                                             class="sc-continuous-page__preview"
-                                             :src="scContinuousPreview[side][entry.page]" loading="lazy" decoding="async"
-                                             draggable="false" alt=""
-                                             @load="scOnContinuousPreviewLoad(side, entry.page)"
-                                             @error="scOnContinuousPreviewError(side, entry.page)">
-                                        <img v-for="tile in entry.page ? (scContinuousTiles[side][entry.page] || []) : []"
-                                             :key="tile.key" class="sc-continuous-page__tile"
-                                             :src="tile.url" decoding="async" draggable="false" alt=""
-                                             :style="{left: tile.left + '%', top: tile.top + '%', width: tile.width + '%', height: tile.height + '%'}">
-                                        <i v-for="(highlight, index) in entry.page ? scTextSearchHighlightsFor(side, entry.page) : []"
-                                           :key="side + '-continuous-search-' + entry.page + '-' + index"
-                                           class="sc-text-highlight"
-                                           :class="{'is-active': scTextSearchHighlightActive(side, entry.page, highlight)}"
-                                           aria-hidden="true"
-                                           :style="scTextSearchHighlightStyle(highlight)"></i>
-                                        <div v-if="entry.placeholder" class="sc-continuous-page__missing">
-                                            <span>Лист отсутствует в этой стадии</span>
-                                        </div>
-                                        <div v-else-if="!scContinuousPreview[side][entry.page] || scContinuousLoading[side][entry.page] || scContinuousError[side][entry.page]"
-                                             class="sc-continuous-page__placeholder">
-                                            <span v-if="scContinuousError[side][entry.page]">{{ scContinuousError[side][entry.page] }}</span>
-                                            <span v-else>{{ scContinuousLoading[side][entry.page] ? 'Загрузка…' : 'Страница ' + entry.page }}</span>
-                                        </div>
-                                    </article>
-                                </template>
-                            </div>
-                        </section>
-                        <div class="sc-view-mode-switch" role="group" aria-label="Режим просмотра страниц">
-                            <button type="button" :class="{'is-active': scViewMode === 'paged'}"
-                                    title="Постраничный режим" aria-label="Постраничный режим"
-                                    @click="scSetViewMode('paged')"><i class="sc-view-mode-icon sc-view-mode-icon--paged"></i></button>
-                            <button type="button" :class="{'is-active': scViewMode === 'continuous'}"
-                                    title="Непрерывный режим" aria-label="Непрерывный режим"
-                                    @click="scSetViewMode('continuous')"><i class="sc-view-mode-icon sc-view-mode-icon--continuous"></i></button>
-                        </div>
-                    </div>
-                    </div>
-                    <semantic-block-comparison v-if="scBlockStore && scStage2Mode === 'blocks'"
+                    <semantic-block-comparison v-if="scBlockStore"
                                                :store="scBlockStore" :run-state="scProductionState" :filter-mode="scBlocksFilterMode" @show-all="scBlocksFilterMode = 'all'"></semantic-block-comparison>
                     </div>
                 </template>
@@ -7698,12 +7444,6 @@
                                         'is-return-target': scProductionReturnTargetId === row.target_id,
                                     }">
                                     <td class="id-cell">
-                                        <button type="button" class="sc-production-evidence-link"
-                                                :disabled="Boolean(scProductionEvidenceLoadingId)"
-                                                :title="'Открыть точное доказательство: ' + row.object_ref"
-                                                @click="scOpenProductionEvidence(row)">
-                                            {{ scProductionEvidenceLoadingId === row.target_id ? 'Открытие…' : 'Открыть доказательство' }}
-                                        </button>
                                         <span v-if="!row.decidable"
                                               class="sc-production-review-evidence-marker">
                                             Нечего показать: нет значения или расположения
@@ -7722,14 +7462,11 @@
                                         </details>
                                     </td>
                                     <td class="sc-production-sheets-cell">
-                                        <button type="button" @click="scOpenProductionEvidence(row)">
-                                            <span>Было — {{ scProductionSheetRef(row, 'LEFT') }}</span>
-                                            <span>Стало — {{ scProductionSheetRef(row, 'RIGHT') }}</span>
-                                        </button>
+                                        <span>Было — {{ scProductionSheetRef(row, 'LEFT') }}</span>
+                                        <span>Стало — {{ scProductionSheetRef(row, 'RIGHT') }}</span>
                                     </td>
                                     <td>
-                                        <button type="button" class="sc-production-change-link"
-                                                @click="scOpenProductionEvidence(row)">{{ row.change_label }}</button>
+                                        <span class="sc-production-change-link">{{ row.change_label }}</span>
                                         <p v-if="row.explanation" class="sc-production-row__why">
                                             {{ row.explanation.summary }}
                                         </p>
@@ -7859,12 +7596,6 @@
                                         Листы: П {{ (evidence.left_pages || []).join(', ') || '—' }}
                                         ↔ РД {{ (evidence.right_pages || []).join(', ') || '—' }}
                                     </small>
-                                    <div class="sc-project-change__source-actions">
-                                        <button v-if="evidence.left_pages.length" type="button" class="btn btn-sm"
-                                                @click="scOpenDifferenceSource(evidence, evidence, 'left')">Открыть лист П</button>
-                                        <button v-if="evidence.right_pages.length" type="button" class="btn btn-sm"
-                                                @click="scOpenDifferenceSource(evidence, evidence, 'right')">Открыть лист РД</button>
-                                    </div>
                                 </article>
                             </div>
                         </details>
@@ -7972,20 +7703,18 @@
                         <header class="sc-project-group__sheets">
                             <div>
                                 <small>Лист П</small>
-                                <button v-for="(label, index) in group.left_labels"
-                                        :key="group.group_id + '-summary-left-' + index" type="button"
-                                        @click="scOpenDifferenceSource(group, {left_pages: [group.left_pages[index]]}, 'left')">
+                                <span v-for="(label, index) in group.left_labels"
+                                        :key="group.group_id + '-summary-left-' + index" class="sc-differences__page-label">
                                     {{ label }}
-                                </button>
+                                </span>
                             </div>
                             <span aria-hidden="true">↔</span>
                             <div>
                                 <small>Лист РД</small>
-                                <button v-for="(label, index) in group.right_labels"
-                                        :key="group.group_id + '-summary-right-' + index" type="button"
-                                        @click="scOpenDifferenceSource(group, {right_pages: [group.right_pages[index]]}, 'right')">
+                                <span v-for="(label, index) in group.right_labels"
+                                        :key="group.group_id + '-summary-right-' + index" class="sc-differences__page-label">
                                     {{ label }}
-                                </button>
+                                </span>
                             </div>
                         </header>
 
@@ -8011,12 +7740,6 @@
                                         <strong>{{ item.summary }}</strong>
                                         <div v-if="item.before"><small>Было в П</small><pre>{{ item.before }}</pre></div>
                                         <div v-if="item.after"><small>Стало в РД</small><pre>{{ item.after }}</pre></div>
-                                        <div class="sc-project-change__source-actions">
-                                            <button v-if="item.left_pages.length" type="button" class="btn btn-sm"
-                                                    @click="scOpenDifferenceSource(group, item, 'left')">Открыть лист П</button>
-                                            <button v-if="item.right_pages.length" type="button" class="btn btn-sm"
-                                                    @click="scOpenDifferenceSource(group, item, 'right')">Открыть лист РД</button>
-                                        </div>
                                     </article>
                                 </div>
                             </details>
@@ -8138,11 +7861,10 @@
                                            class="sc-differences__review-badge is-warning">
                                         Только детерминированная проверка
                                     </small>
-                                    <button v-for="(label, index) in group.left_labels"
-                                            :key="group.id + '-left-' + index" type="button"
-                                            @click="scOpenDifferenceSource(group, {left_pages: [group.left_pages[index]]}, 'left')">
+                                    <span v-for="(label, index) in group.left_labels"
+                                            :key="group.id + '-left-' + index" class="sc-differences__page-label">
                                         {{ label }}
-                                    </button>
+                                    </span>
                                     <details v-if="scTextGroupAiDiagnostic(group)" class="sc-differences__ai-diagnostic">
                                         <summary>AI-проверка</summary>
                                         <div>
@@ -8160,11 +7882,10 @@
                                     </details>
                                 </td>
                                 <td class="sc-differences__pages">
-                                    <button v-for="(label, index) in group.right_labels"
-                                            :key="group.id + '-right-' + index" type="button"
-                                            @click="scOpenDifferenceSource(group, {right_pages: [group.right_pages[index]]}, 'right')">
+                                    <span v-for="(label, index) in group.right_labels"
+                                            :key="group.id + '-right-' + index" class="sc-differences__page-label">
                                         {{ label }}
-                                    </button>
+                                    </span>
                                 </td>
                                 <td v-for="bucket in ['changed', 'removed', 'added']"
                                     :key="group.id + '-' + bucket" class="sc-differences__items">
@@ -8179,18 +7900,10 @@
                                             <div v-if="item.before">
                                                 <b>{{ bucket === 'removed' ? 'Было в П:' : 'Было:' }}</b>
                                                 <pre>{{ item.before }}</pre>
-                                                <button type="button" class="btn btn-sm"
-                                                        @click="scOpenDifferenceSource(group, item, 'left')">
-                                                    Открыть лист П
-                                                </button>
                                             </div>
                                             <div v-if="item.after">
                                                 <b>{{ bucket === 'added' ? 'Появилось в РД:' : 'Стало:' }}</b>
                                                 <pre>{{ item.after }}</pre>
-                                                <button type="button" class="btn btn-sm"
-                                                        @click="scOpenDifferenceSource(group, item, 'right')">
-                                                    Открыть лист РД
-                                                </button>
                                             </div>
                                         </div>
                                     </details>
@@ -8219,13 +7932,9 @@
                                             </small>
                                             <div v-if="item.before">
                                                 <b>Исходный текст П:</b><pre>{{ item.before }}</pre>
-                                                <button type="button" class="btn btn-sm"
-                                                        @click="scOpenDifferenceSource(group, item, 'left')">Открыть лист П</button>
                                             </div>
                                             <div v-if="item.after">
                                                 <b>Исходный текст РД:</b><pre>{{ item.after }}</pre>
-                                                <button type="button" class="btn btn-sm"
-                                                        @click="scOpenDifferenceSource(group, item, 'right')">Открыть лист РД</button>
                                             </div>
                                             <p v-if="item.reason"><b>Причина:</b> {{ item.reason }}</p>
                                         </div>

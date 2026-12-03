@@ -663,17 +663,6 @@ describe('Stage Comparison production review integration', () => {
     expect(html).not.toContain('сначала разрешите CHANGE-вопрос');
   });
 
-  it('opens exact LEFT and RIGHT evidence pages and paints transient overlays', () => {
-    expect(app).toContain("for (const side of ['left', 'right'])");
-    expect(app).toContain('scCurrentPage[side] = page');
-    expect(app).toContain('scProductionEvidenceVisible.value = false');
-    expect(html).toContain('scProductionEvidenceOverlaysFor(side, scCurrentPage[side])');
-    expect(html).toContain("scProductionEvidenceSideNotice('left')");
-    expect(html).toContain("scProductionEvidenceSideNotice('right')");
-    expect(html).toContain('scShowProductionEvidencePage(side, page)');
-    expect(app).toContain('scSetViewerEmpty(side, true)');
-    expect(css).toContain('.sc-production-evidence-overlay');
-  });
 
   it('renders the collapsible eight-stage pipeline and direct question/review/report destinations', () => {
     expect(app).toContain('SC_PRODUCTION_REVIEW.normalizeProductionPipeline');
@@ -691,14 +680,6 @@ describe('Stage Comparison production review integration', () => {
     expect(css).toContain('.sc-production-pipeline__content-sections');
   });
 
-  it('offers a return from evidence to the exact atomic review row', () => {
-    expect(html).toContain('Вернуться к той же строке');
-    expect(html).toContain(':data-production-target-id="row.target_id"');
-    expect(app).toContain('scReturnToProductionReviewRow');
-    expect(app).toContain("document.querySelectorAll('[data-production-target-id]')");
-    expect(app).toContain("row.querySelector('.sc-production-evidence-link')");
-    expect(css).toContain('.sc-production-review__table tr.is-return-target');
-  });
 
   it('keeps the legacy Stage Comparison tabs and discrepancy ledger intact', () => {
     expect(html).toContain("scTab==='upload'");

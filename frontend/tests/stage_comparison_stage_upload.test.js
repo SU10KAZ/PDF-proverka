@@ -35,16 +35,6 @@ describe('documentation comparison shell', () => {
     expect(app).not.toContain('block-image');
   });
 
-  it('keeps one raster preview under a small on-demand tile set', () => {
-    expect(html).toContain('class="sc-vector-stage"');
-    expect(html).toContain('class="sc-page-preview"');
-    expect(html).toContain('v-for="tile in scPageTiles[side]"');
-    expect(html).not.toContain('v-html="scPageSvg[side]"');
-    expect(css).toContain('.sc-page-tile { position: absolute; z-index: 1; }');
-    expect(app).toContain('function scRefreshTiles(side)');
-    expect(app).toContain('SC_TILE_SIZE = 512');
-    expect(app).toContain('setTimeout(() =>');
-  });
 
   it('drives both panes from one normalised viewport', () => {
     expect(app).toContain('function scViewFor(side)');
@@ -110,17 +100,6 @@ describe('documentation comparison shell', () => {
     expect(app).toContain("'user_accepted'");
   });
 
-  it('manages the current sheet relation with compact icon buttons', () => {
-    expect(html).toContain('aria-label="Удалить текущую связь листов"');
-    expect(html).toContain("'Добавить пустой лист '");
-    expect(html).toContain('@click="scDeleteCurrentSheetLink()"');
-    expect(html).toContain('@click="scAddEmptySheet(side)"');
-    expect(app).toContain('function scCurrentSheetMapRow()');
-    expect(app).toContain('function scDeleteCurrentSheetLink()');
-    expect(app).toContain("scApplySheetMapSelection(row, side, '__empty__')");
-    expect(css).toContain('.sc-sheet-slot-controls {');
-    expect(css).toContain('.sc-action-icon {');
-  });
 
   it('drops pair rows that are empty on both sides, keeping one-sided holes', () => {
     // чистим ДАННЫЕ, а не вывод: перетаскивание адресуется scPairRows.value[row.index],
@@ -134,18 +113,6 @@ describe('documentation comparison shell', () => {
     expect(app).not.toContain('while (right.length < length) right.push(null);');
   });
 
-  it('opens a left thumbnail strip of sheet pairs on a button', () => {
-    expect(html).toContain('class="sc-thumbs-rail__btn"');
-    expect(html).toContain('@click="scToggleThumbs()"');
-    expect(html).toContain('<aside v-if="scThumbsOpen" class="sc-thumbs"');
-    expect(html).toContain('class="sc-thumbs__row"');
-    expect(html).toContain("scOpenThumbRow(row)");
-    // ленивая загрузка нативная: полоса тянет только видимые кропы
-    expect(html).toContain('loading="lazy" decoding="async"');
-    expect(app).toContain('/page-thumb?side=${side}&page=${page}&width=200');
-    expect(css).toMatch(/\.sc-viewer-layout \{[^}]*display: flex;/);
-    expect(css).toContain('flex: 0 0 268px;');
-  });
 
   it('gives the long thumbnail list a wide scrollbar grab area', () => {
     expect(css).toContain('.sc-thumbs__list::-webkit-scrollbar { width: 16px; }');
@@ -259,18 +226,6 @@ describe('documentation comparison shell', () => {
     expect(html).toContain('class="btn btn-primary sc-steps-bar__upload"');
   });
 
-  it('toggles the strip from a rail button under the toolbar', () => {
-    // в панели инструментов кнопка стояла среди настроек масштаба и читалась
-    // как ещё одна настройка, хотя открывает целую панель
-    expect(html).not.toContain('sc-thumbs-toggle');
-    expect(css).not.toContain('.sc-thumbs-toggle.is-active');
-    // рейка идёт ПЕРЕД панелью, поэтому кнопка не съезжает, когда та выезжает
-    expect(html.indexOf('class="sc-thumbs-rail"')).toBeLessThan(html.indexOf('class="sc-thumbs"'));
-    expect(html).toContain(":title=\"scThumbsOpen ? 'Скрыть миниатюры' : 'Показать миниатюры'\"");
-    expect(html).toContain(':class="{\'is-active\': scThumbsOpen}"');
-    expect(css).toMatch(/\.sc-thumbs-rail \{[^}]*flex-direction: column;/);
-    expect(css).toMatch(/\.sc-thumbs-rail__btn\.is-active \{[^}]*var\(--teal\)/);
-  });
 
   it('wraps the toolbar and the working area in one shell', () => {
     // инструменты принадлежат просмотрщику, а не висят над ним отдельной карточкой
@@ -311,35 +266,8 @@ describe('documentation comparison shell', () => {
     expect(css).not.toContain('.sc-view-mode-icon { position: relative; display: block; width: 12px; height: 15px; border: 1px solid currentColor; background: #fff; }');
   });
 
-  it('numbers the pairs down the left edge of the strip', () => {
-    expect(html).toContain('<span class="sc-thumbs__num">{{ row.index + 1 }}</span>');
-    expect(css).toContain('grid-template-columns: 18px 1fr 1fr;');
-  });
 
-  it('moves marked sheets by drag and drop into empty slots', () => {
-    // двигаем ОДНУ сторону: строка — это пара, её место выводится из связей
-    expect(app).toContain('function scPlanThumbMove(side, pages, targetIndex)');
-    expect(app).toContain('function scLinksFromThumbRows(rows)');
-    expect(app).toContain('async function scMoveThumbSheets(side, pages, targetIndex)');
-    expect(app).toContain('await scPersistLinks(links, unlinked);');
-    // раскладка только по свободным местам — чужие пары не рвём
-    expect(app).toContain("if (rows[index][key].length) continue;");
-    // явной связью становится только изменённая строка
-    expect(app).toContain("reason: ['user_reordered'],");
-    expect(app).toContain('} else if (previous && previous.explicitLinkIndex !== null) {');
-    expect(html).toContain('@drop.prevent="scThumbDropOn(row, side)"');
-    expect(html).toContain(':draggable="scThumbDraggable(row, side)"');
-  });
 
-  it('marks sheets with Ctrl or Shift and drags the whole selection', () => {
-    expect(app).toContain('function scSelectThumbCell(event, row, side)');
-    expect(app).toContain('const additive = event.ctrlKey || event.metaKey;');
-    expect(app).toContain('const ranged = event.shiftKey;');
-    // обычный клик остаётся переходом к паре
-    expect(app).toContain('if (scSelectThumbCell(event, row, side)) return;');
-    expect(app).toContain('scOpenThumbRow(row);');
-    expect(html).toContain('выбрано {{ scThumbSelection.pages.length }}');
-  });
 
   it('auto-scrolls the strip while dragging near its edges', () => {
     // dragover при неподвижном курсоре не приходит — крутим в своём кадре
@@ -349,16 +277,6 @@ describe('documentation comparison shell', () => {
     expect(app).toContain('scStopThumbAutoScroll();');
   });
 
-  it('keeps the thumbnail strip display-only', () => {
-    // «как в PDF-XChange, но только отображение»: никаких действий над листами
-    const panel = html.slice(html.indexOf('class="sc-thumbs"'), html.indexOf('class="sc-vector-viewer"'));
-    // перестановка листов есть, действий НАД листами (поворот, печать, удаление) — нет
-    expect(panel).not.toMatch(/Повернуть|Печать|Удалить|Извлечь|Вставить/);
-    expect(panel.match(/<button/g).length).toBe(1);   // только «сбросить выбор»
-    // заголовок «Миниатюры» и крестик убраны — панель закрывается кнопкой на рейке
-    expect(panel).not.toContain('sc-thumbs__close');
-    expect(panel).not.toContain('<span>Миниатюры</span>');
-  });
 
   it('manages every PDF pair in its own draggable row', () => {
     expect(html).not.toContain('id="sc-left-pdf"');
@@ -453,25 +371,7 @@ describe('documentation comparison shell', () => {
     expect(app).toContain('user_corrected');
   });
 
-  it('clears the missing viewer side instead of retaining the previous page', () => {
-    expect(app).toContain('const scViewerEmpty = reactive({left: false, right: false})');
-    expect(app).toContain("scSetViewerEmpty(side, !pages.length)");
-    expect(app).toContain("scPagePreview[side] = ''");
-    expect(app).toContain('scPageTiles[side] = []');
-    expect(html).toContain("v-if=\"!scViewerEmpty[side]\" class=\"sc-vector-stage\"");
-    expect(html).toContain('<span v-if="scViewerEmpty[side]">Пусто</span>');
-  });
 
-  it('offers paged tile and lazy continuous preview modes', () => {
-    expect(html).toContain('aria-label="Постраничный режим"');
-    expect(html).toContain('aria-label="Непрерывный режим"');
-    expect(html).toContain('v-for="entry in scContinuousEntries(side)"');
-    expect(html).toContain(':src="scContinuousPreview[side][entry.page]"');
-    expect(app).toContain('function scLoadContinuousWindow(side, centerPage)');
-    expect(app).toContain('for (let page = Math.max(1, center - 2)');
-    expect(app).toContain("'stage-comparison:view-mode'");
-    expect(css).toContain('.sc-view-mode-switch');
-  });
 
   it('does not call removed analytical APIs', () => {
     const forbidden = [

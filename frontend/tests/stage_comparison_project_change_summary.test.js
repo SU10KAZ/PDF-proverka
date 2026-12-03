@@ -13,13 +13,6 @@ describe('Stage 5 project change summary', () => {
     expect(app).toContain('await scRunProjectChangeSummary();');
   });
 
-  it('makes project changes primary and preserves provenance navigation', () => {
-    expect(html).toContain('<strong>Основные изменения проекта</strong>');
-    expect(html).toContain('Показать детали ({{ change.count }})');
-    expect(html).toContain('v-for="item in change.details"');
-    expect(html).toContain("scOpenDifferenceSource(group, item, 'left')");
-    expect(html).toContain("scOpenDifferenceSource(group, item, 'right')");
-  });
 
   it('keeps service and raw atomic evidence collapsed by default', () => {
     expect(html).toContain(
@@ -92,11 +85,4 @@ describe('Stage 5 project change summary', () => {
     );
   });
 
-  it('preserves before/after provenance and source navigation for high-level changes', () => {
-    expect(html).toContain('v-for="evidence in change.details"');
-    expect(html).toContain('Было в П');
-    expect(html).toContain('Стало в РД');
-    expect(html).toContain("scOpenDifferenceSource(evidence, evidence, 'left')");
-    expect(html).toContain("scOpenDifferenceSource(evidence, evidence, 'right')");
-  });
 });

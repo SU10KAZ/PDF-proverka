@@ -22,15 +22,6 @@ describe('grouped Stage 3 text differences', () => {
     expect(html).not.toContain('v-for="item in scTextDifferenceGroups"');
   });
 
-  it('keeps full before/after text collapsed and opens its source area', () => {
-    expect(html).toContain('<summary>{{ item.summary }}</summary>');
-    expect(html).toContain('<pre>{{ item.before }}</pre>');
-    expect(html).toContain('<pre>{{ item.after }}</pre>');
-    expect(html).toContain("scOpenDifferenceSource(group, item, 'left')");
-    expect(html).toContain("scOpenDifferenceSource(group, item, 'right')");
-    expect(app).toContain('view.cx = Number(box.x || 0)');
-    expect(css).toContain('.sc-differences__items details');
-  });
 
   it('does not show unchanged groups and marks stale results', () => {
     expect(app).toContain('window.StageComparisonDifferences.buildRows');

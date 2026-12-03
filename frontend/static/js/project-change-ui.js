@@ -284,7 +284,6 @@
                                 <div><small>Стало</small><p>{{ c.new_state || 'Состояние не установлено' }}</p></div></div>
                             <div class="pc-evidence-bar"><span v-for="s in sources" :key="s" class="pc-source"
                                 :class="{'is-present': c.evidence.some(e => e.source_type === s)}">{{ s }} {{ c.evidence.some(e => e.source_type === s) ? '✓' : '—' }}</span>
-                                <button class="pc-link sc-production-evidence-link" :disabled="!destination(c)" @click="open(c)">Открыть в PDF ↗</button>
                             </div>
                             <div v-for="(conflict, n) in c.conflicts.filter(x => !x.resolved)" :key="n" class="pc-conflict" role="status">
                                 <strong>Источники противоречат друг другу.</strong><p>{{ conflict.explanation_ru }}</p>
@@ -306,7 +305,6 @@
                                         <figcaption><b>{{ e.document.label || c.cipher }} · {{ e.page ? 'стр. ' + e.page : 'страница не указана' }} · {{ e.source_type || 'Источник' }}</b>
                                             <p v-if="e.crop_precision === 'PAGE_LEVEL'" class="pc-page-fallback">Показана страница целиком — точная область не установлена.</p>
                                             <p>{{ e.short_explanation_ru }}</p><blockquote v-if="e.quote">{{ e.quote }}</blockquote>
-                                            <button class="pc-link" :disabled="!destination(c,e)" @click="open(c,e)">Открыть в PDF</button>
                                         </figcaption>
                                     </figure></div>
                                 </section></div>

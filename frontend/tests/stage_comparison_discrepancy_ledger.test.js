@@ -96,12 +96,6 @@ describe('Stage 4 discrepancy ledger', () => {
     expect(rows[1].right_pages).toEqual([10, 11]);
   });
 
-  it('keeps existing page and bbox source navigation', () => {
-    expect(html).toContain("scOpenDifferenceSource(group, item, 'left')");
-    expect(html).toContain("scOpenDifferenceSource(group, item, 'right')");
-    expect(app).toContain('const anchors = item[`${side}_anchors`] || []');
-    expect(app).toContain('view.cx = Number(box.x || 0)');
-  });
 
   it('keeps deterministic legacy output read-only without exposing a second model run', () => {
     expect(html).toContain('Только детерминированная проверка');

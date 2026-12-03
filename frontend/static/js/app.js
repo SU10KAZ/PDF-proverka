@@ -22022,7 +22022,8 @@ const app = createApp({
 
         // ─── Stage 2 «Смысловые блоки» (stage-block-mapping.js, view only) ───
         // View preferences are local to the pair; grouped documents open on semantic blocks.
-        const scStage2Mode = ref('pages');
+        // «Листы» (PDF viewer) removed 03.12.2026: stage 2 shows semantic blocks only.
+        const scStage2Mode = ref('blocks');
         const scBlocksFilterMode = ref('all');
         const scBlockStore = ref(window.StageBlockMapping ? window.StageBlockMapping.createStore() : null);
         // The signature is one per PDF side (mtime_ns:size); keep the last one while the viewer reloads page-info.
@@ -22040,7 +22041,7 @@ const app = createApp({
         function scSetStage2Mode(mode) {
             const blocks = mode === 'blocks' && Boolean(scBlockStore.value);
             if (blocks) scBlockStore.value.enterBlocks(scCurrentSheetMapRow());
-            scStage2Mode.value = blocks ? 'blocks' : 'pages';
+            if (blocks) scStage2Mode.value = 'blocks';
         }
         function scOpenBlockRow(row) {
             if (!scBlockStore.value || !row) return;
@@ -22067,11 +22068,11 @@ const app = createApp({
             if (sessionId) void pcLoadCatalogEntries();
         }, {immediate: true});
         watch([() => scSession.value?.id || '', () => scActivePair.value?.id || '', pcBridgeActive], ([sessionId, pairId, bridge]) => {
-            scStage2Mode.value = 'pages';
+            scStage2Mode.value = 'blocks';
             scBlocksFilterMode.value = 'all';
             scBlockPdfSignatures.left = scBlockPdfSignatures.right = '';
             if (scBlockStore.value) scBlockStore.value.load(bridge ? {} : {sessionId, pairId, catalogFocus: pcCatalogFocus.value});
-            if (!bridge && scGroupedComparison.value && scBlockStore.value) {
+            if (!bridge && scBlockStore.value) {
                 scBlockStore.value.enterBlocks(null);
                 scStage2Mode.value = 'blocks';
             }
@@ -22080,7 +22081,6 @@ const app = createApp({
         watch(() => scMatchState.value?.links?.links, links => {
             if (scBlockStore.value) scBlockStore.value.noteSheetLinks(scActivePair.value?.id || '', links || []);
         });
-        watch(scProductionEvidence, v => v && (scStage2Mode.value = 'pages'));
         // Entries: deep link #/stage-comparison?…&view=blocks (MASTER §7) and the catalog (C13).
         // A plain variable: a ref would hand back a reactive proxy and the identity checks below would never match.
         let scPendingRouteIntent = null;

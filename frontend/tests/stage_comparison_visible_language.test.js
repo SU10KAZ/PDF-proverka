@@ -482,8 +482,9 @@ describe('слой Г: стороны сравнения названы по-р�
         // найдены и среди них те самые, что были переписаны.
         const literals = boundAttributeLiterals(WITHOUT_DIAGNOSTICS);
         expect(literals.length).toBeGreaterThan(0);
-        expect(literals).toContain('Поиск по тексту в документе ');
-        expect(literals).toContain('Добавить пустой лист ');
+        // Метки просмотрщика «Листы» удалены вместе с ним (03.12.2026).
+        expect(literals).toContain('Отметить пару ');
+        expect(literals).toContain('Переместить выше: ');
     });
 
     it('называет стороны той же лексикой, что и остальной раздел', () => {

@@ -696,16 +696,13 @@
                             <p>{{ x.statement }}</p>
                             <p v-if="x.hint" class="pc-meta">Подсказка {{ x.hint.hint_ref || x.hint.hint_key }} · {{ x.hint.subject }}</p>
                             <p v-if="x.hint && x.hint.text && x.hint.text !== x.statement" class="pc-meta">{{ x.hint.text }}</p>
-                            <span v-for="e in (x.hint?.evidence || [])" :key="e.id"><button class="pc-link" :disabled="!destination(c, e)"
-                                @click="open({...c, evidence: x.hint.evidence}, e)">{{ e.side }} · стр. {{ e.page }} ↗</button></span>
+                            <span v-for="e in (x.hint?.evidence || [])" :key="e.id" class="pc-meta">{{ e.side }} · стр. {{ e.page }} </span>
                         </div>
                         <p v-if="c.possible_same_event && c.possible_same_event.length" class="pc-meta">Возможно то же событие, что: {{ c.possible_same_event.join(', ') }}</p>
                         <details class="pcc-evidence" @toggle="evidenceOpen[c.id] = $event.target.open">
                             <summary><span class="pcc-evidence-title">Листы доказательств</span>
                                 <span class="pcc-evidence-count pcc-side--old">Было · {{ evidenceSheets(c, 'OLD').length }}</span>
-                                <span class="pcc-evidence-count pcc-side--new">Стало · {{ evidenceSheets(c, 'NEW').length }}</span>
-                                <button type="button" class="pc-link pcc-evidence-compare" :disabled="!destination(c)"
-                                    @click.prevent.stop="open(c)">Открыть пару в сравнении ↗</button></summary>
+                                <span class="pcc-evidence-count pcc-side--new">Стало · {{ evidenceSheets(c, 'NEW').length }}</span></summary>
                             <div v-if="evidenceOpen[c.id]" class="pcc-evidence-cols">
                                 <section v-for="side in ['OLD', 'NEW']" :key="side" :class="'pcc-evidence-col pcc-evidence-col--' + side.toLowerCase()"
                                     :aria-label="side === 'OLD' ? 'Было — листы' : 'Стало — листы'">
