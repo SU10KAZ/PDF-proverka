@@ -1912,9 +1912,18 @@
                     </div>
                 </div>
                 <div class="form-row">
-                    <label>Новый раздел</label>
+                    <label>Перенести в объект</label>
+                    <select v-model="editProjectsNewObject" class="form-input" :disabled="editProjectsLoading">
+                        <option value="">— не менять (текущий объект) —</option>
+                        <option v-for="o in objectsList.filter(o => o.id !== currentObjectId)" :key="o.id" :value="o.id">
+                            {{ o.name }}
+                        </option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>{{ editProjectsNewObject ? 'Раздел в новом объекте' : 'Новый раздел' }}</label>
                     <select v-model="editProjectsNewSection" class="form-input">
-                        <option value="">— не менять —</option>
+                        <option value="">{{ editProjectsNewObject ? '— тот же раздел —' : '— не менять —' }}</option>
                         <option v-for="d in supportedDisciplines" :key="d.code" :value="d.code">
                             {{ d.code }} — {{ d.name }}
                         </option>
@@ -1941,9 +1950,9 @@
                         Привязать выбранные пары ({{ editProjectsMergeReadyCount }})
                     </button>
                     <button class="btn btn-success"
-                            :disabled="!editProjectsNewSection || editProjectsLoading"
+                            :disabled="!(editProjectsNewSection || editProjectsNewObject) || editProjectsLoading"
                             @click="applyNewSectionToSelected">
-                        Применить раздел
+                        {{ editProjectsNewObject ? 'Перенести в объект' : 'Применить раздел' }}
                     </button>
                 </div>
             </div>

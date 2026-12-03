@@ -2749,6 +2749,7 @@ const app = createApp({
         // ─── Edit Projects (смена раздела / скрытие из UI) ───
         const showEditProjectsModal = ref(false);
         const editProjectsNewSection = ref('');
+        const editProjectsNewObject = ref('');  // '' = остаться в текущем объекте
         const editProjectsLoading = ref(false);
         // Map { source_project_id: target_project_id } — для пакетного merge.
         const editProjectsMergeMap = ref({});
@@ -2825,6 +2826,7 @@ const app = createApp({
             if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;  // viewer: только просмотр
             if (selectedProjects.value.size === 0) return;
             editProjectsNewSection.value = '';
+            editProjectsNewObject.value = '';
             // Пред-заполняем map авто-подсказками: для каждого выбранного
             // source ищем target с _suggested == true.
             const seeded = {};
@@ -2936,6 +2938,7 @@ const app = createApp({
             }
         }
         async function applyNewSectionToSelected() {
+            if (editProjectsNewObject.value) return moveSelectedToObject();
             const section = (editProjectsNewSection.value || '').trim();
             if (!section) return;
             const ids = Array.from(selectedProjects.value);
@@ -2962,6 +2965,52 @@ const app = createApp({
                 selectAllChecked.value = false;
                 showEditProjectsModal.value = false;
                 await refreshProjects();
+            } finally {
+                editProjectsLoading.value = false;
+            }
+        }
+        // Перенос выбранных проектов в другой объект (папка документа
+        // projects_v2 переезжает целиком: версии, результаты, вердикты).
+        async function moveSelectedToObject() {
+            const objectId = editProjectsNewObject.value;
+            if (!objectId) return;
+            const section = (editProjectsNewSection.value || '').trim();
+            const ids = Array.from(selectedProjects.value);
+            if (ids.length === 0) return;
+            const target = (objectsList.value || []).find(o => o.id === objectId);
+            const targetName = target ? target.name : objectId;
+            if (!confirm(
+                `Перенести ${ids.length} проект(ов) в объект «${targetName}»` +
+                (section ? `, раздел ${section}` : ' (раздел прежний)') + `?\n\n` +
+                `Проекты переедут со всеми версиями и результатами аудита и пропадут из текущего объекта.`
+            )) return;
+            editProjectsLoading.value = true;
+            try {
+                const errors = [];
+                for (const pid of ids) {
+                    try {
+                        const resp = await fetch(`/api/projects/${encodeURIComponent(pid)}/object`, {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ object_id: objectId, section: section || null }),
+                        });
+                        if (!resp.ok) {
+                            let msg = `HTTP ${resp.status}`;
+                            try { const d = await resp.json(); if (d && d.detail) msg = d.detail; } catch (_) {}
+                            errors.push(`${pid}: ${msg}`);
+                        }
+                    } catch (e) {
+                        errors.push(`${pid}: ${e.message || e}`);
+                    }
+                }
+                if (errors.length > 0) {
+                    alert(`Не удалось перенести ${errors.length} из ${ids.length} проектов:\n${errors.join('\n')}`);
+                }
+                selectedProjects.value = new Set();
+                selectAllChecked.value = false;
+                showEditProjectsModal.value = false;
+                await refreshProjects();
+                if (typeof loadObjectStats === 'function') loadObjectStats();
             } finally {
                 editProjectsLoading.value = false;
             }
@@ -22231,7 +22280,7 @@ const app = createApp({
             batchRunning, batchQueue,
             showBatchModal, batchMode, batchScope, batchExecutionMode, batchModalCount, batchAllMode,
             // Edit projects (смена раздела / скрытие)
-            showEditProjectsModal, editProjectsNewSection, editProjectsLoading,
+            showEditProjectsModal, editProjectsNewSection, editProjectsNewObject, editProjectsLoading,
             editProjectsSelected, openEditProjectsModal,
             applyNewSectionToSelected, hideSelectedFromUI, deleteSelectedProjects,
             // Edit projects — merge as version of existing (per-row)

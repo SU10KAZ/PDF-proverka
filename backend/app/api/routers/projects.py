@@ -1011,6 +1011,30 @@ async def set_project_section_endpoint(project_id: str, req: SetSectionRequest):
         raise HTTPException(404, str(e))
 
 
+class MoveToObjectRequest(BaseModel):
+    object_id: str
+    section: Optional[str] = None
+
+
+@router.put("/{project_id:path}/object")
+async def move_project_to_object_endpoint(project_id: str, req: MoveToObjectRequest):
+    """Перенести проект в другой объект (и, по желанию, в другой раздел).
+
+    Исходный объект — объект запроса (X-Object-Id). Папка документа
+    projects_v2 переезжает целиком со всеми версиями и результатами аудита.
+    """
+    from backend.app.services.common import project_move_service as pms
+    try:
+        result = pms.move_project_to_object(project_id, req.object_id, req.section)
+    except pms.MoveNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except (pms.MoveConflictError, pms.MoveBusyError) as e:
+        raise HTTPException(409, str(e))
+    except pms.MoveError as e:
+        raise HTTPException(400, str(e))
+    return {"status": "ok", **result}
+
+
 @router.post("/{project_id:path}/hide")
 async def hide_project_endpoint(project_id: str):
     """Скрыть проект из UI (файлы на диске не трогаем)."""
