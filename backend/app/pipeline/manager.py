@@ -282,6 +282,8 @@ BATCH_PRECROP_WINDOW = max(1, int(os.environ.get("BATCH_PRECROP_WINDOW", "6")))
 # ускорение. Читается на каждый запуск очереди, поэтому меняется без рестарта.
 BATCH_MAX_PARALLEL_DEFAULT = 1
 BATCH_MAX_PARALLEL_CAP = 8
+# Слотов в режиме «Параллельно» окна запуска аудита (было 4, с 03.12.2026 — 5).
+BATCH_PARALLEL_MODE_SLOTS = 5
 
 # Результат-заглушка для центрального этапа, пропущенного в процессе удалённой
 # ноги аудита (см. PipelineManager._central_stage_blocked). success=True — потому
@@ -5848,7 +5850,7 @@ class PipelineManager:
             queue = self._ensure_batch_worker(action_for_label=action)
             if execution_mode is not None:
                 queue.execution_mode = execution_mode
-                queue.max_parallel = 1 if execution_mode == "sequential" else 4
+                queue.max_parallel = 1 if execution_mode == "sequential" else BATCH_PARALLEL_MODE_SLOTS
             queue.items.extend(new_items)
             queue.total = len(queue.items)
             self._persist_queue()
