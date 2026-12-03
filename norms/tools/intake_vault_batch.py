@@ -15,7 +15,7 @@ frontmatter, со строками ``> **Created:**`` / ``> **Crop:**`` в ка�
 Vault, status_index и прод скрипт не трогает: пишет только в --out.
 
 Запуск:
-    python3 intake_vault_batch.py --src /home/coder/norms_incoming/2026-10-12 \\
+    python3 intake_vault_batch.py --src /path/to/norms_package \\
         --out /path/to/vault_candidate --report /path/to/intake_report.json
 """
 from __future__ import annotations

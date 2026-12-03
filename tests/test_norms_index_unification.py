@@ -108,7 +108,7 @@ def test_sanpin_official_copy_has_unambiguous_paragraphs():
     status = norms_api.get_norm_status("СанПиН 2.1.3684-21")
     if not status.get("has_text"):
         # Пакет норм 2026-10-12 не содержит текста СанПиН (решение инженера,
-        # /home/coder/norms_incoming/2026-10-12_решения.md); статус остаётся
+        # norms/2026-10-12_решения_пакет_норм.md); статус остаётся
         # в status_overrides, разбирать пункты не из чего.
         pytest.skip("текста СанПиН 2.1.3684-21 нет в vault")
     invalid_26 = norms_api.get_paragraph("СанПиН 2.1.3684-21", "2.6")
