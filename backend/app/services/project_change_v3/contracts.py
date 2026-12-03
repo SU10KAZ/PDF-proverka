@@ -161,7 +161,20 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
     "opus5": ModelProfile("opus5", "Opus 5 (claude-opus-5)", "claude", "claude_code_cli_subscription",
                           "claude-opus-5", "ProjectChange V3 / Opus"),
 }
-DEFAULT_PROFILE_KEY = "astra62" if PROVIDER_SELECTION == "codex" else "opus5"
+def _startup_default_key() -> str:
+    """The installation default: ``PROJECT_COMPARISON_V3_DEFAULT_PROFILE`` or the provider's legacy default.
+
+    Unknown keys fail at startup instead of silently falling back to another model.
+    """
+    raw = os.environ.get("PROJECT_COMPARISON_V3_DEFAULT_PROFILE", "").strip().lower()
+    if not raw:
+        return "astra62" if PROVIDER_SELECTION == "codex" else "opus5"
+    if raw not in MODEL_PROFILES:
+        raise ValueError(f"PROJECT_COMPARISON_V3_DEFAULT_PROFILE: unknown profile {raw!r}")
+    return raw
+
+
+DEFAULT_PROFILE_KEY = _startup_default_key()
 
 
 def profile_choices() -> list[ModelProfile]:
@@ -179,8 +192,14 @@ def profile_choices() -> list[ModelProfile]:
     return [MODEL_PROFILES[key] for key in ordered]
 
 
-def resolve_profile(key: str | None) -> ModelProfile:
-    """The profile a run asked for; ``None`` is the startup default."""
+def resolve_profile(key: str | None, *, donor: bool = False) -> ModelProfile:
+    """The profile a run asked for; ``None`` is the startup default.
+
+    ``donor=True``: the model of a source run being resumed. It stays usable after the
+    installation removed it from the menu, so an unfinished run is completed on its own model.
+    """
+    if donor and key in MODEL_PROFILES:
+        return MODEL_PROFILES[key]
     if not key:
         return MODEL_PROFILES[DEFAULT_PROFILE_KEY]
     allowed = {profile.key: profile for profile in profile_choices()}

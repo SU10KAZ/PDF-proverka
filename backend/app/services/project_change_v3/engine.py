@@ -561,7 +561,9 @@ def run_v3_pipeline(**kwargs: Any) -> dict[str, Any]:
         # requires the explicit remaining_stages policy and an explicit profile.
         requested = resume_mod.donor_model_profile(kwargs['session_id'], kwargs['pair_id'],
                                                    kwargs['resume_from_run_id'])
-    profile = resolve_profile(requested)
+        profile = resolve_profile(requested, donor=True)
+    else:
+        profile = resolve_profile(requested)
     with (use_profile(profile), parallel_calls.use_concurrency(parallelism),
           comparison_mode.selected(mode), parallel_calls.use_capacity_policy()):
         return _run_v3_pipeline_stored(**kwargs)

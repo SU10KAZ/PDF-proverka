@@ -155,3 +155,41 @@ def test_sonnet55_runs_like_opus55_with_its_own_pinned_cli(monkeypatch):
     assert (chosen.model, chosen.reasoning, chosen.binary) == ("claude-sonnet-5-5", "xhigh", "/pinned/2.1.327/claude")
     with contracts.use_profile(contracts.resolve_profile("opus55")):
         assert provider.get_provider().binary == "/pinned/2.1.283/claude"
+
+
+def test_installation_default_profile_flag(monkeypatch):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_DEFAULT_PROFILE", "Sol62")
+    assert contracts._startup_default_key() == "sol62"
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_DEFAULT_PROFILE", "gpt-7")
+    with pytest.raises(ValueError):
+        contracts._startup_default_key()
+    monkeypatch.delenv("PROJECT_COMPARISON_V3_DEFAULT_PROFILE")
+    monkeypatch.setattr(contracts, "PROVIDER_SELECTION", "codex")
+    assert contracts._startup_default_key() == "astra62"  # прежнее поведение без флага
+
+
+def test_menu_of_two_accepted_models_with_sol_default(monkeypatch):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55")
+    monkeypatch.setattr(contracts, "DEFAULT_PROFILE_KEY", "sol62")
+    assert [p.key for p in contracts.profile_choices()] == ["sol62", "opus55"]
+    assert contracts.resolve_profile(None).key == "sol62"
+    with pytest.raises(ValueError):
+        contracts.resolve_profile("astra62")  # новый прогон на снятой модели не запускается
+
+
+def test_resume_keeps_the_donor_model_removed_from_the_menu(monkeypatch):
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55")
+    monkeypatch.setattr(contracts, "DEFAULT_PROFILE_KEY", "sol62")
+    assert contracts.resolve_profile("astra62", donor=True).key == "astra62"
+    assert contracts.resolve_profile(None, donor=True).key == "sol62"  # модель донора не прочитана
+    seen = {}
+
+    def fake_stored(**kwargs):
+        seen["model"] = contracts.active_profile().key
+        return {"status": "COMPLETED"}
+
+    from backend.app.services.project_change_v3 import resume as resume_mod
+    monkeypatch.setattr(engine, "_run_v3_pipeline_stored", fake_stored)
+    monkeypatch.setattr(resume_mod, "donor_model_profile", lambda *a: "astra62")
+    engine.run_v3_pipeline(session_id="s", pair_id="p", resume_from_run_id="donor")
+    assert seen["model"] == "astra62"
