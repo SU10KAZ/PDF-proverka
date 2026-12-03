@@ -283,3 +283,6 @@ scratch_ai/
 experiments/mapper_1388_gpt/
 experiments/projectchange_large_pair_256/
 /experiments/сравнение больших файлов/
+node_modules
+/projects_v2
+/experiments/projectchange_v3_models_20261127/
