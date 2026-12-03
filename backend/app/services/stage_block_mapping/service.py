@@ -495,7 +495,12 @@ def _snapshots(object_id: str | None, pair_id: str) -> list[dict[str, Any]]:
         return []
     try:
         from backend.app.services.project_change_catalog import catalog
-        entries = catalog.cached_catalog().get("entries") or []
+        from backend.app.services.project_change_preview.service import OBJECT as SNAPSHOT_OBJECT
+        # Sealed snapshots exist only for the preview object. The full catalog reads every session
+        # of every object (50–75 s cold, 15 s cache) — never build it for another object's pair.
+        if object_id != SNAPSHOT_OBJECT:
+            return []
+        entries = catalog.cached_catalog(object_id=object_id).get("entries") or []
     except Exception:  # the catalog is optional context for this view
         return []
     out = []
