@@ -190,6 +190,12 @@ def get_session(session_id: str) -> dict | None:
         return _session_payload(meta) if meta else None
 
 
+def get_session_meta(session_id: str) -> dict | None:
+    """session.json only (stage paths, documents): no pairs, runs or board — ~1 ms instead of 0.3–0.6 s."""
+    with _lock:
+        return _load_session_meta(session_id)
+
+
 def _read_index() -> dict:
     payload = _read_json(paths_mod.index_json_path())
     if isinstance(payload, dict) and isinstance(payload.get("sessions"), list):

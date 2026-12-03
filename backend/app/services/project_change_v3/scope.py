@@ -66,7 +66,8 @@ def _object_version_stage_paths() -> dict[str, dict[str, tuple[str, str]]]:
 def _session_paths(session_id: str) -> tuple[str, str]:
     from backend.app.services.stage_comparison import store
 
-    session = store.get_session(session_id)
+    # The stage paths live in session.json; the full session payload (pairs, runs, board) is not needed.
+    session = store.get_session_meta(session_id)
     if not session:
         raise ScopeUnresolved(f"session {session_id!r} not found")
     return _resolved(session.get("stage_a_path")), _resolved(session.get("stage_b_path"))
