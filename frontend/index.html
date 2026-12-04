@@ -482,8 +482,8 @@
                 </h2>
                 <div class="dashboard-actions">
                     <button v-if="canOperate" class="btn btn-outline" @click="showCreateGroup = true" title="Создать группу">+ Группа</button>
-                    <button v-if="canUploadProjects && (!canOperate || selectedCount === 0)" class="btn btn-success" @click="openAddModal" :disabled="addProjectLoading">+ Добавить</button>
-                    <button v-else-if="canOperate" class="btn btn-success" @click="openEditProjectsModal"
+                    <button v-if="canUploadProjects && (!canEditProjects || selectedCount === 0)" class="btn btn-success" @click="openAddModal" :disabled="addProjectLoading">+ Добавить</button>
+                    <button v-else-if="canEditProjects" class="btn btn-success" @click="openEditProjectsModal"
                             :title="'Изменить раздел или скрыть выбранные проекты (' + selectedCount + ')'">
                         Изменить ({{ selectedCount }})
                     </button>
@@ -1559,7 +1559,7 @@
                                 <span v-if="!p.findings_review_status && !p.optimization_review_status && p.expert_review_status === 'complete'"
                                       class="project-card__reviewed project-card__reviewed--inline"
                                       title="Все решения заполнены">&#10003;</span>
-                                <label v-if="canOperate || canDownload('audit_results')" class="project-card__checkbox" @click.stop title="Выбрать проект">
+                                <label v-if="canOperate || canEditProjects || canDownload('audit_results')" class="project-card__checkbox" @click.stop title="Выбрать проект">
                                     <input type="checkbox" :checked="isProjectSelected(p.project_id)"
                                            @change="toggleProjectSelection(p.project_id)">
                                 </label>
@@ -1889,7 +1889,7 @@
                             <span class="section-badge" :style="disciplineBadgeStyle(p.section)">{{ p.section }}</span>
                             <span class="edit-projects-name" :title="p.project_id">{{ p.name || p.project_id }}</span>
                         </div>
-                        <div class="edit-projects-row__merge">
+                        <div v-if="canOperate" class="edit-projects-row__merge">
                             <label class="edit-projects-row__merge-label">Привязать как версию:</label>
                             <select v-model="editProjectsMergeMap[p.project_id]"
                                     class="form-input editp-merge-select"
@@ -1931,19 +1931,19 @@
                 </div>
 
                 <div class="form-actions">
-                    <button class="btn btn-outline btn-danger" @click="hideSelectedFromUI"
+                    <button v-if="canOperate" class="btn btn-outline btn-danger" @click="hideSelectedFromUI"
                             :disabled="editProjectsLoading"
                             title="Скрыть выбранные проекты из UI (файлы остаются на диске)">
                         Скрыть из UI
                     </button>
-                    <button class="btn btn-danger" @click="deleteSelectedProjects"
+                    <button v-if="canOperate" class="btn btn-danger" @click="deleteSelectedProjects"
                             :disabled="editProjectsLoading"
                             title="Безвозвратно удалить выбранные проекты (папка + projects_v2)">
                         🗑 Удалить
                     </button>
                     <div style="flex:1"></div>
                     <button class="btn btn-outline" @click="showEditProjectsModal = false">Отмена</button>
-                    <button v-if="editProjectsMergeReadyCount > 0"
+                    <button v-if="canOperate && editProjectsMergeReadyCount > 0"
                             class="btn btn-primary"
                             :disabled="editProjectsLoading"
                             @click="applyMergeAllAsVersion">

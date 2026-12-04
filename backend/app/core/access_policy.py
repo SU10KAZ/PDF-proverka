@@ -12,6 +12,10 @@
 ``MARK_WORKED`` — отметка пары «Отработано» в сравнении стадий: её ставят
 инженеры (viewer) с просмотром раздела, запусков и правок она не даёт.
 
+``EDIT_PROJECTS`` — окно «Изменить выбранные проекты» для инженеров (viewer)
+с просмотром результатов аудита: только смена раздела и перенос в другой
+объект (решение 04.12.2026). Слияние как версии, скрытие и удаление — admin.
+
 Маршрут вне обоих перечней тоже трактуется как admin (fail closed), а тест
 ``tests/test_access_policy_coverage.py`` падает, если у маршрута нет явного
 правила — так новый роутер не может появиться «молча открытым».
@@ -45,6 +49,7 @@ IMPORT_DECISIONS = "IMPORT_DECISIONS"
 UPLOAD_PROJECTS = "UPLOAD_PROJECTS"
 EDIT_SCHEDULE = "EDIT_SCHEDULE"
 MARK_WORKED = "MARK_WORKED"
+EDIT_PROJECTS = "EDIT_PROJECTS"
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,9 @@ _ALLOW_SPEC: dict[str, list[str]] = {
     EDIT_SCHEDULE: ["PUT /api/schedule/plan", "POST /api/schedule/reserve/operations"],
     IMPORT_DECISIONS: ["POST /api/knowledge-base/upload-excel"],
     f"{MARK_WORKED}:{_SC}": [f"POST {SCS}/worked-pairs"],
+    f"{EDIT_PROJECTS}:{_AR}": [
+        "PUT /api/projects/{project_id:path}/section", "PUT /api/projects/{project_id:path}/object",
+    ],
     UPLOAD_PROJECTS: ["POST /api/projects/upload-folder", "POST /api/projects/upload-folder/precheck"],
     f"{UPLOAD_PROJECTS}:{_VC}": [
         f"POST {VC}/uploads", f"POST {VC}/uploads/{{upload_id}}/files",
@@ -307,7 +315,7 @@ def _check_role(ctx, policy: Policy) -> None:
             return
         raise _deny("forbidden_decision_import",
                     "Для загрузки решений нужен доступ к результатам аудита.")
-    if policy.kind == MARK_WORKED:
+    if policy.kind in (MARK_WORKED, EDIT_PROJECTS):
         if ctx.can_view(policy.section):
             return
         raise _deny("forbidden_section", "Нет доступа к разделу.", section=policy.section)

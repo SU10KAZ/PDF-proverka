@@ -572,6 +572,9 @@ def portal_caps_for(request: Request) -> dict:
     ctx = request_account(request) or DISABLED_CONTEXT
     caps = ctx.as_public()
     caps["can_operate"] = (not ctx.enforces_roles) or ctx.is_admin
+    # Окно «Изменить выбранные проекты»: смена раздела и перенос в объект
+    # (политика EDIT_PROJECTS) — инженерам с просмотром результатов аудита.
+    caps["can_edit_projects"] = caps["can_operate"] or ctx.can_view("audit_results")
     caps["auth_enabled"] = portal_auth.get_settings().enabled
     return caps
 

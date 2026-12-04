@@ -37,6 +37,11 @@
         markWorked: function () {
             return caps.can_operate !== false || !!(sections.stage_comparison && sections.stage_comparison.view);
         },
+        // «Изменить выбранные проекты» (раздел и объект): любой с просмотром результатов аудита.
+        editProjects: function () {
+            return caps.can_operate !== false || caps.can_edit_projects === true
+                || !!(sections.audit_results && sections.audit_results.view);
+        },
         editSchedule: function () { return caps.can_edit_schedule === true; },
         // Служебные панели: расход, пользователи, учётная запись модели.
         admin: function () { return caps.is_admin !== false; },

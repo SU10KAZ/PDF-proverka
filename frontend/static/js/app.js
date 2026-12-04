@@ -147,6 +147,15 @@ function portalCanMarkWorked() {
         ? window.portalCan.markWorked() : window.portalCan.operate();
 }
 
+// Окно «Изменить выбранные проекты»: смена раздела и перенос в объект
+// открыты инженерам (viewer) с просмотром результатов аудита (04.12.2026);
+// слияние как версии, скрытие и удаление — по-прежнему canOperate.
+function portalCanEditProjects() {
+    if (typeof window === 'undefined' || !window.portalCan) return true;
+    return typeof window.portalCan.editProjects === 'function'
+        ? window.portalCan.editProjects() : window.portalCan.operate();
+}
+
 function portalCanEditSchedule() {
     if (typeof window === 'undefined' || !window.portalCan) return true;
     return typeof window.portalCan.editSchedule === 'function'
@@ -169,6 +178,7 @@ const app = createApp({
         const canOperate = computed(() => portalCanOperate());
         const canImportDecisions = computed(() => portalCanImportDecisions());
         const canUploadProjects = computed(() => portalCanUploadProjects());
+        const canEditProjects = computed(() => portalCanEditProjects());
         const canUploadStageProjects = computed(() => portalCanUploadProjects('stage_comparison'));
         const canAdminPanels = computed(() => portalCanAdmin());
         function canView(section) { return portalCanView(section); }
@@ -2823,7 +2833,7 @@ const app = createApp({
         });
 
         function openEditProjectsModal() {
-            if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;  // viewer: только просмотр
+            if (!portalCanEditProjects()) return;  // viewer без просмотра результатов аудита
             if (selectedProjects.value.size === 0) return;
             editProjectsNewSection.value = '';
             editProjectsNewObject.value = '';
@@ -22181,7 +22191,7 @@ const app = createApp({
             // Theme
             theme, toggleTheme,
             // Права вошедшего (portal_auth.js)
-            canOperate, canImportDecisions, canUploadProjects, canUploadStageProjects, canAdminPanels, canView, canDownload, withObject,
+            canOperate, canImportDecisions, canUploadProjects, canEditProjects, canUploadStageProjects, canAdminPanels, canView, canDownload, withObject,
             portalForbiddenMessage, scViewerNotPrepared, scSessionStale,
             // Пользователи (сотрудники) — подпись решений + админ-гейт графика
             usersList, usersCurrentId,
