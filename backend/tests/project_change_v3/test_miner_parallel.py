@@ -160,7 +160,7 @@ def test_failure_stops_admission_and_drains_in_flight_answers(env, monkeypatch, 
     assert _stored(env["session_id"], "project_change_v3_result") is None
 
 
-@pytest.mark.parametrize("value", ["0", "11", "-1", "bad"])
+@pytest.mark.parametrize("value", ["0", "21", "-1", "bad"])
 def test_invalid_concurrency_fails_before_any_provider_call(env, monkeypatch, value):  # noqa: F811
     monkeypatch.setenv(parallel_calls.MINER_CONCURRENCY_ENV, value)
     provider = FakeProvider(handlers=handlers(2))

@@ -185,7 +185,7 @@ class ProductionRunRequest(BaseModel):
     #: модель установки по умолчанию.
     model_profile: str | None = Field(default=None, max_length=32)
     comparison_mode: Literal["standard", "subjects"] | None = None
-    parallelism: Literal[5, 10] = 5
+    parallelism: Literal[5, 10, 20] = 5
     #: Досборка V3: использовать карту и принятые ответы упавшего прогона этой пары.
     #: Частичный Miner досчитывает только недостающие участки на той же модели;
     #: полностью сохранённый Miner/unmatched позволяет продолжить с Dedupe.
@@ -912,7 +912,7 @@ class ProductionBatchRequest(BaseModel):
     ai_mode: Literal["FAST", "STANDARD", "DEEP"] | None = None
     model_profile: str | None = Field(default=None, max_length=32)
     comparison_mode: Literal["standard", "subjects"] = "standard"
-    parallelism: Literal[5, 10] = 5
+    parallelism: Literal[5, 10, 20] = 5
 
 
 @router.post("/sessions/{session_id}/production/batch")

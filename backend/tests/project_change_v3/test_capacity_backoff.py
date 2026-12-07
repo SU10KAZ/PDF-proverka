@@ -90,7 +90,7 @@ def test_reduced_admission_is_kept_in_later_stages(monkeypatch):
             run(Later(), 1, 10, {})
         assert policy.events[0]['submitted_parallelism'] == 5
     with pc.use_capacity_policy() as fresh:
-        assert fresh.limit == 10
+        assert fresh.limit == 20
 
 
 def test_non_capacity_errors_still_stop_admission():

@@ -273,7 +273,7 @@ def test_failure_policy_cancellation_and_inflight_preservation(env, monkeypatch,
             assert state["coverage_content_unmatched_pending"] > 0
 
 
-@pytest.mark.parametrize("key,value", [(key, value) for key in CONCURRENCY.values() for value in ("0", "11", "bad")]
+@pytest.mark.parametrize("key,value", [(key, value) for key in CONCURRENCY.values() for value in ("0", "21", "bad")]
                          + [(key, value) for key in LIMIT.values() for value in ("-1", "bad")])
 def test_invalid_review_settings_fail_before_any_inference(env, monkeypatch, key, value):
     monkeypatch.setenv(key, value)

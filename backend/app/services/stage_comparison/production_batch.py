@@ -196,8 +196,9 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
           comparison_mode: str = "standard",
           parallelism: int = 5, runner: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
     """Поставить пары в очередь и сразу начать первую."""
-    if type(parallelism) is not int or parallelism not in (5, 10):
-        raise ValueError("parallelism must be 5 or 10")
+    from backend.app.services.project_change_v3.parallel_calls import ALLOWED_PARALLELISM
+    if type(parallelism) is not int or parallelism not in ALLOWED_PARALLELISM:
+        raise ValueError("parallelism must be 5, 10 or 20")
     if comparison_mode not in ("standard", "subjects"):
         raise ValueError("unknown comparison mode")
     if store.get_session(session_id) is None:

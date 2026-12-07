@@ -174,7 +174,7 @@ def test_mapping_failure_drains_answers_and_never_starts_miner(env, monkeypatch,
         assert _stored(env["session_id"], name) is None
 
 
-@pytest.mark.parametrize("value", ["0", "11", "bad"])
+@pytest.mark.parametrize("value", ["0", "21", "bad"])
 def test_invalid_mapper_concurrency_stops_before_calls(env, monkeypatch, value):  # noqa: F811
     monkeypatch.setenv(parallel_calls.MAPPER_CONCURRENCY_ENV, value)
     fake = FakeProvider(handlers=handlers())

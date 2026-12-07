@@ -21,13 +21,16 @@ MAPPER_CONCURRENCY_ENV = "PROJECT_COMPARISON_V3_MAPPER_CONCURRENCY"
 UNMATCHED_CONCURRENCY_ENV = "PROJECT_COMPARISON_V3_UNMATCHED_CONCURRENCY"
 VERIFICATION_CONCURRENCY_ENV = "PROJECT_COMPARISON_V3_SOURCE_VERIFICATION_CONCURRENCY"
 DEFAULT_CONCURRENCY = 5
+#: Выбор в портале и API. 20 — с 07.12.2026 (объект 256: 1950 участков Miner).
+ALLOWED_PARALLELISM = (5, 10, 20)
+MAX_CONCURRENCY = max(ALLOWED_PARALLELISM)
 _RUN_CONCURRENCY: ContextVar[int | None] = ContextVar("projectchange_concurrency", default=None)
 
 
 @contextmanager
 def use_concurrency(value: int | None):
-    if value is not None and (type(value) is not int or value not in (5, 10)):
-        raise ValueError("parallelism must be 5 or 10")
+    if value is not None and (type(value) is not int or value not in ALLOWED_PARALLELISM):
+        raise ValueError("parallelism must be 5, 10 or 20")
     token = _RUN_CONCURRENCY.set(value)
     try:
         yield
@@ -40,8 +43,8 @@ def concurrency(env_name: str) -> int:
     if selected is not None:
         return selected
     value = int(os.environ.get(env_name, str(DEFAULT_CONCURRENCY)))
-    if not 1 <= value <= 10:
-        raise ValueError(f"{env_name} must be between 1 and 10")
+    if not 1 <= value <= MAX_CONCURRENCY:
+        raise ValueError(f"{env_name} must be between 1 and {MAX_CONCURRENCY}")
     return value
 
 
@@ -55,7 +58,7 @@ class CapacityPause(RuntimeError):
 
 @dataclass
 class CapacityPolicy:
-    limit: int = 10
+    limit: int = MAX_CONCURRENCY
     events: list = field(default_factory=list)
     on_retry: Callable | None = None
 
