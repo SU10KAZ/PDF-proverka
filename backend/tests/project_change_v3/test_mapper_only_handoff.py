@@ -184,3 +184,56 @@ def test_public_state_and_api_expose_and_forward_the_explicit_recovery(env, plan
               'model_profile': 'astra', 'resume_model_policy': 'remaining_stages', 'max_new_miner_calls': 128})
     assert response.status_code == 200
     assert captured['max_new_miner_calls'] == 128 and captured['resume_model_policy'] == 'remaining_stages'
+
+
+def test_user_cancel_during_miner_planning_keeps_mapping_for_resume(env, monkeypatch):
+    """Объект 256, 07.12: «Остановить анализ» во время планирования Miner.
+
+    Сопоставление готово, вызовов Miner нет, контрольная точка пуста — досчёт
+    обязан взять карту донора и не повторять Mapper (в том числе другой моделью).
+    """
+    from backend.app.services.stage_comparison.ai.gateway import CancelToken
+    monkeypatch.setenv('PROJECT_COMPARISON_V3_MODEL_CHOICES', 'astra,opus55')
+    monkeypatch.setenv(engine.UNMATCHED_REVIEW_ENV, '0')
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, '0')
+    fake = Receipted(handlers=handlers(3)); set_test_provider(fake)
+    token = CancelToken()
+    measure = engine._miner_measure
+    def cancel_while_planning(*args, **kwargs):
+        token.cancel()
+        return measure(*args, **kwargs)
+    monkeypatch.setattr(engine, '_miner_measure', cancel_while_planning)
+    stopped = engine.run_v3_pipeline(session_id=env['session_id'], pair_id=gf.PAIR_ID,
+                                     cancel_token=token, model_profile='opus55')
+    assert (stopped['status'], stopped['reason_code'], stopped['pipeline_current']) == (
+        'FAILED', 'v3_cancelled', 'MINING'), stopped
+    assert [c['stage'] for c in fake.calls] == ['MAPPING']
+    stopped['model_calls'] = len(stopped['provenance']['transport_calls'])
+    (run_storage.run_dir(env['session_id'], gf.PAIR_ID, stopped['run_id']) / 'state.json').write_text(
+        json.dumps(stopped))
+    monkeypatch.setattr(engine, '_miner_measure', measure)
+
+    assert resume.resume_available(env['session_id'], gf.PAIR_ID, stopped['run_id'])
+    options = resume.resume_options(env['session_id'], gf.PAIR_ID, stopped['run_id'])
+    assert (options['mode'], options['can_switch_model'], options['saved_regions']) == ('before_mining', True, 0)
+
+    fake = Receipted(handlers=handlers(3)); set_test_provider(fake)
+    done = _continue(env, stopped)
+    assert done['status'] in {'REVIEW', 'COMPLETED'}, done
+    assert [c['stage'] for c in fake.calls] == ['MINING'] * 3 + ['DEDUPE']
+    assert done['pipeline_stages']['MAPPING']['status'] == 'REUSED'
+
+
+def test_user_cancel_before_mapping_finished_is_not_resumable(env, monkeypatch):
+    """Остановка на Mapper: карты нет — досчёт не предлагается."""
+    from backend.app.services.stage_comparison.ai.gateway import CancelToken
+    token = CancelToken()
+    base = handlers(3)
+    mapping = base['MAPPING']
+    def cancel_in_mapping(**kwargs):
+        token.cancel()
+        return mapping(**kwargs)
+    set_test_provider(Receipted(handlers={**base, 'MAPPING': cancel_in_mapping}))
+    stopped = engine.run_v3_pipeline(session_id=env['session_id'], pair_id=gf.PAIR_ID, cancel_token=token)
+    assert stopped['reason_code'] == 'v3_cancelled', stopped
+    assert not resume.resume_available(env['session_id'], gf.PAIR_ID, stopped['run_id'])

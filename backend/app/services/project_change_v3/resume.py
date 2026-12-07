@@ -51,6 +51,13 @@ TAIL_STAGES = frozenset({"DEDUPE", "SOURCE_VERIFICATION"})
 #: Завершённый прогон: досчитываются только его пробелы (см. ``completed_gaps``).
 COMPLETED_STATUSES = frozenset({"REVIEW", "COMPLETED"})
 POST_MAPPING_STAGES = TAIL_STAGES | {"MINING", "UNMATCHED_REVIEW"}
+#: Остановка на Miner, после которой готовое сопоставление досчитывается и без
+#: принятых участков. ``v3_cancelled`` — кнопка «Остановить анализ»: объект 256,
+#: 07.12 — остановка пришла во время планирования Miner, 427 вызовов Mapper
+#: оказались без досчёта.
+PLANNING_STOP_REASONS = frozenset({"miner_plan_budget_exceeded", "v3_capacity_paused", "v3_cancelled"})
+#: Из них — те, после которых оставшиеся этапы можно отдать другой модели.
+HANDOFF_STOP_REASONS = frozenset({"miner_plan_budget_exceeded", "v3_cancelled"})
 
 
 def model_identity(provenance: dict[str, Any]) -> dict[str, Any]:
@@ -152,10 +159,10 @@ class Donor:
 
     @property
     def before_mining(self) -> bool:
-        """Only a verified planning stop with no Miner work can switch models."""
+        """Only a verified stop before Miner work (plan budget or user cancel) can switch models."""
         calls = self.provenance.get("transport_calls") or []
         return (self.partial_mining and self.state.get("pipeline_current") == "MINING"
-                and self.state.get("reason_code") == "miner_plan_budget_exceeded"
+                and self.state.get("reason_code") in HANDOFF_STOP_REASONS
                 and not self.checkpoint.get("regions") and not self.supplemental
                 and not self.provenance.get("miner_attempts")
                 and bool(calls) and len(calls) == self.state.get("model_calls")
@@ -271,7 +278,7 @@ def load_donor(session_id: str, pair_id: str, donor_run_id: str, *, _seen: froze
     checkpoint = _read(checkpoint_path)
     regions = semantic_map.get("regions") or []
     rows = checkpoint.get("regions") or []
-    planning_only = partial and state.get("reason_code") in {"miner_plan_budget_exceeded", "v3_capacity_paused"}
+    planning_only = partial and state.get("reason_code") in PLANNING_STOP_REASONS
     if (checkpoint.get("run_id") != donor_run_id or checkpoint.get("regions_total") != len(regions)
             or (not rows and not planning_only) or (not partial and len(regions) != len(rows))):
         raise ResumeRefused("контрольная точка Miner донора неполная")
@@ -523,7 +530,7 @@ def resume_available(session_id: str, pair_id: str, run_id: str, *, _seen: froze
         return True
     ref = (state.get("provenance") or {}).get("miner_checkpoint") or {}
     return (state.get("pipeline_current") == "MINING" and bool(ref.get("sha256"))
-            and (int(ref.get("regions") or 0) > 0 or state.get("reason_code") in {"miner_plan_budget_exceeded", "v3_capacity_paused"}))
+            and (int(ref.get("regions") or 0) > 0 or state.get("reason_code") in PLANNING_STOP_REASONS))
 
 
 def resume_options(session_id: str, pair_id: str, run_id: str) -> dict[str, Any]:
