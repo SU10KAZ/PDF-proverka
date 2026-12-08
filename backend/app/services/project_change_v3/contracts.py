@@ -98,7 +98,11 @@ ENGINE_NAME = "projectchange_v3"
 #           Mapper call; a contents table is never cut between NEW portions (toc_register.py);
 #         * PROJECT_COMPARISON_V3_CLAIM_GUARDS — limits of a conclusion (claim_guards.py);
 #         * PROJECT_COMPARISON_V3_PROMPT_SET — base | r1 | a1 | a2 (prompts/<set>/).
-ENGINE_VERSION = "3.30.0"
+# 3.31.0: Dedupe in batches when the cards of a pair exceed PROJECT_COMPARISON_V3_DEDUPE_BATCH_CHARS
+#         (700 000 characters of compact cards by default): cards ordered by first OLD page, then first
+#         NEW page, cut at an OLD page change; duplicates merge only inside a batch.  Each batch answer is
+#         saved as it arrives and a same-model resume reuses it.  A pair that fits one call is unchanged.
+ENGINE_VERSION = "3.31.0"
 SCHEMA_VERSION = "projectchange_v3_schema/1"
 # /3: MD is the complete text source; TEXT is authoritative, no raw PDF transcript.
 # New prompts/source identity intentionally prevent mixing old-policy checkpoints.

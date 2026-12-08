@@ -80,7 +80,14 @@ from .contracts import (
     VERIFY_PROMPT,
     VERIFY_PROMPT_SHA256,
 )
-from .dedupe import apply_dedupe, compact_change, dedupe_lossless_enabled, repair_decisions
+from .dedupe import (
+    apply_dedupe,
+    compact_change,
+    dedupe_batch_chars,
+    dedupe_lossless_enabled,
+    plan_dedupe_batches,
+    repair_decisions,
+)
 from .evidence_metadata import VERSION as EVIDENCE_METADATA_VERSION, resolve_md_table_types
 from .source_checks import enabled_checks, run_source_checks
 from .coverage import build_page_coverage, validate_page_coverage
@@ -2161,28 +2168,134 @@ def _run_admitted(
     if reuse_dedupe:
         dedupe_answer = donor_dedupe["raw_answer"]
         provenance["dedupe_reused_from_run_id"] = donor.run_id
+    # 3.31.0: a pair too large for one Dedupe call is asked in batches (plan_dedupe_batches).
+    dedupe_batching: dict[str, Any] | None = None
+
+    def dedupe_record() -> dict[str, Any]:
+        return {
+            "schema": "projectchange_v3_dedupe/1", "pair_id": pair_id, "run_id": run_id,
+            "prompt_sha256": DEDUPE_PROMPT_SHA256,
+            "projectchange_ids": [c["projectchange_id"] for c in all_changes],
+            "raw_answer": dedupe_answer,
+            "raw_answer_sha256": _canonical_sha256(dedupe_answer) if dedupe_answer is not None else None,
+            "repairs": dedupe_repairs,
+            **({"batching": dedupe_batching} if dedupe_batching is not None else {}),
+        }
+
+    def complete_dedupe_batches(plan: list[list[int]], max_chars: int) -> dict[str, Any]:
+        """Ask Dedupe batch by batch; every paid batch answer is on disk before the next step.
+
+        A batch answered by a failed same-model donor for exactly the same cards is
+        taken from it instead of being asked again.  The batch answers are joined in
+        batch order into one answer of the Dedupe schema.
+        """
+        nonlocal dedupe_batching
+        saved: dict[str, dict[str, Any]] = {}
+        donor_batching = (donor.dedupe or {}).get("batching") if donor is not None else None
+        if (donor_batching and donor.dedupe.get("prompt_sha256") == DEDUPE_PROMPT_SHA256
+                and resume_mod.same_model(donor, provenance, "DEDUPE")):
+            saved = {row["source_data_sha256"]: row for row in donor_batching.get("batches") or []
+                     if row.get("status") in {"ANSWERED", "REUSED"} and isinstance(row.get("answer"), dict)
+                     and row.get("answer_sha256") == _canonical_sha256(row["answer"])}
+        rows: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for number, ids in enumerate(plan, start=1):
+            data = {"pair": pair_id, "projectchanges": [compact_change(all_changes[i]) for i in ids]}
+            row = {"batch": number, "call_id": f"{pair_id}_DEDUPE_B{number:02d}",
+                   "projectchange_ids": [all_changes[i]["projectchange_id"] for i in ids],
+                   "payload_chars": len(json.dumps(data, ensure_ascii=False)),
+                   "source_data_sha256": _canonical_sha256(data), "status": "PENDING", "answer": None,
+                   "answer_sha256": None}
+            old = saved.get(row["source_data_sha256"])
+            if old is not None:
+                row.update(status="REUSED", answer=old["answer"], answer_sha256=old["answer_sha256"],
+                           reused_from_run_id=old.get("reused_from_run_id") or donor.run_id)
+            rows.append((row, data))
+        dedupe_batching = {"max_chars": max_chars, "order": "first_old_page,first_new_page,miner_order",
+                           "batches": [row for row, _ in rows]}
+
+        def persist() -> None:
+            try:
+                _save_artifact(session_id, pair_id, "project_change_v3_dedupe", dedupe_record())
+            except Exception as exc:  # noqa: BLE001
+                raise fail("result_persistence_failed", "V3: ответ Dedupe не сохранён", exc) from exc
+
+        todo = [(row, data) for row, data in rows if row["status"] == "PENDING"]
+        workers = max(1, min(len(todo), unmatched_workers))
+
+        def report() -> None:
+            done = sum(1 for row, _ in rows if row["status"] != "PENDING")
+            progress(f"V3: поиск дублей (Dedupe), готово {done} из {len(rows)} пакетов "
+                     f"(до {min(workers, capacity.limit) if capacity else workers} одновременно)", "DEDUPE",
+                     processed=done, total=len(rows), unit="batch")
+
+        def item(_index: int, work: tuple[dict[str, Any], dict[str, Any]]):
+            nonlocal calls
+            row, data = work
+            outcome = yield {"stage": "DEDUPE", "call_id": row["call_id"], "pair_id": pair_id,
+                             "prompt": DEDUPE_PROMPT, "data": data, "schema": DEDUPE_SCHEMA, "images": []}
+            if outcome.receipt:
+                transport_calls.append({"stage": "DEDUPE", "call_id": row["call_id"], **outcome.receipt})
+            if outcome.error and not using_test_provider and outcome.receipt:
+                calls += 1
+            if outcome.error:
+                raise outcome.error
+            calls += 0 if using_test_provider else 1
+            row.update(status="ANSWERED", answer=outcome.response,
+                       answer_sha256=_canonical_sha256(outcome.response))
+            persist()
+
+        persist()
+        report()
+        if todo:
+            try:
+                parallel_calls.run_items(
+                    enumerate(todo), start_item=item, provider=provider, workers=workers,
+                    control=parallel_calls.CallControl(), cancelled=cancelled,
+                    on_completed=report, thread_name="v3-dedupe",
+                )
+            except parallel_calls.CapacityPause as exc:
+                raise fail("v3_capacity_paused", str(exc)) from exc
+            if cancelled():
+                raise fail("v3_cancelled", CANCELLED_RU)
+        decisions: list[dict[str, Any]] = []
+        notes: list[str] = []
+        for row, _ in rows:
+            answer = row["answer"]
+            if str(answer.get("pair")) != str(pair_id):
+                raise fail("dedupe_failed", f"V3 Dedupe failed: Dedupe pair mismatch in batch {row['batch']}")
+            decisions.extend(answer.get("decisions") or [])
+            notes.extend(f"B{row['batch']:02d}: {note}" for note in answer.get("notes") or [])
+        provenance["dedupe_batches"] = {
+            "count": len(rows), "max_chars": max_chars,
+            "asked": sum(1 for row, _ in rows if row["status"] == "ANSWERED"),
+            "reused": sum(1 for row, _ in rows if row["status"] == "REUSED"),
+        }
+        return {"pair": pair_id, "decisions": decisions, "notes": notes}
+
     try:
         if all_changes and not reuse_dedupe:
-            dedupe_answer = complete(
-                stage="DEDUPE", call_id=f"{pair_id}_DEDUPE", pair_id=pair_id,
-                prompt=DEDUPE_PROMPT,
-                data={"pair": pair_id, "projectchanges": [compact_change(c) for c in all_changes]},
-                schema=DEDUPE_SCHEMA, images=[],
-            )
-            calls += 0 if using_test_provider else 1
+            try:
+                max_chars = dedupe_batch_chars()
+            except ValueError as exc:
+                raise fail("dedupe_batch_config_invalid", f"V3 Dedupe: {exc}", exc) from exc
+            dedupe_plan = plan_dedupe_batches(all_changes, max_chars)
+            if len(dedupe_plan) == 1:
+                dedupe_answer = complete(
+                    stage="DEDUPE", call_id=f"{pair_id}_DEDUPE", pair_id=pair_id,
+                    prompt=DEDUPE_PROMPT,
+                    data={"pair": pair_id, "projectchanges": [compact_change(c) for c in all_changes]},
+                    schema=DEDUPE_SCHEMA, images=[],
+                )
+                calls += 0 if using_test_provider else 1
+            else:
+                dedupe_answer = complete_dedupe_batches(dedupe_plan, max_chars)
     except ProviderError as exc:
         raise provider_failure("Dedupe", exc) from exc
 
     def save_dedupe_answer() -> None:
         # 3.11.0: the paid answer goes to disk before anything judges it.
         try:
-            _save_artifact(session_id, pair_id, "project_change_v3_dedupe", {
-                "schema": "projectchange_v3_dedupe/1", "pair_id": pair_id, "run_id": run_id,
-                "prompt_sha256": DEDUPE_PROMPT_SHA256,
-                "projectchange_ids": [c["projectchange_id"] for c in all_changes],
-                "raw_answer": dedupe_answer, "raw_answer_sha256": _canonical_sha256(dedupe_answer),
-                "repairs": dedupe_repairs,
-            })
+            _save_artifact(session_id, pair_id, "project_change_v3_dedupe", dedupe_record())
         except Exception as exc:  # noqa: BLE001
             raise fail("result_persistence_failed", "V3: ответ Dedupe не сохранён", exc) from exc
 

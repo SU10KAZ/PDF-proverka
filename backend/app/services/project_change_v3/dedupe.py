@@ -1,6 +1,8 @@
 """Deterministic apply_dedupe ? no model calls."""
 from __future__ import annotations
 
+import json
+import math
 import os
 import re
 from typing import Any
@@ -17,6 +19,84 @@ _TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁёØø][0-9A-Za-zА-Яа-яЁёØø.
 
 def dedupe_lossless_enabled() -> bool:
     return os.environ.get(DEDUPE_LOSSLESS_ENV, "").strip() == "1"
+
+
+# 3.31.0: Dedupe по пакетам. Объект 256, 08.12.2026: 4297 карточек — 5,55 млн знаков
+# одним вызовом, окно gpt-6.2-sol в Codex 475 тыс. токенов → CONTEXT_WINDOW_EXCEEDED.
+# 700 тыс. знаков ≈ 257 тыс. токенов входа: столько Dedupe на Sol уже проходил не раз.
+# Пара, которая помещается в один вызов, спрашивается как раньше, байт в байт.
+DEDUPE_BATCH_CHARS_ENV = "PROJECT_COMPARISON_V3_DEDUPE_BATCH_CHARS"
+DEFAULT_DEDUPE_BATCH_CHARS = 700_000
+
+
+def dedupe_batch_chars() -> int:
+    raw = os.environ.get(DEDUPE_BATCH_CHARS_ENV, "").strip()
+    if not raw:
+        return DEFAULT_DEDUPE_BATCH_CHARS
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"{DEDUPE_BATCH_CHARS_ENV} must be a positive integer, got {raw!r}") from None
+    if value < 1:
+        raise ValueError(f"{DEDUPE_BATCH_CHARS_ENV} must be a positive integer, got {raw!r}")
+    return value
+
+
+def _first_page(pages: Any) -> int:
+    numbers = []
+    for page in pages or []:
+        try:
+            numbers.append(int(page))
+        except (TypeError, ValueError):
+            continue
+    return min(numbers) if numbers else 1 << 62
+
+
+def plan_dedupe_batches(changes: list[dict[str, Any]], max_chars: int) -> list[list[int]]:
+    """Индексы карточек для каждого вызова Dedupe.
+
+    Помещается в ``max_chars`` — один пакет в порядке Miner (вызов как до 3.31.0).
+    Иначе карточки идут по первой старой странице, затем по первой новой, и режутся
+    на равные пакеты не больше ``max_chars``; граница по возможности переносится на
+    смену старой страницы. Повторы склеиваются только внутри пакета: на 1228
+    слияниях 74 прошлых прогонов при пакетах объекта 256 целиком в один пакет
+    попадает 93,7 % слияний, ещё 2,7 % — частично. Карточка одна больше предела —
+    идёт отдельным пакетом.
+    """
+    if not changes:
+        return []
+    sizes = [len(json.dumps(compact_change(c), ensure_ascii=False)) for c in changes]
+    total = sum(sizes)
+    if total <= max_chars:
+        return [list(range(len(changes)))]
+    target = total / math.ceil(total / max_chars)
+    keys = [_first_page(c.get("old_pages")) for c in changes]
+    order = sorted(range(len(changes)),
+                   key=lambda i: (keys[i], _first_page(changes[i].get("new_pages")), i))
+    batches: list[list[int]] = []
+    current: list[int] = []
+    size = 0
+    for i in order:
+        if current and size + sizes[i] > target:
+            cut = len(current)
+            tail = 0
+            for pos in range(len(current) - 1, 0, -1):
+                tail += sizes[current[pos]]
+                if size - tail < target / 2:
+                    break
+                if keys[current[pos]] != keys[current[pos - 1]]:
+                    cut = pos
+                    break
+            batches.append(current[:cut])
+            current = current[cut:]
+            size = sum(sizes[j] for j in current)
+            if current and size + sizes[i] > max_chars:
+                batches.append(current)
+                current, size = [], 0
+        current.append(i)
+        size += sizes[i]
+    batches.append(current)
+    return batches
 
 
 def compact_change(change: dict[str, Any]) -> dict[str, Any]:
