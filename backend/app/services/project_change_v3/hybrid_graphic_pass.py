@@ -20,7 +20,7 @@ from . import transport
 from .contracts import DETAIL, EVIDENCE_REF_V31, HINT_V31, N, PAIR_ID, S, STRINGS, obj
 from .provider import build_codex_payload
 
-VERSION = "projectchange_v3_hybrid_graphic_pass/1"
+VERSION = "projectchange_v3_hybrid_graphic_pass/2"
 PROMPT = (Path(__file__).parent / "prompts" / "hybrid" / "GRAPHIC_PASS_PROMPT.txt").read_text(encoding="utf-8")
 PROMPT_SHA256 = hashlib.sha256(PROMPT.encode("utf-8")).hexdigest()
 CLOSE = ("SAME_SHEET", "PART_OF")

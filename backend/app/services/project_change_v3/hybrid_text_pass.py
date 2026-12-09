@@ -14,7 +14,7 @@ from typing import Any
 from . import text_stream as ts
 from .contracts import (DETAIL, EVIDENCE_REF_V31, HINT_V31, N, PAGES, PAIR_ID, S, STRINGS, obj)
 
-VERSION = "projectchange_v3_hybrid_text_pass/1"
+VERSION = "projectchange_v3_hybrid_text_pass/2"
 PROMPT_PATH = Path(__file__).parent / "prompts" / "hybrid" / "TEXT_PASS_PROMPT.txt"
 PROMPT = PROMPT_PATH.read_text(encoding="utf-8")
 PROMPT_SHA256 = hashlib.sha256(PROMPT.encode("utf-8")).hexdigest()

@@ -59,6 +59,7 @@ def hybrid_answer(results: Path, source: Path, t: str, g: str, r: str):
     closed = {d["hint_id"] for a in residual for d in a["dispositions"]
               if d["disposition"] in ("MERGED_INTO_CHANGE", "COVERED_BY_EXISTING")}
     hints = [h for a in [*text, *graphic] for h in a["unresolved_hints"] if h["hint_id"] not in closed]
+    hints += [h for a in residual for h in a.get("unresolved_hints") or []]
     return cards, hints
 
 
@@ -101,6 +102,7 @@ def main():
     ap.add_argument("--hybrid", action="append", required=True, help="метки текст:графика:остатки")
     ap.add_argument("--anchor", default="001", help="код ответа в наборе a2t_eom комплекта A2")
     ap.add_argument("--seed", type=int, default=20261209)
+    ap.add_argument("--set", default="hybrid_eom", help="имя набора: blind/<набор>, blind_keys/<набор>.json")
     args = ap.parse_args()
     results, a2 = Path(args.results), Path(args.a2_scoring)
     source = Path(args.run_dir) / "project_change_v3" / "source"
@@ -114,7 +116,7 @@ def main():
 
     items = [("hybrid", spec) for spec in args.hybrid] + [("anchor", args.anchor)]
     random.Random(args.seed).shuffle(items)
-    blind = ws / "blind" / "hybrid_eom"
+    blind = ws / "blind" / args.set
     (blind / "answers").mkdir(parents=True, exist_ok=True)
     (blind / "labels").mkdir(exist_ok=True)
     key = {"seed": args.seed, "answers": []}
@@ -132,7 +134,7 @@ def main():
                                                                encoding="utf-8")
         print(code, kind, spec, "карточек", len(answer["cards"]), "подсказок", len(answer["hints"]))
     (ws / "blind_keys").mkdir(exist_ok=True)
-    (ws / "blind_keys" / "hybrid_eom.json").write_text(json.dumps(key, ensure_ascii=False, indent=1), encoding="utf-8")
+    (ws / "blind_keys" / f"{args.set}.json").write_text(json.dumps(key, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

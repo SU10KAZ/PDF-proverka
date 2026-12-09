@@ -64,7 +64,8 @@ def main():
 
     source = Path(args.run_dir) / "project_change_v3" / "source"
     hints, changes = collect(args.text_pass, args.graphic_pass)
-    groups = hrp.plan(args.name, hints, changes)
+    graphic_meta = json.loads((Path(args.graphic_pass) / "run_meta.json").read_text(encoding="utf-8"))
+    groups = hrp.plan(args.name, hints, changes, graphic_meta["groups"])
     profile = MODEL_PROFILES[args.profile]
     out = Path(args.out) / "residual_pass" / args.label
     out.mkdir(parents=True, exist_ok=True)
@@ -73,12 +74,14 @@ def main():
         m = hrp.measure(g, source, profile.selection)
         total += m["estimated_input_tokens"]
         print(f"{g.name}: подсказок {len(g.hints)}, карточек {len(g.changes)}, страниц {len(g.pages)}, "
+              f"полнота по {len(g.sweep)} стр., "
               f"изображений {m['image_count']}, оценка {m['estimated_input_tokens']}, помещается {m['fits']} {m['errors']}")
     print(f"групп {len(groups)}, подсказок {len(hints)}, оценка входа {total}")
     (out / "run_meta.json").write_text(json.dumps({
         "version": hrp.VERSION, "prompt_sha256": hrp.PROMPT_SHA256, "pair": args.name, "run_dir": args.run_dir,
         "text_pass": args.text_pass, "graphic_pass": args.graphic_pass, "profile": profile.key,
-        "groups": [{"group": g.name, "hints": [h["hint_id"] for h in g.hints], "pages": g.pages} for g in groups]},
+        "groups": [{"group": g.name, "hints": [h["hint_id"] for h in g.hints], "pages": g.pages, "sweep": g.sweep}
+                   for g in groups]},
         ensure_ascii=False, indent=1), encoding="utf-8")
     if args.dry_run:
         return
@@ -104,7 +107,8 @@ def main():
                                       "usage": (provider.last_transport or {}).get("usage"),
                                       "seconds": round(time.time() - started, 1)},
                                      ensure_ascii=False, indent=1), encoding="utf-8")
-        return g.name, (f"ok: изменений {len(answer['projectchanges'])}, решений {len(answer['dispositions'])}, "
+        return g.name, (f"ok: изменений {len(answer['projectchanges'])}, новых подсказок {len(answer['unresolved_hints'])}, "
+                        f"решений {len(answer['dispositions'])}, предметов полноты {len(answer['coverage'])}, "
                         f"ошибок {len(errors)}, {round(time.time() - started)} с")
 
     with ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
