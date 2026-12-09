@@ -27,7 +27,12 @@ from typing import Any
 from .provider import ProviderError, build_codex_payload
 
 PROVIDER = "antigravity_cli_subscription"
-TRANSPORT_VERSION = "projectchange_v3_antigravity_transport/1"
+TRANSPORT_VERSION = "projectchange_v3_antigravity_transport/2"
+# agy 1.5.27 cuts a user message above ~190 KB (the model sees «<truncated N bytes>»), and read_file
+# serves a file in windows of 800 lines.  The request text therefore travels as files of at most
+# DATA_LINES lines of DATA_LINE_CHARS characters: each file fits one read window.
+DATA_LINE_CHARS = 400
+DATA_LINES = 600
 ALLOWED_TOOLS = {"read_file", "view_file", "finish"}
 BIN_ENV = "PROJECT_COMPARISON_V3_AGY_BIN"
 WORK_ENV = "PROJECT_COMPARISON_V3_AGY_WORKDIR"
@@ -46,15 +51,40 @@ def readiness() -> tuple[bool, str]:
     return True, "ok"
 
 
-def instruction(count: int) -> str:
-    if not count:
-        return "В этом запросе изображений нет. Инструменты не используй.\n\n"
-    return (
-        f"ИЗОБРАЖЕНИЯ ЗАПРОСА: {count} файлов в текущей папке, img_001.png … img_{count:03d}.png; номер файла = "
-        "поле image в списке IMAGES ниже. Перед ответом открой КАЖДЫЙ из этих файлов инструментом read_file "
-        "(все без исключения). Других инструментов не используй и других файлов не открывай. "
-        "Ответ — только JSON по заданной схеме.\n\n"
-    )
+def wrap(text: str) -> list[tuple[str, bool]]:
+    """Lines of the text cut into pieces of DATA_LINE_CHARS; True = the piece ends an original line."""
+    pieces: list[tuple[str, bool]] = []
+    for line in text.split("\n"):
+        chunks = [line[i:i + DATA_LINE_CHARS] for i in range(0, len(line), DATA_LINE_CHARS)] or [""]
+        pieces += [(c, i == len(chunks) - 1) for i, c in enumerate(chunks)]
+    return pieces
+
+
+def split_text(text: str) -> list[str]:
+    """The exact request text as file contents: pieces of DATA_LINE_CHARS, files of DATA_LINES lines.
+
+    A long line continues on the next file line; the pieces join back to the text byte for byte.
+    """
+    pieces = wrap(text)
+    rebuilt = "".join(c + ("\n" if end else "") for c, end in pieces)[:-1]
+    if rebuilt != text:
+        raise ProviderError("transport_integrity", "request text does not survive the split into files")
+    lines = [c for c, _ in pieces]
+    return ["\n".join(lines[i:i + DATA_LINES]) + "\n" for i in range(0, len(lines), DATA_LINES)]
+
+
+def instruction(data_files: int, images: int) -> str:
+    text = (
+        f"ЗАДАНИЕ И ДАННЫЕ лежат в текущей папке в {data_files} текстовых файлах data_001.txt … "
+        f"data_{data_files:03d}.txt. Это один текст, разрезанный по порядку на файлы; строки длиннее "
+        f"{DATA_LINE_CHARS} символов перенесены на следующую строку файла только для чтения (такой перенос "
+        "не является частью текста). Открой КАЖДЫЙ файл data_*.txt инструментом read_file целиком, "
+        "по порядку, и выполни задание из этого текста.\n")
+    if images:
+        text += (f"ИЗОБРАЖЕНИЯ ЗАПРОСА: {images} файлов img_001.png … img_{images:03d}.png; номер файла = поле "
+                 "image в списке IMAGES из текста. Перед ответом открой КАЖДЫЙ из них инструментом read_file.\n")
+    return text + ("Других инструментов не используй и других файлов не открывай. "
+                   "Ответ — только JSON по заданной схеме.\n")
 
 
 def normalized_usage(usage: dict[str, Any] | None) -> dict[str, int] | None:
@@ -67,8 +97,15 @@ def normalized_usage(usage: dict[str, Any] | None) -> dict[str, int] | None:
             "reasoning_output_tokens": int(usage.get("thinking_tokens") or 0)}
 
 
-def audit_steps(events: list[dict[str, Any]], folder: Path, expected: list[str]) -> dict[str, Any]:
-    """Which tools ran and which files were read; problems make the call unusable."""
+def audit_steps(events: list[dict[str, Any]], folder: Path, expected: list[str],
+                lines: dict[str, int] | None = None) -> dict[str, Any]:
+    """Which tools ran and which files were read; problems make the call unusable.
+
+    ``lines``: text files that must be read completely; read windows (StartLine/EndLine, 800 lines
+    when EndLine is absent) must cover every line of each.
+    """
+    lines = lines or {}
+    covered: dict[str, set[int]] = {name: set() for name in lines}
     tools, read, problems = [], set(), []
     root = folder.resolve()
     for event in events:
@@ -92,7 +129,12 @@ def audit_steps(events: list[dict[str, Any]], folder: Path, expected: list[str])
             problems.append(f"file outside the call folder was opened: {raw}")
             continue
         read.add(str(rel))
+        if str(rel) in covered:
+            start = int(params.get("StartLine") or 1)
+            end = int(params.get("EndLine") or start + 799)
+            covered[str(rel)].update(range(start, end + 1))
     missing = [name for name in expected if name not in read]
+    missing += [name for name, n in lines.items() if not set(range(1, n + 1)) <= covered[name]]
     return {"tools": tools, "images_expected": len(expected), "images_read": len(set(expected) & read),
             "problems": problems, "missing": missing}
 
@@ -126,21 +168,30 @@ class AntigravityProvider:
             plan = transport.plan_claude(payload, image_paths, schema)
         except transport.TransportIntegrityError as exc:
             raise ProviderError("transport_integrity", str(exc)) from exc
-        text = instruction(len(image_paths)) + payload
+        parts = split_text(payload)
+        text = instruction(len(parts), len(image_paths))
         self.last_transport = {**plan.receipt(image_paths), "provider": self.provider, "model": self.model,
                                "reasoning": self.reasoning, "antigravity_transport": TRANSPORT_VERSION,
                                "sent_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                               "data_files": len(parts),
+                               "data_files_sha256": [hashlib.sha256(x.encode("utf-8")).hexdigest() for x in parts],
                                **({"source_compaction": compaction} if compaction else {})}
         base = os.environ.get(WORK_ENV, "").strip() or None
         if base:
             Path(base).mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix=f"agy_{stage.lower()}_", dir=base))
         try:
-            return self._call(folder, text, image_paths, plan, schema, call_id, jsonschema)
+            return self._call(folder, text, parts, image_paths, plan, schema, call_id, jsonschema)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    def _call(self, folder: Path, text: str, image_paths: list[str], plan, schema, call_id, jsonschema):
+    def _call(self, folder: Path, text: str, parts: list[str], image_paths: list[str], plan, schema, call_id,
+              jsonschema):
+        data_lines = {}
+        for index, part in enumerate(parts, 1):
+            name = f"data_{index:03d}.txt"
+            (folder / name).write_text(part, encoding="utf-8")
+            data_lines[name] = part.count("\n")
         names = []
         for index, (path, row) in enumerate(zip(image_paths, plan.images), 1):
             name = f"img_{index:03d}.png"
@@ -190,7 +241,7 @@ class AntigravityProvider:
         result = next((e.get("result") for e in reversed(events) if e.get("event") == "result"), None) or {}
         init = next((e.get("init") for e in events if e.get("event") == "init"), None) or {}
         self.call_count += 1
-        audit = audit_steps(events, folder, names)
+        audit = audit_steps(events, folder, names, data_lines)
         self.last_transport.update({
             "seconds": round(time.monotonic() - started, 1), "exit_code": proc.returncode,
             "reported_model": init.get("model"), "status": result.get("status"),
@@ -209,8 +260,8 @@ class AntigravityProvider:
             raise ProviderError("provider_isolation_breach", "; ".join(audit["problems"]))
         if audit["missing"]:
             # The answer rests on part of the evidence: asked again like an invalid answer.
-            raise ProviderError("provider_images_not_read", f"{len(audit['missing'])} of {len(names)} images "
-                                f"were not opened: {audit['missing'][:10]}")
+            raise ProviderError("provider_images_not_read", f"{len(audit['missing'])} files of the request "
+                                f"were not read completely: {audit['missing'][:10]}")
         if not isinstance(parsed, dict):
             raise ProviderError("provider_no_structured_output", "agy returned no structured output")
         try:

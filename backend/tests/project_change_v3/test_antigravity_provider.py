@@ -17,10 +17,11 @@ args = sys.argv[1:]
 model = args[args.index("--model") + 1]
 schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_text())
 message = json.loads(sys.stdin.readline())
-Path(os.environ["FAKE_AGY_LOG"]).write_text(json.dumps({{"args": args, "message": message, "cwd": os.getcwd()}}))
+data = "".join(p.read_text() for p in sorted(Path.cwd().glob("data_*.txt")))
+Path(os.environ["FAKE_AGY_LOG"]).write_text(json.dumps({{"args": args, "message": message, "data": data}}))
 mode = os.environ.get("FAKE_AGY_MODE", "ok")
 print(json.dumps({{"event": "init", "init": {{"model": model, "json_schema": schema}}}}))
-files = sorted(p.name for p in Path.cwd().glob("img_*.png"))
+files = sorted(p.name for p in Path.cwd().glob("data_*.txt")) + sorted(p.name for p in Path.cwd().glob("img_*.png"))
 if mode == "skip":
     files = files[:1]
 for name in files:
@@ -68,8 +69,8 @@ def test_images_travel_as_files_and_every_one_must_be_read(agy):
     assert call(provider, images) == {"value": "ok"}
     log = json.loads((agy / "log.json").read_text())
     text = log["message"]["message"]["content"]
-    assert log["message"]["event"] == "user" and text.startswith("ИЗОБРАЖЕНИЯ ЗАПРОСА: 2 файлов")
-    assert "ПРОМПТ" in text and "--sandbox" in log["args"]
+    assert log["message"]["event"] == "user" and "ИЗОБРАЖЕНИЯ ЗАПРОСА: 2 файлов" in text
+    assert "ПРОМПТ" not in text and log["data"].startswith("ПРОМПТ") and "--sandbox" in log["args"]
     receipt = provider.last_transport
     assert receipt["images_read"] == receipt["images_expected"] == 2
     assert receipt["usage"] == {"input_tokens": 150, "cached_input_tokens": 50, "output_tokens": 7,
@@ -105,3 +106,26 @@ def test_profiles_pick_the_antigravity_transport(monkeypatch):
         with contracts.use_profile(contracts.MODEL_PROFILES[key]):
             chosen = provider_mod.get_provider()
         assert isinstance(chosen, ap.AntigravityProvider) and chosen.model == model
+
+
+def test_long_request_text_travels_as_files_and_must_be_read_completely(agy, monkeypatch):
+    # agy режет сообщение длиннее ~190 КБ: текст идёт файлами, каждый файл обязан быть прочитан целиком.
+    text = "\n".join(f"строка {i} " + "я" * (i % 900) for i in range(3000))
+    parts = ap.split_text(text)
+    assert len(parts) > 1 and all(p.count("\n") <= ap.DATA_LINES for p in parts)
+    rebuilt = "".join(c + ("\n" if end else "") for c, end in ap.wrap(text))[:-1]
+    assert rebuilt == text
+    provider = ap.AntigravityProvider()
+    assert call(provider, []) == {"value": "ok"}
+    assert provider.last_transport["data_files"] == 1
+    folder = agy / "probe"
+    folder.mkdir()
+    events = [{"step_update": {"step_type": "tool", "state": "DONE", "tool_name": "read_file",
+                               "tool_info": {"parameters": {"Path": str(folder / "data_001.txt"), "StartLine": 1,
+                                                            "EndLine": 300}}}}]
+    audit = ap.audit_steps(events, folder, [], {"data_001.txt": 600})
+    assert audit["missing"] == ["data_001.txt"]  # прочитана половина файла
+    events.append({"step_update": {"step_type": "tool", "state": "DONE", "tool_name": "read_file",
+                                   "tool_info": {"parameters": {"Path": str(folder / "data_001.txt"),
+                                                                "StartLine": 301}}}})
+    assert ap.audit_steps(events, folder, [], {"data_001.txt": 600})["missing"] == []
