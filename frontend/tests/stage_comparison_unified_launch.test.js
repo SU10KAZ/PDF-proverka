@@ -34,7 +34,7 @@ function matchState({confidence = 'high', links = [], unmatched = false} = {}) {
 }
 
 describe('единая кнопка запуска сравнения', () => {
-  it('открывает выбор из трёх режимов', () => {
+  it('открывает выбор режимов, включая V2 — гибридный', () => {
     expect(html).toContain('@click="scOpenComparisonLaunchDialog(row)">Запустить сравнение</button>');
     expect(html).not.toContain('Сопоставить листы');
     expect(html).toContain('v-for="mode in scComparisonLaunchModes"');
@@ -43,7 +43,13 @@ describe('единая кнопка запуска сравнения', () => {
     expect(app).toContain("{code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'}");
     expect(html).not.toContain('<legend>Метод сравнения</legend>');
     expect(html).toContain('<span v-if="mode.note">{{ mode.note }}</span>');
-    expect(app).toContain("const aiMode = code === 'SUBJECTS' ? 'STANDARD' : code");
+    expect(app).toContain("{code: 'HYBRID', label: 'V2 — гибридный'");
+    expect(app).toContain("const SC_LAUNCH_COMPARISON_MODES = {SUBJECTS: 'subjects', HYBRID: 'hybrid'}");
+    expect(app).toContain("return {aiMode: comparisonMode === 'standard' ? code : 'STANDARD', comparisonMode}");
+    expect(app).toContain('const aiMode = scLaunchModeParams(code).aiMode');
+    // Гибрид виден, только если установка его разрешает (comparison_modes из /production/ai-modes).
+    expect(html).toContain('v-show="scComparisonLaunchModeVisible(mode.code)"');
+    expect(app).toContain('if (comparisonModes) scComparisonModesAvailable.value = comparisonModes');
     expect(html).not.toContain('Production-расхождения П ↔ РД');
     expect(html).not.toContain('Сравнение редакций: слева → справа');
     expect(html).not.toContain('Атомарные изменения: одна строка');
@@ -59,7 +65,7 @@ describe('единая кнопка запуска сравнения', () => {
       app.indexOf('async function scConfirmComparisonSheetMap()'),
     );
     expect(start).toContain('scProductionAiMode.value = selectedAiMode');
-    expect(start).toContain("const selectedComparisonMode = subjects ? 'subjects' : 'standard'");
+    expect(start).toContain('const {aiMode: selectedAiMode, comparisonMode: selectedComparisonMode} = scLaunchModeParams(mode)');
     expect(start).toContain('comparisonMode: selectedComparisonMode');
     expect(start).toContain('await scResumeComparisonLaunch');
     expect(resume).toContain('await scRunProductionComparison');

@@ -5822,6 +5822,16 @@
                     <span v-if="pcPipelineDetail.duration">· Длительность: {{ pcPipelineDetail.duration }}</span>
                 </div>
                 <p v-if="pcRunBanner && !pcRunBanner.cancellable" class="pc-comparison-pipeline__note" role="status">{{ pcRunBanner.text }}</p>
+                <p v-if="scProductionState?.provenance?.comparison_mode === 'hybrid'" class="pc-comparison-pipeline__note">
+                    Метод: V2 — гибридный (текст потоком, чертежи по карте, сверка остатков).
+                    <template v-if="scProductionState.provenance.hybrid_search">
+                        Запросов: текст {{ scProductionState.provenance.hybrid_search.requests?.text }},
+                        чертежи {{ scProductionState.provenance.hybrid_search.requests?.graphic }},
+                        сверка {{ scProductionState.provenance.hybrid_search.requests?.residual }}.
+                        Исправлено ссылок: {{ scProductionState.provenance.hybrid_search.repairs }}.
+                        Пробелов покрытия: {{ scProductionState.provenance.hybrid_search.gaps }}.
+                    </template>
+                </p>
                 <p v-if="scProductionState?.provenance?.comparison_mode === 'subjects'" class="pc-comparison-pipeline__note">
                     Метод: по инженерным предметам (экспериментальный).
                     <template v-if="scProductionState.provenance.subject_search">
@@ -8134,6 +8144,7 @@
                    data-sbm-prelink="launch-line">ⓘ {{ scBlockStore.prelinkLaunchLine() }}</p>
                 <div class="pause-modal__options">
                     <button v-for="mode in scComparisonLaunchModes" :key="mode.code"
+                            v-show="scComparisonLaunchModeVisible(mode.code)"
                             type="button" class="btn btn-secondary pause-modal__option"
                             :disabled="scComparisonLaunchBusy || !scComparisonLaunchModeAllowed(mode.code)"
                             @click="scStartComparisonLaunch(mode.code)">

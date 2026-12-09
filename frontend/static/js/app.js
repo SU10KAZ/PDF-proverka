@@ -13413,7 +13413,19 @@ const app = createApp({
             {code: 'FAST', label: 'Быстро'},
             {code: 'STANDARD', label: 'Стандартно'},
             {code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'},
+            {code: 'HYBRID', label: 'V2 — гибридный', note: 'Текст потоком, чертежи по карте, сверка остатков'},
         ];
+        // Кнопка запуска → режим ИИ и алгоритм сравнения. Алгоритмы кроме стандартного идут на «Стандартно».
+        const SC_LAUNCH_COMPARISON_MODES = {SUBJECTS: 'subjects', HYBRID: 'hybrid'};
+        // Алгоритмы, которые разрешает установка (/production/ai-modes → comparison_modes).
+        const scComparisonModesAvailable = ref(['standard', 'subjects']);
+        function scLaunchModeParams(code) {
+            const comparisonMode = SC_LAUNCH_COMPARISON_MODES[code] || 'standard';
+            return {aiMode: comparisonMode === 'standard' ? code : 'STANDARD', comparisonMode};
+        }
+        function scComparisonLaunchModeVisible(code) {
+            return scComparisonModesAvailable.value.includes(scLaunchModeParams(code).comparisonMode);
+        }
         const scComparisonLaunchDialogOpen = ref(false);
         const scComparisonLaunchBusy = ref(false);
         const scComparisonLaunchPending = ref(null);
@@ -17946,6 +17958,9 @@ const app = createApp({
             if (!scProductionAiMode.value && payload.default) {
                 scProductionAiMode.value = String(payload.default);
             }
+            const comparisonModes = payload.comparison_modes && Array.isArray(payload.comparison_modes.items)
+                ? payload.comparison_modes.items.map(item => String(item.code)) : null;
+            if (comparisonModes) scComparisonModesAvailable.value = comparisonModes;
             const models = payload.models && Array.isArray(payload.models.items) ? payload.models.items : [];
             scV3ModelOptions.value = models;
             if (!models.some(item => item.code === scV3Model.value)) {
@@ -19391,9 +19406,9 @@ const app = createApp({
             scBatchBusy.value = true;
             scBatchError.value = '';
             try {
-                const subjects = mode === 'SUBJECTS';
-                const body = {pairs, ai_mode: subjects ? 'STANDARD' : mode, parallelism: scV3Parallelism.value,
-                              comparison_mode: subjects ? 'subjects' : 'standard'};
+                const launch = scLaunchModeParams(mode);
+                const body = {pairs, ai_mode: launch.aiMode, parallelism: scV3Parallelism.value,
+                              comparison_mode: launch.comparisonMode};
                 if (scV3ModelOptions.value.length > 1 && scV3Model.value) body.model_profile = scV3Model.value;
                 const response = await fetch(scBatchUrl(), {
                     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
@@ -19434,10 +19449,11 @@ const app = createApp({
 
         function scComparisonLaunchModeAllowed(code) {
             const launchMode = scComparisonLaunchModes.find(mode => mode.code === code);
-            const aiMode = code === 'SUBJECTS' ? 'STANDARD' : code;
+            const aiMode = scLaunchModeParams(code).aiMode;
             return Boolean(
                 launchMode
                 && !launchMode.disabled
+                && scComparisonLaunchModeVisible(code)
                 && scProductionAiModeOptions.value.some(mode => mode.code === aiMode)
             );
         }
@@ -19550,9 +19566,7 @@ const app = createApp({
                 }
 
                 const inputMode = target ? 'DOCUMENT' : scProductionInputMode.value;
-                const subjects = mode === 'SUBJECTS';
-                const selectedAiMode = subjects ? 'STANDARD' : mode;
-                const selectedComparisonMode = subjects ? 'subjects' : 'standard';
+                const {aiMode: selectedAiMode, comparisonMode: selectedComparisonMode} = scLaunchModeParams(mode);
                 scProductionInputMode.value = inputMode;
                 scProductionAiMode.value = selectedAiMode;
                 scComparisonMode.value = selectedComparisonMode;
@@ -22603,7 +22617,7 @@ const app = createApp({
             scHumanReviewSavingId,
             scProductionError, scProductionSaveMessage, scProductionInputMode,
             scProductionAiMode, scProductionAiModeOptions, scProductionCancelling,
-            scComparisonLaunchModes, scComparisonLaunchDialogOpen,
+            scComparisonLaunchModes, scComparisonLaunchModeVisible, scComparisonLaunchDialogOpen,
             scComparisonLaunchBusy, scComparisonLaunchAwaitingSheetMap,
             scCancelProductionRun, scResumeProductionRun, scLoadProductionAiModes,
             scComparisonLaunchModeAllowed, scOpenComparisonLaunchDialog,
