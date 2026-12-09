@@ -333,8 +333,7 @@ def _live_entry(session_id: str, pair_id: str, objects: dict[str, str], *,
             "engine_version": str(provenance.get("engine_version") or ""),
             "engine_variant": str(provenance.get("engine_variant") or ""),
             "comparison_mode": provenance.get("comparison_mode", "standard"),
-            "comparison_mode_label": ("По инженерным предметам (эксперимент)"
-                                      if provenance.get("comparison_mode") == "subjects" else "Стандартный"),
+            "comparison_mode_label": _comparison_mode_label(provenance.get("comparison_mode")),
             "provider": str(provenance.get("provider") or "") or None,
             "model": str(provenance.get("model")),
             "model_display": provenance_model_display(provenance),
@@ -755,3 +754,8 @@ def progress_for_object(object_id: str, comparison_version: str | None = None) -
         with _progress_lock:
             _progress_cache[key] = (time.monotonic(), value)
         return value
+
+
+def _comparison_mode_label(mode: Any) -> str:
+    from backend.app.services.project_change_v3.comparison_mode import LABELS, STANDARD
+    return LABELS.get(str(mode or STANDARD), LABELS[STANDARD])

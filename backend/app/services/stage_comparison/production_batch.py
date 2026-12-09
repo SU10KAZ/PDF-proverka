@@ -199,7 +199,7 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
     from backend.app.services.project_change_v3.parallel_calls import ALLOWED_PARALLELISM
     if type(parallelism) is not int or parallelism not in ALLOWED_PARALLELISM:
         raise ValueError("parallelism must be 5, 10 or 20")
-    if comparison_mode not in ("standard", "subjects"):
+    if comparison_mode not in ("standard", "subjects", "hybrid"):
         raise ValueError("unknown comparison mode")
     if store.get_session(session_id) is None:
         raise KeyError("session_not_found")

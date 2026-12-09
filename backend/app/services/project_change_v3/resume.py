@@ -508,6 +508,14 @@ def resume_available(session_id: str, pair_id: str, run_id: str, *, _seen: froze
         return False
     directory = run_storage.run_dir(session_id, pair_id, run_id)
     state = _read(directory / "state.json") or {}
+    from . import hybrid_search
+    if hybrid_search.is_hybrid_state(state):
+        # V2 — гибридный: only a failed/paused run with accepted answers; no "gaps" mode.
+        try:
+            checkpoint, _ = hybrid_search.load_checkpoint(session_id, pair_id, run_id)
+            return bool(checkpoint.get('entries'))
+        except (ValueError, OSError):
+            return False
     if _is_completed(state):
         return ((directory / "project_change_v3_miner_results.json").is_file()
                 and any(completed_gaps(directory).values()))
@@ -538,6 +546,13 @@ def resume_options(session_id: str, pair_id: str, run_id: str) -> dict[str, Any]
     from .miner_plan import max_new_calls
     from . import run_storage
     state = _read(run_storage.run_dir(session_id, pair_id, run_id) / 'state.json') or {}
+    from . import hybrid_search
+    if hybrid_search.is_hybrid_state(state):
+        checkpoint, state = hybrid_search.load_checkpoint(session_id, pair_id, run_id)
+        return {'comparison_mode': 'hybrid', 'mode': 'hybrid_search', 'can_switch_model': False,
+                'model_profile': (state.get('provenance') or {}).get('model_profile'),
+                'saved_regions': len(checkpoint.get('entries') or []),
+                'planned_new_calls': None, 'max_new_miner_calls': None}
     from .subject_search import load_checkpoint, recoverable_search_state
     if recoverable_search_state(state):
         checkpoint, state = load_checkpoint(session_id, pair_id, run_id)

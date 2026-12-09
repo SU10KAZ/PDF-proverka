@@ -1,0 +1,212 @@
+"""Режим «V2 — гибридный» в движке V3. Синтетическая пара; ни одного внешнего вызова."""
+from copy import deepcopy
+import re
+
+import pytest
+
+from backend.app.services.project_change_v3 import comparison_mode, engine, run_storage
+from backend.app.services.project_change_v3 import hybrid_graphic_pass as hgp
+from backend.app.services.project_change_v3 import hybrid_residual_pass as hrp
+from backend.app.services.project_change_v3 import hybrid_search as hs
+from backend.app.services.project_change_v3 import hybrid_text_pass as htp
+from backend.app.services.project_change_v3.provider import FakeProvider, ProviderError, set_test_provider
+from backend.tests.project_change_v3 import generic_fixture as gf
+from backend.tests.project_change_v3.test_failure_states import env  # noqa: F401
+
+UNIT = re.compile(r"\[(OLD|NEW) p(\d+) (\S+) \|")
+
+
+class HybridFake(FakeProvider):
+    def complete(self, **request):
+        self.calls.append(deepcopy(request))
+        return self.handlers[request["stage"]](**request)
+
+
+def ref(side, page, block_id, fragment, role):
+    return {"side": side, "physical_page": page, "block_id": block_id,
+            "relevant_fragment": fragment, "evidence_role": role}
+
+
+def handlers(*, stop_graphic=False, stop_residual=False):
+    def text(**request):
+        assert request["prompt"] == htp.PROMPT
+        data = request["data"]
+        units = {(s, int(p), b) for s, p, b in UNIT.findall(data["old_portion"]["text"] + data["new_portion"]["text"])}
+        assert ("OLD", 1, "o1_text") in units and ("NEW", 1, "n1_table") in units
+        return {
+            "pair": gf.PAIR_ID, "portion_pair": data["portion_pair"],
+            "page_links": [{"old_pages": [1], "new_pages": [1], "relation": "SAME_SHEET", "reason": "Установка П1"},
+                           {"old_pages": [2], "new_pages": [2], "relation": "SAME_SHEET", "reason": "Шум"}],
+            "projectchanges": [{
+                "projectchange_id": "T-C1", "engineering_subject": "Приточная установка П1",
+                "scope": "Система П1", "locations": ["Лист 1"],
+                "change_summary": "Расход П1 увеличен с 1000 до 1200 м3/ч.",
+                "old_state": "1000 м3/ч", "new_state": "1200 м3/ч",
+                "changed_parameters": [{"name": "Расход", "old_value": "1000", "new_value": "1200",
+                                        "unit": "м3/ч", "location": "П1"}],
+                "evidence_items": [ref("OLD", 1, "o1_text", "1000 м3/ч", "OLD_STATE"),
+                                   ref("NEW", 1, "n1_table", "1200 м3/ч", "NEW_STATE")],
+                "confidence": 0.8, "why_one_event": "Один параметр одной установки",
+                "needs_image_confirmation": False}],
+            "unresolved_hints": [{
+                "hint_id": "T-H1", "kind": "UNRESOLVED_HINT", "engineering_subject": "Шум",
+                "suspected_change": "Возможно изменён уровень шума", "old_pages": [2], "new_pages": [2],
+                "evidence_items": [ref("OLD", 2, "o2_text", "45 дБА", "OLD_STATE")],
+                "missing_proof_or_conflict": "Нет доказательства NEW"}],
+            "coverage_notes": [],
+        }
+
+    def graphic(**request):
+        assert request["prompt"] == hgp.PROMPT and request["images"]
+        if stop_graphic:
+            raise ProviderError("TEST_STOP", "synthetic stopped run")
+        data = request["data"]
+        return {
+            "pair": gf.PAIR_ID, "group": data["group"],
+            "projectchanges": [{
+                "projectchange_id": "G-C1", "engineering_subject": "Схема установки П1",
+                "scope": "Схема П1", "locations": ["Лист 1"],
+                "change_summary": "На схеме П1 изменено обозначение.", "old_state": "старая схема",
+                "new_state": "новая схема", "changed_parameters": [],
+                # Пустой block_id — ссылка на картинку всей страницы; код привязывает её к единственному чертежу.
+                "evidence_items": [ref("OLD", 1, "o1_graphic", "схема П1", "OLD_STATE"),
+                                   ref("NEW", 1, "", "схема П1", "NEW_STATE")],
+                "confidence": 0.7, "why_one_event": "Одна схема"}],
+            "unresolved_hints": [],
+            "confirmations": [{"finding_id": "T-C1", "verdict": "CONFIRMED", "explanation": "Видно на схеме",
+                               "evidence_items": []}],
+            "coverage_notes": [],
+        }
+
+    def residual(**request):
+        assert request["prompt"] == hrp.PROMPT
+        if stop_residual:
+            raise ProviderError("TEST_STOP", "synthetic stopped run")
+        data = request["data"]
+        return {
+            "pair": gf.PAIR_ID, "group": data["group"], "projectchanges": [], "unresolved_hints": [],
+            "dispositions": [{"hint_id": h["hint_id"], "disposition": "UNRESOLVED", "result_ids": [],
+                              "explanation": "Не доказано"} for h in data["RESIDUAL_HINTS"]],
+            "coverage": [{"side": p["side"], "physical_page": p["physical_page"], "item": "Чертёж",
+                          "status": "UNCHANGED", "covered_by": []} for p in data["SWEEP_PAGES"]],
+            "coverage_notes": [],
+        }
+
+    return {**gf.fake_handlers(), "MAPPING": text, "MINING": graphic, "UNMATCHED_REVIEW": residual}
+
+
+@pytest.fixture(autouse=True)
+def _models(monkeypatch):
+    # Один режим на обеих дорожках: Codex (Sol 6.2) и Claude (Opus 5.5).
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55")
+
+
+def run(env, **kwargs):
+    kwargs.setdefault("comparison_mode", "hybrid")
+    return engine.run_v3_pipeline(session_id=env["session_id"], pair_id=gf.PAIR_ID, **kwargs)
+
+
+def artifact(env, state, name):
+    return run_storage.read(run_storage.run_dir(env["session_id"], gf.PAIR_ID, state["run_id"]) / (name + ".json"))
+
+
+@pytest.mark.parametrize("profile", ["sol62", "opus55"])
+def test_hybrid_mode_runs_three_passes_on_codex_and_claude_profiles(env, monkeypatch, profile):
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    fake = HybridFake(handlers=handlers())
+    set_test_provider(fake)
+    state = run(env, model_profile=profile)
+    assert state["reason_code"] == "v3_completed", state
+    prov = state["provenance"]
+    assert prov["comparison_mode"] == "hybrid"
+    assert prov["model_profile"] == profile
+    assert prov["hybrid_method_version"] == hs.VERSION
+    assert prov["mapper_plan"]["mode"] == "hybrid"
+    stages = [c["stage"] for c in fake.calls]
+    # Ни стандартного Mapper, ни Miner, ни отдельного разбора страниц без пары.
+    assert not any(c["prompt"] in (engine.MAPPER_PROMPT, engine.UNMATCHED_PROMPT) for c in fake.calls)
+    assert stages.count("MAPPING") == 1 and stages.count("MINING") == 1
+    assert stages.count("UNMATCHED_REVIEW") >= 1
+    ledger = artifact(env, state, hs.ARTIFACT)
+    assert {r["action"] for r in ledger["repairs"]} >= {"BOUND_TO_ONLY_DRAWING"}
+    result = artifact(env, state, "project_change_v3_result")
+    subjects = {c["engineering_subject"] for c in result["projectchanges"]}
+    assert {"Приточная установка П1", "Схема установки П1"} <= subjects
+    evidence = [e for c in result["projectchanges"] for e in c["evidence_items"]]
+    assert all(e["block_id"] for e in evidence)
+    assert any(e["side"] == "NEW" and e["block_id"] == "n1_graphic" for e in evidence)
+    supplemental = artifact(env, state, "project_change_v3_supplemental_results")
+    assert supplemental["enabled"] is False and supplemental["batches"] == []
+    assert state["pipeline_stages"]["UNMATCHED_REVIEW"]["status"] == "COMPLETED"
+    assert state["comparison_mode"] == "hybrid"
+    run_storage.validate(env["session_id"], gf.PAIR_ID, state["run_id"])
+
+
+def test_stopped_hybrid_run_resumes_without_repeating_accepted_answers(env, monkeypatch):
+    from backend.app.services.project_change_v3 import resume
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    set_test_provider(HybridFake(handlers=handlers(stop_graphic=True)))
+    stopped = run(env, model_profile="sol62")
+    assert stopped["status"] in {"FAILED", "PAUSED"}, stopped
+    assert resume.resume_available(env["session_id"], gf.PAIR_ID, stopped["run_id"])
+    options = resume.resume_options(env["session_id"], gf.PAIR_ID, stopped["run_id"])
+    assert options["comparison_mode"] == "hybrid" and options["can_switch_model"] is False
+    assert options["saved_regions"] == 1
+    fake = HybridFake(handlers=handlers())
+    set_test_provider(fake)
+    done = run(env, comparison_mode=None, resume_from_run_id=stopped["run_id"])
+    assert done["reason_code"] == "v3_completed", done
+    assert done["provenance"]["comparison_mode"] == "hybrid"
+    assert done["provenance"]["resumed_from"]["saved_answers"] == 1
+    assert [c["stage"] for c in fake.calls].count("MAPPING") == 0  # текстовый ответ взят из донора
+
+
+def test_resume_reuses_drawing_answers_from_the_run_folder_of_the_donor(env, monkeypatch):
+    # Досборка готовит источники в свою папку: пути к кропам другие, содержимое то же.
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    set_test_provider(HybridFake(handlers=handlers(stop_residual=True)))
+    stopped = run(env, model_profile="opus55")
+    assert stopped["status"] in {"FAILED", "PAUSED"}, stopped
+    fake = HybridFake(handlers=handlers())
+    set_test_provider(fake)
+    done = run(env, comparison_mode=None, resume_from_run_id=stopped["run_id"])
+    assert done["reason_code"] == "v3_completed", done
+    assert done["provenance"]["resumed_from"]["saved_answers"] == 2
+    assert {c["stage"] for c in fake.calls} & {"MAPPING", "MINING"} == set()
+
+
+def test_hybrid_resume_refuses_model_switch(env, monkeypatch):
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    set_test_provider(HybridFake(handlers=handlers(stop_graphic=True)))
+    stopped = run(env, model_profile="sol62")
+    set_test_provider(HybridFake(handlers=handlers()))
+    state = run(env, comparison_mode=None, resume_from_run_id=stopped["run_id"],
+                model_profile="opus55", resume_model_policy="remaining_stages")
+    assert state["reason_code"] == "resume_refused", state
+
+
+def test_disabled_hybrid_mode_is_refused_everywhere(monkeypatch):
+    from fastapi import HTTPException
+    from backend.app.api.routers import stage_comparison as api
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "1")
+    assert {"code": "hybrid", "label": "V2 — гибридный"} in api._comparison_mode_choices()
+    with comparison_mode.selected("hybrid"):
+        assert comparison_mode.provenance()["hybrid_method_version"] == hs.VERSION
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "0")
+    assert all(item["code"] != "hybrid" for item in api._comparison_mode_choices())
+    with pytest.raises(ValueError):
+        with comparison_mode.selected("hybrid"):
+            pass
+    with pytest.raises(HTTPException):
+        api._require_comparison_mode_enabled("hybrid")
+    api._require_comparison_mode_enabled("subjects")
+
+
+def test_api_and_batch_accept_hybrid_mode():
+    from backend.app.api.routers.stage_comparison import ProductionBatchRequest, ProductionRunRequest
+    from backend.app.services.project_change_catalog.catalog import _comparison_mode_label
+    assert ProductionRunRequest(input_mode="DOCUMENT", comparison_mode="hybrid").comparison_mode == "hybrid"
+    batch = ProductionBatchRequest(pairs=[{"left_pdf": "x", "right_pdf": "y"}], comparison_mode="hybrid")
+    assert batch.comparison_mode == "hybrid"
+    assert _comparison_mode_label("hybrid") == "V2 — гибридный"
+    assert _comparison_mode_label(None) == "Стандартный"

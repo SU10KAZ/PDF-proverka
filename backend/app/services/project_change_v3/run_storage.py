@@ -18,6 +18,7 @@ ACTIVE = contextvars.ContextVar('v3_run_storage', default=None)
 TERMINAL = {'COMPLETED', 'FROZEN', 'COMPLETED_FROZEN'}
 PROVENANCE_FIELDS = (
     'comparison_mode', 'subject_method_version', 'subject_contract_sha256', 'subject_search',
+    'hybrid_method_version', 'hybrid_search',
     'engine', 'engine_version', 'provider', 'model', 'reasoning', 'thinking',
     'model_handoff',
     'mapper_prompt_version', 'mapper_prompt_sha256', 'miner_prompt_version', 'miner_prompt_sha256',

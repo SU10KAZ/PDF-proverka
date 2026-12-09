@@ -184,7 +184,7 @@ class ProductionRunRequest(BaseModel):
     #: список задаёт установка (PROJECT_COMPARISON_V3_MODEL_CHOICES); без значения —
     #: модель установки по умолчанию.
     model_profile: str | None = Field(default=None, max_length=32)
-    comparison_mode: Literal["standard", "subjects"] | None = None
+    comparison_mode: Literal["standard", "subjects", "hybrid"] | None = None
     parallelism: Literal[5, 10, 20] = 5
     #: Досборка V3: использовать карту и принятые ответы упавшего прогона этой пары.
     #: Частичный Miner досчитывает только недостающие участки на той же модели;
@@ -862,6 +862,7 @@ async def run_production_comparison(
         not request.resume_from_run_id or not request.model_profile
     ):
         raise HTTPException(400, "Для смены модели досборки нужны исходный прогон и выбранная модель")
+    _require_comparison_mode_enabled(request.comparison_mode)
     if request.model_profile:
         from backend.app.services.project_change_v3.contracts import resolve_profile
         try:
@@ -911,7 +912,7 @@ class ProductionBatchRequest(BaseModel):
     pairs: list[ProductionBatchPair] = Field(min_length=1, max_length=100)
     ai_mode: Literal["FAST", "STANDARD", "DEEP"] | None = None
     model_profile: str | None = Field(default=None, max_length=32)
-    comparison_mode: Literal["standard", "subjects"] = "standard"
+    comparison_mode: Literal["standard", "subjects", "hybrid"] = "standard"
     parallelism: Literal[5, 10, 20] = 5
 
 
@@ -919,6 +920,7 @@ class ProductionBatchRequest(BaseModel):
 async def start_production_batch(session_id: str, request: ProductionBatchRequest, http_request: Request):
     """Поставить выбранные пары в очередь дорожки модели (Codex или Claude): по одной внутри дорожки."""
     from backend.app.services.stage_comparison import production_batch
+    _require_comparison_mode_enabled(request.comparison_mode)
     if request.model_profile:
         from backend.app.services.project_change_v3.contracts import resolve_profile
         try:
@@ -985,11 +987,25 @@ async def get_production_ai_modes():
         "controlled_v2_standard": production.ai_v2_settings.enabled(),
         # Модели ProjectChange V3, из которых инженер выбирает перед запуском.
         "models": _v3_model_choices(),
-        "comparison_modes": {"default": "standard", "items": [
-            {"code": "standard", "label": "Стандартный"},
-            {"code": "subjects", "label": "По инженерным предметам — экспериментальный"},
-        ]},
+        "comparison_modes": {"default": "standard", "items": _comparison_mode_choices()},
     }
+
+
+def _comparison_mode_choices() -> list[dict[str, str]]:
+    from backend.app.services.project_change_v3 import hybrid_search
+    items = [
+        {"code": "standard", "label": "Стандартный"},
+        {"code": "subjects", "label": "По инженерным предметам — экспериментальный"},
+    ]
+    if hybrid_search.enabled():
+        items.append({"code": "hybrid", "label": "V2 — гибридный"})
+    return items
+
+
+def _require_comparison_mode_enabled(mode: str | None) -> None:
+    from backend.app.services.project_change_v3 import hybrid_search
+    if mode == "hybrid" and not hybrid_search.enabled():
+        raise HTTPException(400, "Режим «V2 — гибридный» выключен на этой установке")
 
 
 def _v3_model_choices() -> dict[str, Any]:

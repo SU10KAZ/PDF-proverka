@@ -2,7 +2,7 @@
 
 One call gives two things: page correspondences of the pair (the map for the graphic pass)
 and change cards in the compact Miner format (evidence = side + physical_page + block_id).
-Research stage: run by the experiment stand, not wired into the production engine yet.
+Used by the engine in mode «V2 — гибридный» (hybrid_search.py) and by the experiment stand.
 """
 from __future__ import annotations
 
@@ -49,12 +49,14 @@ class Job:
         return f"O{self.old.index}N{self.new.index}"
 
     def data(self) -> dict[str, Any]:
+        # The OLD portion goes first: requests sharing it share the longest possible prefix,
+        # so the provider can serve the repeated OLD text from its prompt cache.
         return {
-            "pair": self.pair_id, "portion_pair": self.portion_pair,
             "old_portion": {"index": self.old.index, "of": self.old_total, "pages": self.old.page_numbers,
                             "text": self.old.render()},
             "new_portion": {"index": self.new.index, "of": self.new_total, "pages": self.new.page_numbers,
                             "text": self.new.render()},
+            "pair": self.pair_id, "portion_pair": self.portion_pair,
         }
 
 

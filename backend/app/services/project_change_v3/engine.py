@@ -958,6 +958,21 @@ def _run_admitted(
     from .contracts import MODEL_PROFILES, active_profile
     from . import comparison_mode, subject_search, run_storage
     subjects_mode = comparison_mode.current() == comparison_mode.SUBJECTS
+    hybrid_mode = comparison_mode.current() == comparison_mode.HYBRID
+    hybrid_checkpoint = None
+    hybrid_result = None
+    if resume_from_run_id and hybrid_mode:
+        # V2 — гибридный: the donor's accepted answers are reused request by request (same model);
+        # everything after the search is computed again.
+        from . import hybrid_search
+        if resume_model_policy != "same_model":
+            raise fail("resume_refused", "V2 — гибридный: досборка возможна только той же моделью")
+        try:
+            hybrid_checkpoint, prior = hybrid_search.load_checkpoint(session_id, pair_id, resume_from_run_id)
+        except (ValueError, OSError) as exc:
+            raise fail("resume_refused", f"V2 — гибридный: досборка невозможна: {exc}", exc) from exc
+        provenance["resumed_from"] = {"run_id": resume_from_run_id, "mode": "hybrid_search",
+                                      "saved_answers": len(hybrid_checkpoint.get("entries") or [])}
     subject_checkpoint = None
     subject_donor_profile = None
     subject_ledger = None
@@ -990,7 +1005,7 @@ def _run_admitted(
                     provenance['engine_variant'] = prior_provenance['engine_variant']
             except Exception as exc:
                 raise fail('resume_refused', f'Не удалось восстановить поиск по предметам: {exc}', exc) from exc
-    if resume_from_run_id and subject_checkpoint is None:
+    if resume_from_run_id and subject_checkpoint is None and not hybrid_mode:
         try:
             donor = resume_mod.load_donor(session_id, pair_id, resume_from_run_id)
             resume_mod.check_compatible(donor, provenance=provenance, manifest=prepared["manifest"],
@@ -1057,8 +1072,8 @@ def _run_admitted(
     # Plan both providers before any call. Codex injected-history chunks still
     # share one context: large inputs need separate Mapper calls too.
     mapper_portions: list[mapper_portions_mod.MapperPortion] = []
-    if donor is not None or subjects_mode:
-        pass  # the donor's map is reused: its envelope was planned by the donor run
+    if donor is not None or subjects_mode or hybrid_mode:
+        pass  # the donor's map is reused / the mode plans its own requests
     else:
         single_error = mapper_portions_mod_single_envelope_error(pair_id, structure)
         if single_error:
@@ -1169,6 +1184,47 @@ def _run_admitted(
         except Exception as exc:
             raise fail('v3_cancelled' if cancelled() else 'subject_search_failed',
                        CANCELLED_RU if cancelled() else f'Поиск по предметам остановлен: {exc}', exc) from exc
+    elif hybrid_mode:
+        from . import hybrid_search
+        progress("V2 — гибридный: подготовка текстового потока", "MAPPING")
+
+        def hybrid_outcome(request, outcome):
+            nonlocal calls
+            if outcome.receipt:
+                transport_calls.append({"stage": request["stage"], "call_id": request["call_id"], **outcome.receipt})
+            if not using_test_provider and (outcome.error is None or outcome.receipt):
+                calls += 1
+            provenance.update(receipts())
+
+        def hybrid_save(name, value):
+            _save_artifact(session_id, pair_id, name, value)
+            if name == hybrid_search.CHECKPOINT:
+                provenance["hybrid_checkpoint_sha256"] = hybrid_search.digest(value)
+                provenance["hybrid_accepted_requests"] = len(value["entries"])
+
+        try:
+            hybrid_result = hybrid_search.HybridSearch(
+                pair_id=pair_id, run_id=run_id, structure=structure, work_dir=work_dir,
+                source_manifest=prepared["manifest"], profile=active_profile(), provider=provider,
+                on_outcome=hybrid_outcome, workers=mapper_workers, save=hybrid_save, progress=progress,
+                cancelled=cancelled, donor_checkpoint=hybrid_checkpoint).run()
+        except parallel_calls.CapacityPause as exc:
+            raise fail("v3_capacity_paused", str(exc)) from exc
+        except hybrid_search.HybridError as exc:
+            raise fail("v3_cancelled" if cancelled() else exc.reason,
+                       CANCELLED_RU if cancelled() else str(exc), exc) from exc
+        except ProviderError as exc:
+            raise provider_failure("V2 — гибридный", exc) from exc
+        except _V3Failure:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise fail("v3_cancelled" if cancelled() else "hybrid_search_failed",
+                       CANCELLED_RU if cancelled() else f"V2 — гибридный: поиск остановлен ({type(exc).__name__}: {exc})",
+                       exc) from exc
+        semantic_map = hybrid_result.semantic_map
+        provenance["hybrid_search"] = hybrid_result.ledger["summary"]
+        provenance["mapper_plan"] = {"mode": "hybrid", "coverage_contract": "every_page_read_in_text_stream",
+                                     "complete": True, **hybrid_result.ledger["plan"].get("text", {})}
     elif not mapper_portions:
         progress("V3: семантическое сопоставление OLD↔NEW (Mapper)", "MAPPING")
         try:
@@ -1346,7 +1402,7 @@ def _run_admitted(
         except Exception as exc:  # noqa: BLE001 — no new calls until every saved answer is checked
             raise fail("resume_refused", f"V3: сохранённые участки Miner не прошли проверку: {exc}", exc) from exc
     reused_ids = {row["region_id"] for row in reused_rows}
-    if not reuse_complete_mining:
+    if not reuse_complete_mining and not hybrid_mode:
         progress("V3: проверка размера запросов поиска изменений", "MINING")
         from functools import lru_cache
         from .transport import PlanningImageCache
@@ -1842,7 +1898,20 @@ def _run_admitted(
                 f"V3: учет покрытия не сохранён после региона {region['region_id']}",
                 exc,
             ) from exc
-    if not reuse_complete_mining:
+    if hybrid_mode:
+        # V2 — гибридный: the three passes have already produced the cards; every page was read in
+        # the text stream, so pages without a link count as reviewed (not as an analysis gap).
+        mined_regions.extend(hybrid_result.answers)
+        all_changes.extend(hybrid_result.changes)
+        all_hints.extend(hybrid_result.hints)
+        analysed_region_ids[:] = [str(region["region_id"]) for region in regions]
+        reviewed_unmatched_pages.update([("OLD", int(p)) for p in semantic_map.get("unmatched_old") or []] +
+                                        [("NEW", int(p)) for p in semantic_map.get("unmatched_new") or []])
+        try:
+            coverage = persist_coverage()
+        except Exception as exc:  # noqa: BLE001
+            raise fail("coverage_persistence_failed", "V3: учет покрытия страниц не сохранён", exc) from exc
+    elif not reuse_complete_mining:
 
         def mining_progress() -> None:
             done = len(analysed_region_ids)
@@ -2004,7 +2073,8 @@ def _run_admitted(
     # accepted bilateral results remain publishable for review.
     supplemental_batches: list[dict[str, Any]] = []
     progress("Подготовка разбора страниц без пары", "UNMATCHED_REVIEW")
-    supplemental_enabled = os.environ.get(UNMATCHED_REVIEW_ENV, "1").strip() == "1"
+    # V2 — гибридный runs its own residual pass (graphic sweep and hint review) inside the search.
+    supplemental_enabled = os.environ.get(UNMATCHED_REVIEW_ENV, "1").strip() == "1" and not hybrid_mode
     # Every concurrent batch sees the same completed Miner subjects. Later
     # supplemental answers cannot change another batch's model-visible input.
     existing_subjects: list[dict[str, Any]] = []
@@ -2144,6 +2214,9 @@ def _run_admitted(
         unmatched_message = ("Разбор отключён." if not supplemental_enabled else
                              "Нет подходящих пакетов для разбора." if unmatched_pending else
                              "Нет страниц, требующих дополнительного разбора.")
+    if hybrid_mode:
+        unmatched_status = "COMPLETED"
+        unmatched_message = "Сверка остатков выполнена режимом «V2 — гибридный»."
     progress("V3: поиск дублей (Dedupe)", "DEDUPE", pipeline_updates={
         "MINING": {"status": "REUSED" if reuse_complete_mining else "COMPLETED",
                    "processed": len(regions), "total": len(regions), "unit": "region"},
@@ -2617,6 +2690,9 @@ def _run_admitted(
     if subjects_mode:
         summary['comparison_mode'] = 'subjects'
         summary['subject_search'] = provenance.get('subject_search')
+    if hybrid_mode:
+        summary['comparison_mode'] = 'hybrid'
+        summary['hybrid_search'] = provenance.get('hybrid_search')
     if source_checks is not None:
         summary["source_check_findings"] = source_checks["summary"]["findings_total"]
     if verification_application is not None:
