@@ -510,31 +510,84 @@ class HybridSearch:
 
         result: list[hrp.Group] = []
 
-        def add(group):
+        packs_of: set[int] = set()  # positions of packs made by the fallback; only those are joined
+
+        def merged(groups):
+            return self._residual_merge(groups, packs_of, fits, related)
+
+        def add(group, pack=False):
+            if pack:
+                packs_of.add(len(result))
             result.append(hrp.Group(self.pair_id, len(result) + 1, group.hints, group.changes, group.sweep))
 
         def related(pages):
             return [c for c in changes if hrp.card_pages(c) & pages]
 
+        def packed(items, make, too_big_gap):
+            """Greedy packs in page order: a pack grows while the whole request still fits one call.
+
+            One request per item (the former fallback) multiplied the drawings of every request and
+            let neighbouring requests open the same question twice; a pack sees its neighbours.
+            """
+            packs, current = [], []
+            for item in items:
+                if current and fits(make(current + [item])):
+                    current.append(item)
+                    continue
+                if current:
+                    packs.append(make(current))
+                if fits(make([item])):
+                    current = [item]
+                else:
+                    current = []
+                    self.ledger["gaps"].append(too_big_gap(item))
+            if current:
+                packs.append(make(current))
+            return packs
+
+        def first_page(keys):
+            ordered = sorted(keys, key=lambda k: (k[0] != "OLD", k[1]))
+            return ordered[0] if ordered else ("NEW", 0)
+
         for group in planned:
             if fits(group):
                 add(group)
                 continue
-            loose = list(group.hints)
             if group.sweep:
-                bare = hrp.Group(self.pair_id, 0, [], related(set(group.sweep)), group.sweep)
-                if fits(bare):
-                    add(bare)
-                else:
-                    self.ledger["gaps"].append({"kind": "SWEEP_NOT_FITTING",
-                                                "pages": [list(k) for k in group.sweep]})
-            for hint in loose:
-                one = hrp.Group(self.pair_id, 0, [hint], related(hrp.hint_pages(hint)))
-                if fits(one):
-                    add(one)
-                else:
-                    self.ledger["gaps"].append({"kind": "HINT_NOT_FITTING", "hint_id": hint["hint_id"]})
-        return result
+                for pack in packed(sorted(group.sweep, key=lambda k: (k[0] != "OLD", k[1])),
+                                   lambda pages: hrp.Group(self.pair_id, 0, [], related(set(pages)), list(pages)),
+                                   lambda key: {"kind": "SWEEP_NOT_FITTING", "pages": [list(key)]}):
+                    add(pack, pack=True)
+            hints = sorted(group.hints, key=lambda h: first_page(hrp.hint_pages(h)))
+            for pack in packed(hints,
+                               lambda hs: hrp.Group(self.pair_id, 0, list(hs),
+                                                    related(set().union(*(hrp.hint_pages(h) for h in hs)))),
+                               lambda hint: {"kind": "HINT_NOT_FITTING", "hint_id": hint["hint_id"]}):
+                add(pack, pack=True)
+        return merged(result)
+
+    def _residual_merge(self, groups: list[hrp.Group], packs: set[int], fits, related) -> list[hrp.Group]:
+        """Second pass: neighbouring fallback packs are joined while the joined request still fits one call.
+
+        Groups that fitted as planned are never touched, so a provider with a large window (Claude)
+        asks exactly the requests it asked before the packing existed.
+        """
+        out: list[hrp.Group] = []
+        last_is_pack = False
+        for i, g in enumerate(groups):
+            is_pack = i in packs
+            if out and is_pack and last_is_pack:
+                prev = out[-1]
+                hints = [*prev.hints, *g.hints]
+                sweep = sorted({*prev.sweep, *g.sweep})
+                pages = set(sweep).union(*(hrp.hint_pages(h) for h in hints))
+                joined = hrp.Group(self.pair_id, 0, hints, related(pages), sweep)
+                if fits(joined):
+                    out[-1] = joined
+                    continue
+            out.append(g)
+            last_is_pack = is_pack
+        return [hrp.Group(self.pair_id, i, g.hints, g.changes, g.sweep) for i, g in enumerate(out, 1)]
 
     def residual_pass(self, text_answers, graphic_answers, verdicts) -> tuple[list[hrp.Group], list[dict[str, Any]]]:
         hints, changes = [], []

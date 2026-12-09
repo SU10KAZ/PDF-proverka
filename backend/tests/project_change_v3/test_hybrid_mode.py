@@ -210,3 +210,37 @@ def test_api_and_batch_accept_hybrid_mode():
     assert batch.comparison_mode == "hybrid"
     assert _comparison_mode_label("hybrid") == "V2 — гибридный"
     assert _comparison_mode_label(None) == "Стандартный"
+
+
+def test_residual_fallback_packs_hints_instead_of_one_request_each(env, monkeypatch):
+    # Окно вызова, в которое сверка целиком не помещается (как у Codex на больших группах):
+    # не больше двух подсказок и одной страницы полноты в запросе.
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    measure = hs.HybridSearch.measure
+
+    def small_window(self, prompt, data, schema, images):
+        result = measure(self, prompt, data, schema, images)
+        if prompt == hrp.PROMPT:
+            result = {**result, "fits": len(data["RESIDUAL_HINTS"]) <= 2 and len(data["SWEEP_PAGES"]) <= 1}
+        return result
+
+    monkeypatch.setattr(hs.HybridSearch, "measure", small_window)
+    base = handlers()
+
+    def text(**request):
+        answer = base["MAPPING"](**request)
+        hint = answer["unresolved_hints"][0]
+        answer["unresolved_hints"] = [{**hint, "hint_id": f"T-H{i}"} for i in range(1, 6)]
+        return answer
+
+    fake = HybridFake(handlers={**base, "MAPPING": text})
+    set_test_provider(fake)
+    state = run(env, model_profile="sol62")
+    assert state["reason_code"] == "v3_completed", state
+    ledger = artifact(env, state, hs.ARTIFACT)
+    groups = ledger["plan"]["residual"]["groups"]
+    hints = [h for g in groups for h in g["hints"]]
+    assert sorted(hints) == [f"T-H{i}" for i in range(1, 6)]  # каждая подсказка ровно в одном запросе
+    assert all(len(g["hints"]) <= 2 and len(g["sweep"]) <= 1 for g in groups)
+    assert len([g for g in groups if g["hints"]]) == 3  # 5 подсказок пакетами по 2, а не 5 запросов
+    assert not [g for g in ledger["gaps"] if g["kind"] in ("HINT_NOT_FITTING", "SWEEP_NOT_FITTING")]
