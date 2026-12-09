@@ -190,7 +190,7 @@ def run(args) -> None:
                       context={"repo": repo, "engine_version": contracts.ENGINE_VERSION, "profile": args.profile,
                                "routes": routes, "mixed": bool(routes),
                                "model_requested": profile.model, "reasoning": contracts.REASONING,
-                               "parallelism": args.parallelism, "set": args.name, "env_file": str(args.env_file),
+                               "parallelism": args.parallelism, "comparison_mode": args.comparison_mode, "set": args.name, "env_file": str(args.env_file),
                                "env": {k: v for k, v in sorted(env.items())}}).start(reason="e2e_run")
     t_run = time.monotonic()
     journal.event("run_start", label=args.label)
@@ -217,7 +217,8 @@ def run(args) -> None:
     state, crash = {}, None
     try:
         state = run_production_comparison(built["session_id"], PAIR_ID, input_mode="DOCUMENT",
-                                          model_profile=args.profile, parallelism=args.parallelism)
+                                          model_profile=args.profile, parallelism=args.parallelism,
+                                          comparison_mode=args.comparison_mode)
     except BaseException as exc:  # noqa: BLE001 — сбой прогона остаётся видимым результатом ячейки
         crash = f"{type(exc).__name__}: {exc}"[:1500]
         state = {"status": "HARNESS_CRASH", "reason_code": type(exc).__name__, "message": crash}
@@ -245,6 +246,7 @@ def main() -> None:
     r.add_argument("--label", required=True)
     r.add_argument("--profile", required=True)
     r.add_argument("--parallelism", type=int, default=10)
+    r.add_argument("--comparison-mode", default="standard", choices=["standard", "subjects", "hybrid"])
     r.add_argument("--env-file", required=True)
     r.add_argument("--routes", default="", help="смешанная конфигурация: СТАДИЯ=профиль через запятую, например "
                                                  "SOURCE_VERIFICATION=sol62,CONSOLIDATE=opus55")

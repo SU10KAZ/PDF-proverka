@@ -49,6 +49,8 @@ TEXT_BUDGET_ENV = "PROJECT_COMPARISON_V3_HYBRID_TEXT_PORTION_TOKENS"
 GRAPHIC_CAP_ENV = "PROJECT_COMPARISON_V3_HYBRID_GRAPHIC_CAP_TOKENS"
 MAX_TEXT_REQUESTS_ENV = "PROJECT_COMPARISON_V3_HYBRID_MAX_TEXT_REQUESTS"
 MAX_ATTEMPTS = 2
+# Answers asked again once: invalid by schema, or given without opening every image (Antigravity).
+RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read"}
 CLOSING = ("MERGED_INTO_CHANGE", "COVERED_BY_EXISTING")
 CARD_KEYS = ("projectchange_id", "engineering_subject", "scope", "locations", "change_summary", "old_state",
              "new_state", "changed_parameters", "evidence_items", "confidence", "why_one_event")
@@ -310,7 +312,7 @@ class HybridSearch:
                    "estimated_input_tokens": measured["estimated_input_tokens"],
                    "transport_receipt": outcome.receipt or None}
             error = outcome.error
-            if error is not None and not (isinstance(error, ProviderError) and error.code == "schema_invalid"):
+            if error is not None and not (isinstance(error, ProviderError) and error.code in RETRYABLE_CODES):
                 self.attempts.append({**row, "accepted": False, "error": f"{type(error).__name__}: {error}"})
                 self.persist()
                 raise error

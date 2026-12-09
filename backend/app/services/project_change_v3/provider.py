@@ -425,6 +425,9 @@ def get_provider():
     # One profile per run (contracts.use_profile); no automatic fallback between models.
     from .contracts import active_profile
     profile = active_profile()
+    if profile.provider == "antigravity_cli_subscription":
+        from .antigravity_provider import AntigravityProvider
+        return AntigravityProvider(model=profile.model)
     if profile.selection == "codex":
         return CodexProvider(model=profile.model)
     return ClaudeOpusProvider(model=profile.model, binary=claude_binary_for(profile))

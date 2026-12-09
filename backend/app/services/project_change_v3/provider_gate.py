@@ -28,6 +28,9 @@ def _gateway_runtime() -> tuple[bool, str]:
         from .provider import claude_binary_for
 
         profile = active_profile()
+        if profile.provider == "antigravity_cli_subscription":
+            from .antigravity_provider import readiness
+            return readiness()
         report = (gateway.validate_runtime(require_vision=True, deep=False, require_json_events=True)
                   if profile.selection == "codex"
                   else gateway.validate_claude_runtime(reasoning_level=REASONING,

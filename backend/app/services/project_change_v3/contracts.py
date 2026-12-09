@@ -161,6 +161,17 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
     # Not in the production menu (PROJECT_COMPARISON_V3_MODEL_CHOICES decides what a run may pick).
     "haiku55": ModelProfile("haiku55", "Haiku 5.5 (claude-haiku-5-5)", "claude", "claude_code_cli_subscription",
                             "claude-haiku-5-5", "ProjectChange V3 / Haiku 5.5"),
+    # Antigravity stand of 09.12.2026 (antigravity_provider.py): Gemini 4 through ``agy -p`` of a Google AI
+    # subscription, the highest effort of each model.  Requests are planned with the Claude limits
+    # (selection "claude"); the provider field picks the transport.  Not in the production menu.
+    "agy_neon": ModelProfile("agy_neon", "Gemini 4 Neon XHigh (Antigravity)", "claude",
+                             "antigravity_cli_subscription", "gemini-4-neon-xhigh", "ProjectChange V3 / Gemini 4 Neon"),
+    "agy_carbon": ModelProfile("agy_carbon", "Gemini 4 Carbon High (Antigravity)", "claude",
+                               "antigravity_cli_subscription", "gemini-4-carbon-high",
+                               "ProjectChange V3 / Gemini 4 Carbon"),
+    "agy_hydrogen": ModelProfile("agy_hydrogen", "Gemini 4 Hydrogen XHigh (Antigravity)", "claude",
+                                 "antigravity_cli_subscription", "gemini-4-hydrogen-xhigh",
+                                 "ProjectChange V3 / Gemini 4 Hydrogen"),
     # The pre-3.9 Claude default; kept so PROVIDER=claude behaves exactly as before.
     "opus5": ModelProfile("opus5", "Opus 5 (claude-opus-5)", "claude", "claude_code_cli_subscription",
                           "claude-opus-5", "ProjectChange V3 / Opus"),
