@@ -6,7 +6,7 @@ has no closer link). Neighbouring NEW pages are packed into one call while the r
 The model sees full pages, crops of graphic blocks and legibility tiles; the PDF text layer and
 the text blocks are not sent (the text pass compared them). Text-pass findings of the group pages
 go along: not to be repeated, and those resting on a drawing description are confirmed here.
-Research stage: run by the experiment stand, not wired into the production engine yet.
+Used by the engine in mode «V2 — гибридный» (hybrid_search.py) and by the experiment stand.
 """
 from __future__ import annotations
 

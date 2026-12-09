@@ -6,7 +6,7 @@ with the card that covers it (``coverage``). An item listed by the graphic pass 
 an «OLD list / NEW list» — never paired — is caught here instead of being lost. Hints whose pages
 lie outside every graphic group are grouped by page (union-find) and only reconciled.
 Every hint and every coverage item is checked by code (``check_answer``).
-Research stage: run by the experiment stand, not wired into the production engine yet.
+Used by the engine in mode «V2 — гибридный» (hybrid_search.py) and by the experiment stand.
 """
 from __future__ import annotations
 
