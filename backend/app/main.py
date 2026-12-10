@@ -36,7 +36,7 @@ import asyncio
 import uvicorn
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.staticfiles import StaticFiles
+from backend.app.core.static_cache import VersionedStaticFiles, static_tree_version
 from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
@@ -525,7 +525,8 @@ _frontend_static_dir = _frontend_dir / "static"
 _static_mount_dir = _frontend_static_dir if _frontend_static_dir.exists() else None
 
 if _static_mount_dir is not None:
-    app.mount("/static", StaticFiles(directory=str(_static_mount_dir)), name="static")
+    # ?v= → кэш браузера на год (backend/app/core/static_cache.py)
+    app.mount("/static", VersionedStaticFiles(directory=str(_static_mount_dir)), name="static")
 
 _html_dir = _frontend_dir
 
@@ -625,6 +626,11 @@ async def serve_spa(request: Request):
         if p and p.exists()
     ]
     js_ver = max(js_mtimes) if js_mtimes else 0
+    # Статика кэшируется по ?v= навсегда, поэтому метка обязана меняться при
+    # правке ЛЮБОГО файла статики, а не только перечисленных выше.
+    tree_ver = static_tree_version(_static_mount_dir)
+    css_ver = max(css_ver, tree_ver)
+    js_ver = max(js_ver, tree_ver)
     html = index_path.read_text(encoding="utf-8")
     html = html.replace("{{css_version}}", str(css_ver)).replace("{{js_version}}", str(js_ver))
     html = html.replace("{{portal_caps}}", _caps_json(portal_caps_for(request)))
@@ -647,8 +653,7 @@ def _static_page(name: str, js_name: str | None = None) -> HTMLResponse:
         return HTMLResponse(f"<!doctype html><meta charset=utf-8><p>Страница {name} не найдена.</p>", status_code=404)
     html = page.read_text(encoding="utf-8")
     if js_name and _static_mount_dir is not None:
-        js = _static_mount_dir / "js" / js_name
-        html = html.replace("{{js_version}}", str(int(js.stat().st_mtime)) if js.exists() else "0")
+        html = html.replace("{{js_version}}", str(static_tree_version(_static_mount_dir)))
     return HTMLResponse(html, headers={"Cache-Control": "no-cache, must-revalidate"})
 
 
