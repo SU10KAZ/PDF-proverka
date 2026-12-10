@@ -189,7 +189,7 @@ def test_disabled_hybrid_mode_is_refused_everywhere(monkeypatch):
     from fastapi import HTTPException
     from backend.app.api.routers import stage_comparison as api
     monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "1")
-    assert {"code": "hybrid", "label": "V2 — гибридный"} in api._comparison_mode_choices()
+    assert {"code": "hybrid", "label": "V2 — гибридный", "lanes": ["claude"]} in api._comparison_mode_choices()
     with comparison_mode.selected("hybrid"):
         assert comparison_mode.provenance()["hybrid_method_version"] == hs.VERSION
     monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "0")
@@ -200,6 +200,27 @@ def test_disabled_hybrid_mode_is_refused_everywhere(monkeypatch):
     with pytest.raises(HTTPException):
         api._require_comparison_mode_enabled("hybrid")
     api._require_comparison_mode_enabled("subjects")
+
+
+def test_hybrid_mode_is_claude_only_by_default(monkeypatch):
+    from fastapi import HTTPException
+    from backend.app.api.routers import stage_comparison as api
+    from backend.app.services.stage_comparison import production_batch
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55")
+    monkeypatch.delenv("PROJECT_COMPARISON_V3_HYBRID_LANES", raising=False)
+    api._require_comparison_mode_enabled("hybrid", "opus55")
+    with pytest.raises(HTTPException) as refused:
+        api._require_comparison_mode_enabled("hybrid", "sol62")
+    assert refused.value.status_code == 400
+    api._require_comparison_mode_enabled("standard", "sol62")
+    with pytest.raises(ValueError, match="недоступен"):
+        production_batch.start("no-session", [{"left_pdf": "x", "right_pdf": "y"}], ai_mode="STANDARD",
+                               model_profile="sol62", comparison_mode="hybrid")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_LANES", "claude,codex")
+    assert hs.lanes() == ("claude", "codex")
+    api._require_comparison_mode_enabled("hybrid", "sol62")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "0")
+    assert hs.lanes() == ()
 
 
 def test_api_and_batch_accept_hybrid_mode():

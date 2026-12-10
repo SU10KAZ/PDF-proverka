@@ -13419,12 +13419,20 @@ const app = createApp({
         const SC_LAUNCH_COMPARISON_MODES = {SUBJECTS: 'subjects', HYBRID: 'hybrid'};
         // Алгоритмы, которые разрешает установка (/production/ai-modes → comparison_modes).
         const scComparisonModesAvailable = ref(['standard', 'subjects']);
+        // Для каких очередей моделей (codex/claude) установка разрешает алгоритм; нет записи — для всех.
+        const scComparisonModeLanes = ref({});
         function scLaunchModeParams(code) {
             const comparisonMode = SC_LAUNCH_COMPARISON_MODES[code] || 'standard';
             return {aiMode: comparisonMode === 'standard' ? code : 'STANDARD', comparisonMode};
         }
         function scComparisonLaunchModeVisible(code) {
-            return scComparisonModesAvailable.value.includes(scLaunchModeParams(code).comparisonMode);
+            const comparisonMode = scLaunchModeParams(code).comparisonMode;
+            if (!scComparisonModesAvailable.value.includes(comparisonMode)) return false;
+            const lanes = scComparisonModeLanes.value[comparisonMode];
+            if (!Array.isArray(lanes)) return true;
+            const options = scV3ModelOptions.value || [];
+            const model = options.find(item => item.code === scV3Model.value) || (options.length === 1 ? options[0] : null);
+            return Boolean(model && lanes.includes(model.lane));
         }
         const scComparisonLaunchDialogOpen = ref(false);
         const scComparisonLaunchBusy = ref(false);
@@ -17960,7 +17968,11 @@ const app = createApp({
             }
             const comparisonModes = payload.comparison_modes && Array.isArray(payload.comparison_modes.items)
                 ? payload.comparison_modes.items.map(item => String(item.code)) : null;
-            if (comparisonModes) scComparisonModesAvailable.value = comparisonModes;
+            if (comparisonModes) {
+                scComparisonModesAvailable.value = comparisonModes;
+                scComparisonModeLanes.value = Object.fromEntries(payload.comparison_modes.items
+                    .filter(item => Array.isArray(item.lanes)).map(item => [String(item.code), item.lanes.map(String)]));
+            }
             const models = payload.models && Array.isArray(payload.models.items) ? payload.models.items : [];
             scV3ModelOptions.value = models;
             if (!models.some(item => item.code === scV3Model.value)) {

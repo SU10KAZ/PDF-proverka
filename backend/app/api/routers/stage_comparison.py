@@ -862,7 +862,7 @@ async def run_production_comparison(
         not request.resume_from_run_id or not request.model_profile
     ):
         raise HTTPException(400, "Для смены модели досборки нужны исходный прогон и выбранная модель")
-    _require_comparison_mode_enabled(request.comparison_mode)
+    _require_comparison_mode_enabled(request.comparison_mode, request.model_profile)
     if request.model_profile:
         from backend.app.services.project_change_v3.contracts import resolve_profile
         try:
@@ -920,7 +920,7 @@ class ProductionBatchRequest(BaseModel):
 async def start_production_batch(session_id: str, request: ProductionBatchRequest, http_request: Request):
     """Поставить выбранные пары в очередь дорожки модели (Codex или Claude): по одной внутри дорожки."""
     from backend.app.services.stage_comparison import production_batch
-    _require_comparison_mode_enabled(request.comparison_mode)
+    _require_comparison_mode_enabled(request.comparison_mode, request.model_profile)
     if request.model_profile:
         from backend.app.services.project_change_v3.contracts import resolve_profile
         try:
@@ -997,15 +997,25 @@ def _comparison_mode_choices() -> list[dict[str, str]]:
         {"code": "standard", "label": "Стандартный"},
         {"code": "subjects", "label": "По инженерным предметам — экспериментальный"},
     ]
-    if hybrid_search.enabled():
-        items.append({"code": "hybrid", "label": "V2 — гибридный"})
+    if hybrid_search.lanes():
+        # lanes: очереди моделей (Codex/Claude), для которых портал показывает кнопку.
+        items.append({"code": "hybrid", "label": "V2 — гибридный", "lanes": list(hybrid_search.lanes())})
     return items
 
 
-def _require_comparison_mode_enabled(mode: str | None) -> None:
+def _require_comparison_mode_enabled(mode: str | None, model_profile: str | None = None) -> None:
     from backend.app.services.project_change_v3 import hybrid_search
-    if mode == "hybrid" and not hybrid_search.enabled():
+    from backend.app.services.project_change_v3.contracts import resolve_profile
+    if mode != "hybrid":
+        return
+    if not hybrid_search.lanes():
         raise HTTPException(400, "Режим «V2 — гибридный» выключен на этой установке")
+    try:
+        profile = resolve_profile(model_profile)
+    except ValueError:
+        return  # недоступную модель отклоняет следующая проверка
+    if not hybrid_search.allows(profile):
+        raise HTTPException(400, f"Режим «V2 — гибридный» недоступен для модели {profile.label}")
 
 
 def _v3_model_choices() -> dict[str, Any]:

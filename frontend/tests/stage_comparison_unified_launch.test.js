@@ -49,7 +49,10 @@ describe('единая кнопка запуска сравнения', () => {
     expect(app).toContain('const aiMode = scLaunchModeParams(code).aiMode');
     // Гибрид виден, только если установка его разрешает (comparison_modes из /production/ai-modes).
     expect(html).toContain('v-show="scComparisonLaunchModeVisible(mode.code)"');
-    expect(app).toContain('if (comparisonModes) scComparisonModesAvailable.value = comparisonModes');
+    expect(app).toContain('scComparisonModesAvailable.value = comparisonModes;');
+    // …и только для очередей моделей из comparison_modes.items[].lanes (гибрид — только Claude).
+    expect(app).toContain('const lanes = scComparisonModeLanes.value[comparisonMode];');
+    expect(app).toContain('return Boolean(model && lanes.includes(model.lane));');
     expect(html).not.toContain('Production-расхождения П ↔ РД');
     expect(html).not.toContain('Сравнение редакций: слева → справа');
     expect(html).not.toContain('Атомарные изменения: одна строка');

@@ -48,6 +48,10 @@ SWEEP_ENV = "PROJECT_COMPARISON_V3_HYBRID_SWEEP"
 TEXT_BUDGET_ENV = "PROJECT_COMPARISON_V3_HYBRID_TEXT_PORTION_TOKENS"
 GRAPHIC_CAP_ENV = "PROJECT_COMPARISON_V3_HYBRID_GRAPHIC_CAP_TOKENS"
 MAX_TEXT_REQUESTS_ENV = "PROJECT_COMPARISON_V3_HYBRID_MAX_TEXT_REQUESTS"
+# Model lanes the mode is offered for.  Blind markup of 10.12.2026 (ЭОМ, 19 units): Opus 17–18 against
+# Sol 6.2 14 with 56–59 hints in the area (standard A2t on Sol: 18) — Codex stays on the standard mode.
+LANES_ENV = "PROJECT_COMPARISON_V3_HYBRID_LANES"
+LANES = ("claude", "codex")
 MAX_ATTEMPTS = 2
 # Answers asked again once: invalid by schema, or given without opening every image (Antigravity).
 RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read"}
@@ -63,6 +67,17 @@ STAGE_TEXT, STAGE_GRAPHIC, STAGE_RESIDUAL = "MAPPING", "MINING", "UNMATCHED_REVI
 def enabled() -> bool:
     """The mode is offered unless the installation switched it off."""
     return os.environ.get(ENABLED_ENV, "1").strip() == "1"
+
+
+def lanes() -> tuple[str, ...]:
+    """Lanes (``ModelProfile.selection``) whose models may run the mode; Claude only by default."""
+    raw = os.environ.get(LANES_ENV, "claude")
+    picked = tuple(lane for lane in LANES if lane in {part.strip().lower() for part in raw.split(",")})
+    return picked if enabled() else ()
+
+
+def allows(profile) -> bool:
+    return profile.selection in lanes()
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:
