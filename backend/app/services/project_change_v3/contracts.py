@@ -137,6 +137,15 @@ class ModelProfile:
     def thinking(self) -> dict[str, str]:
         return {"type": "reasoning" if self.selection == "codex" else "adaptive", "effort": REASONING}
 
+    @property
+    def lane(self) -> str:
+        """The subscription the run spends: queue lane of the portal (``codex`` | ``claude`` | ``gemini``).
+
+        ``selection`` stays the planning family (Antigravity requests are planned with the Claude
+        limits); the lane is the subscription, so Gemini runs never wait behind Claude runs.
+        """
+        return "gemini" if self.provider == "antigravity_cli_subscription" else self.selection
+
 
 MODEL_PROFILES: dict[str, ModelProfile] = {
     # Current choices (19.11.2026): Astra 6.2, Sol 6.2, Opus 5.5, Sonnet 5.5.
@@ -163,7 +172,8 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
                             "claude-haiku-5-5", "ProjectChange V3 / Haiku 5.5"),
     # Antigravity stand of 09.12.2026 (antigravity_provider.py): Gemini 4 through ``agy -p`` of a Google AI
     # subscription, the highest effort of each model.  Requests are planned with the Claude limits
-    # (selection "claude"); the provider field picks the transport.  Not in the production menu.
+    # (selection "claude"); the provider field picks the transport and the queue lane ("gemini").
+    # 10.12.2026: agy_neon may be listed in the production menu (PROJECT_COMPARISON_V3_MODEL_CHOICES).
     "agy_neon": ModelProfile("agy_neon", "Gemini 4 Neon XHigh (Antigravity)", "claude",
                              "antigravity_cli_subscription", "gemini-4-neon-xhigh", "ProjectChange V3 / Gemini 4 Neon"),
     "agy_carbon": ModelProfile("agy_carbon", "Gemini 4 Carbon High (Antigravity)", "claude",

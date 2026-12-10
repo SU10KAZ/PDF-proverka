@@ -4,10 +4,10 @@
 из меню строки), выбирает режим и модель, и сервер по очереди выполняет для
 каждой пары прогон ``run_production_comparison`` (``DOCUMENT``).
 
-У сессии две независимые очереди — «дорожки» по семейству модели, то есть по
-подписке: Codex (Astra, Sol) и Claude (Opus, Sonnet). Подписки не делят
-мощности, поэтому дорожки идут параллельно; внутри дорожки пары — строго по
-одной. Дорожку определяет модель запуска.
+У сессии независимые очереди — «дорожки» по подписке модели: Codex (Astra,
+Sol), Claude (Opus, Sonnet) и Gemini (Neon через Antigravity). Подписки не
+делят мощности, поэтому дорожки идут параллельно; внутри дорожки пары — строго
+по одной. Дорожку определяет модель запуска (``ModelProfile.lane``).
 
 Пока дорожка занята, новые пары той же подписки дописываются в конец её
 очереди; режим, модель и параллельность у каждой пары свои. Анализ пары,
@@ -45,9 +45,9 @@ MAX_ITEMS = 100
 SETTINGS = ("ai_mode", "model_profile", "comparison_mode", "parallelism")
 #: Как часто очередь проверяет, освободилась ли подписка от отдельного анализа.
 WAIT_SECONDS = 15.0
-#: Дорожки очереди = семейства провайдеров ProjectChange V3 (``ModelProfile.selection``).
-LANES = ("codex", "claude")
-LANE_LABELS = {"codex": "Codex", "claude": "Claude"}
+#: Дорожки очереди = подписки моделей ProjectChange V3 (``ModelProfile.lane``).
+LANES = ("codex", "claude", "gemini")
+LANE_LABELS = {"codex": "Codex", "claude": "Claude", "gemini": "Gemini"}
 
 _lock = threading.RLock()
 _threads: dict[tuple[str, str], threading.Thread] = {}
@@ -65,7 +65,7 @@ def _now() -> str:
 def lane_for(model_profile: str | None) -> str:
     """Дорожка модели: разрешённый профиль установки или её модель по умолчанию."""
     from backend.app.services.project_change_v3.contracts import resolve_profile
-    return resolve_profile(model_profile).selection
+    return resolve_profile(model_profile).lane
 
 
 def _recorded_lane(batch: dict[str, Any]) -> str:
@@ -75,7 +75,7 @@ def _recorded_lane(batch: dict[str, Any]) -> str:
         return lane
     from backend.app.services.project_change_v3.contracts import DEFAULT_PROFILE_KEY, MODEL_PROFILES
     profile = MODEL_PROFILES.get(str(batch.get("model_profile") or "")) or MODEL_PROFILES[DEFAULT_PROFILE_KEY]
-    return profile.selection
+    return profile.lane
 
 
 def _check_lane(lane: str) -> str:

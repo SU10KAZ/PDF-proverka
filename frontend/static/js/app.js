@@ -13437,8 +13437,8 @@ const app = createApp({
         const scComparisonLaunchDialogOpen = ref(false);
         const scComparisonLaunchBusy = ref(false);
         const scComparisonLaunchPending = ref(null);
-        // Очереди анализа пар: галочки строк и состояние очередей сервера (две дорожки —
-        // подписки Codex и Claude — идут параллельно; scBatch — их список). Запуск пары
+        // Очереди анализа пар: галочки строк и состояние очередей сервера (дорожки —
+        // подписки Codex, Claude и Gemini — идут параллельно; scBatch — их список). Запуск пары
         // из строки тоже идёт через очередь; в занятую дорожку пары дописываются в конец.
         const SC_BATCH = window.StageComparisonBatch;
         const scBatchChecked = reactive({});
@@ -19381,6 +19381,10 @@ const app = createApp({
         }
 
         // Дорожка модели (Codex / Claude) уже ведёт очередь — пары встанут в её конец.
+        // Подпись очереди подписки: Codex / Claude / Gemini.
+        function scLaneLabel(lane) {
+            return SC_BATCH.laneLabel(lane || 'codex');
+        }
         function scV3ModelLaneBusy(option) {
             return Boolean(scComparisonLaunchBatch.value && option && scBatchBusyLanes.value.has(option.lane || 'codex'));
         }
@@ -22602,7 +22606,7 @@ const app = createApp({
             scCancelProductionRun, scResumeProductionRun, scLoadProductionAiModes,
             scComparisonLaunchModeAllowed, scOpenComparisonLaunchDialog,
             scBatch, scBatchBusy, scBatchError, scBatchRunning, scBatchSummaries, scBatchSelectableRows,
-            scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy,
+            scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy, scLaneLabel,
             scBatchSelectedRows, scBatchAllChecked, scBatchRowChecked, scToggleBatchRow, scToggleBatchAll,
             scBatchBadge, scOpenBatchLaunchDialog, scStopBatch, scComparisonLaunchBatch,
             scCatalogCanStart, scCatalogPairStatus, scStartCatalogPair,

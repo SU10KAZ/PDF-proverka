@@ -1,4 +1,4 @@
-"""Очереди анализа выбранных пар: по одной в дорожке, дорожки Codex и Claude параллельно;
+"""Очереди анализа выбранных пар: по одной в дорожке, дорожки Codex, Claude и Gemini параллельно;
 в идущую очередь пары дописываются в конец, отдельный анализ той же подписки очередь ждёт.
 
 Без моделей: прогон подменён."""
@@ -17,7 +17,7 @@ def env(tmp_path, monkeypatch):
     root = tmp_path / "comparison"
     root.mkdir()
     monkeypatch.setenv("COMPARISON_ROOT", str(root))
-    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "astra62,sol62,opus55,sonnet55")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "astra62,sol62,opus55,sonnet55,agy_neon")
     built = gf.build_comparison(tmp_path)
     from backend.app.services.stage_comparison import production_batch as B
     yield built, B
@@ -126,7 +126,7 @@ def test_endpoints_start_report_and_refuse_bad_input(tmp_path, monkeypatch):
     root = tmp_path / "comparison"
     root.mkdir()
     monkeypatch.setenv("COMPARISON_ROOT", str(root))
-    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "astra62,sol62,opus55,sonnet55")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "astra62,sol62,opus55,sonnet55,agy_neon")
     built = gf.build_comparison(tmp_path)
     started = threading.Event()
 
@@ -153,7 +153,8 @@ def test_endpoints_start_report_and_refuse_bad_input(tmp_path, monkeypatch):
     assert [b["lane"] for b in view["batches"]] == ["claude"]
     assert client.post(base + "/stop").json()["batch"]["status"] == "DONE"
     assert client.post(base + "/stop?lane=codex").status_code == 200
-    assert client.post(base + "/stop?lane=gemini").status_code == 422
+    assert client.post(base + "/stop?lane=gemini").status_code == 200
+    assert client.post(base + "/stop?lane=openai").status_code == 422
     assert client.get("/api/stage-comparison/sessions/..%2F/production/batch").status_code in (404, 405)
 
 
@@ -236,6 +237,32 @@ def test_codex_and_claude_queues_run_in_parallel_one_pair_at_a_time_each(env, mo
     assert _wait(B, sid, "claude")["status"] == "DONE"
     assert sorted(seen) == ["opus55", "sol62"]
     assert [b["lane"] for b in B.statuses(sid)] == ["codex", "claude"]
+
+
+def test_gemini_runs_in_its_own_lane_parallel_to_claude(env, monkeypatch):
+    """Neon планируется по лимитам Claude (selection), но подписка своя — и очередь своя."""
+    from backend.app.services.project_change_v3.contracts import MODEL_PROFILES
+    assert (MODEL_PROFILES["agy_neon"].selection, MODEL_PROFILES["agy_neon"].lane) == ("claude", "gemini")
+    assert MODEL_PROFILES["opus55"].lane == "claude" and MODEL_PROFILES["sol62"].lane == "codex"
+    built, B = env
+    _fake_pairs(B, monkeypatch)
+    sid = built["session_id"]
+    both_inside = threading.Barrier(2, timeout=5)
+    seen = []
+
+    def runner(session_id, pair_id, **kwargs):
+        seen.append((kwargs["model_profile"], kwargs["parallelism"]))
+        both_inside.wait()  # Claude и Gemini одновременно внутри прогона
+        return {"status": "COMPLETED"}
+
+    claude = B.start(sid, _pairs(built), ai_mode=None, model_profile="opus55", runner=runner)
+    gemini = B.start(sid, _other(built), ai_mode=None, model_profile="agy_neon", parallelism=10,
+                     comparison_mode="hybrid", runner=runner)
+    assert (claude["lane"], gemini["lane"], gemini["lane_label"]) == ("claude", "gemini", "Gemini")
+    assert _wait(B, sid, "claude")["status"] == "DONE"
+    assert _wait(B, sid, "gemini")["status"] == "DONE"
+    assert sorted(seen) == [("agy_neon", 10), ("opus55", 5)]
+    assert [b["lane"] for b in B.statuses(sid)] == ["claude", "gemini"]
 
 
 def _other(built, suffix="x", label="B"):

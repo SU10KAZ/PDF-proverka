@@ -50,8 +50,9 @@ GRAPHIC_CAP_ENV = "PROJECT_COMPARISON_V3_HYBRID_GRAPHIC_CAP_TOKENS"
 MAX_TEXT_REQUESTS_ENV = "PROJECT_COMPARISON_V3_HYBRID_MAX_TEXT_REQUESTS"
 # Model lanes the mode is offered for.  Blind markup of 10.12.2026 (ЭОМ, 19 units): Opus 17–18 against
 # Sol 6.2 14 with 56–59 hints in the area (standard A2t on Sol: 18) — Codex stays on the standard mode.
+# Gemini 4 Neon XHigh in the same markup: 17 + 1 partial, no false changes — offered with Claude.
 LANES_ENV = "PROJECT_COMPARISON_V3_HYBRID_LANES"
-LANES = ("claude", "codex")
+LANES = ("claude", "codex", "gemini")
 MAX_ATTEMPTS = 2
 # Answers asked again once: invalid by schema, or given without opening every image (Antigravity).
 RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read"}
@@ -70,14 +71,14 @@ def enabled() -> bool:
 
 
 def lanes() -> tuple[str, ...]:
-    """Lanes (``ModelProfile.selection``) whose models may run the mode; Claude only by default."""
-    raw = os.environ.get(LANES_ENV, "claude")
+    """Lanes (``ModelProfile.lane``) whose models may run the mode; Claude and Gemini by default."""
+    raw = os.environ.get(LANES_ENV, "claude,gemini")
     picked = tuple(lane for lane in LANES if lane in {part.strip().lower() for part in raw.split(",")})
     return picked if enabled() else ()
 
 
 def allows(profile) -> bool:
-    return profile.selection in lanes()
+    return profile.lane in lanes()
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:

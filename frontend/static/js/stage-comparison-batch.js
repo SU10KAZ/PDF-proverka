@@ -9,7 +9,7 @@
     // Claude: они идут параллельно, внутри дорожки пары по одной; в идущую очередь
     // пары дописываются в конец, режим и модель у каждой пары свои.
     // Функции принимают и одну очередь, и список очередей (ответ API ``batches``).
-    const LANE_LABELS = {codex: 'Codex', claude: 'Claude'};
+    const LANE_LABELS = {codex: 'Codex', claude: 'Claude', gemini: 'Gemini'};
     const ITEM = {
         QUEUED: {label: 'В очереди', tone: 'muted'},
         RUNNING: {label: 'Идёт анализ', tone: 'running'},

@@ -963,7 +963,7 @@ def _production_batch_view(session_id: str) -> dict[str, Any]:
 
 @router.post("/sessions/{session_id}/production/batch/stop")
 async def stop_production_batch(session_id: str, http_request: Request, cancel_current: bool = False,
-                                lane: Literal["codex", "claude"] | None = None):
+                                lane: Literal["codex", "claude", "gemini"] | None = None):
     """Не начинать следующие пары очереди ``lane`` (без него — всех); ``cancel_current`` — остановить и текущую."""
     from backend.app.services.stage_comparison import production_batch
     try:
@@ -1001,7 +1001,7 @@ def _comparison_mode_choices() -> list[dict[str, str]]:
         {"code": "subjects", "label": "По инженерным предметам — экспериментальный"},
     ]
     if hybrid_search.lanes():
-        # lanes: очереди моделей (Codex/Claude), для которых портал показывает кнопку.
+        # lanes: очереди моделей (Codex/Claude/Gemini), для которых портал показывает кнопку.
         items.append({"code": "hybrid", "label": "V2 — гибридный", "lanes": list(hybrid_search.lanes())})
     return items
 
@@ -1030,7 +1030,7 @@ def _v3_model_choices() -> dict[str, Any]:
         choices = [v3_contracts.MODEL_PROFILES[v3_contracts.DEFAULT_PROFILE_KEY]]
     return {
         "default": v3_contracts.DEFAULT_PROFILE_KEY,
-        "items": [{"code": p.key, "label": p.label, "model": p.model, "lane": p.selection} for p in choices],
+        "items": [{"code": p.key, "label": p.label, "model": p.model, "lane": p.lane} for p in choices],
     }
 
 
