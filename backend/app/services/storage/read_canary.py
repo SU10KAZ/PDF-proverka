@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -960,29 +961,57 @@ def v2_projects_list(object_id: Optional[str] = None) -> dict:
 # он шёл минутами, портал бросал запрос через 25 с и слал новый, а брошенные
 # продолжали считаться: 21.10.2026 одновременно висело до 27 расчётов одного и
 # того же списка. Поэтому одновременные запросы одного объекта ждут ОДИН расчёт,
-# и ожидающие не занимают потоков пула. Готовый ответ не кешируется: после
-# загрузки/удаления проекта следующий запрос должен видеть свежий список.
+# и ожидающие не занимают потоков пула.
+#
+# Последний готовый список объекта хранится в _projects_list_last, но отдаётся
+# только по явному stale_ok (портал при смене объекта): 10.12.2026 переключение
+# на объект в 374 документа ждало расчёта 4–20 с, а при идущих прогонах
+# сравнения стадий — до 12 минут. С stale_ok ответ мгновенный, с пометкой
+# cache_stale, и одновременно запускается пересчёт; портал дозапрашивает
+# свежий список. Запрос без stale_ok по-прежнему ждёт свежего расчёта: после
+# загрузки/удаления проекта он должен видеть актуальный список.
 _projects_list_inflight: dict = {}
+_projects_list_last: dict = {}
 
 
-async def v2_projects_list_shared(object_id: Optional[str] = None) -> dict:
+def _compute_and_remember(object_id: Optional[str]) -> dict:
+    result = v2_projects_list(object_id)
+    if object_id:  # None — «объект по умолчанию», он меняется: не запоминаем
+        _projects_list_last[object_id] = (time.time(), result)
+    return result
+
+
+async def v2_projects_list_shared(object_id: Optional[str] = None, *, stale_ok: bool = False) -> dict:
     """v2_projects_list, общий для всех одновременных запросов одного объекта.
 
     object_id резолвит вызывающий в контексте запроса (X-Object-Id); None —
     текущий объект по умолчанию. Ошибка расчёта отдаётся всем ожидающим.
     Запрос, пришедший во время расчёта, получает его результат — отставание
     не больше длительности одного расчёта.
+
+    stale_ok=True: если объект уже считался, сразу отдать прошлый список с
+    ``cache_stale: True`` и ``cache_age_s``, запустив (или не дублируя идущий)
+    пересчёт в фоне. Свежий ответ всегда несёт ``cache_stale: False``.
     """
     import asyncio
 
     key = object_id or ""
     task = _projects_list_inflight.get(key)
     if task is None:
-        task = asyncio.ensure_future(asyncio.to_thread(v2_projects_list, object_id))
+        task = asyncio.ensure_future(asyncio.to_thread(_compute_and_remember, object_id))
         _projects_list_inflight[key] = task
         task.add_done_callback(lambda _t, key=key: _projects_list_inflight.pop(key, None))
+        # Фоновый расчёт, который никто не ждёт: ошибку забираем, чтобы
+        # asyncio не писал «exception was never retrieved».
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    last = _projects_list_last.get(object_id) if (stale_ok and object_id) else None
+    if last is not None and not task.done():
+        computed_at, cached = last
+        return {**cached, "cache_stale": True,
+                "cache_age_s": round(max(0.0, time.time() - computed_at), 1)}
     # shield: обрыв одного запроса не отменяет расчёт для остальных.
-    return await asyncio.shield(task)
+    result = await asyncio.shield(task)
+    return {**result, "cache_stale": False}
 
 
 def v2_findings(request, project_id: str) -> dict:

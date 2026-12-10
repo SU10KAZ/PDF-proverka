@@ -8280,7 +8280,17 @@ const app = createApp({
         }
 
         // ─── Data Loading ───
+        // Номер последней загрузки списка: ответ по прежнему объекту (быстрая
+        // смена A→B, медленный ответ A пришёл позже) не затирает список B.
+        let _projectsLoadSeq = 0;
         async function refreshProjects() {
+            const seq = ++_projectsLoadSeq;
+            const objectId = currentObjectId.value;
+            const isCurrent = () => seq === _projectsLoadSeq && objectId === currentObjectId.value;
+            const apply = (data) => {
+                projects.value = data.projects;
+                if (data.object_name) objectName.value = data.object_name;
+            };
             loading.value = true;
             // Инвалидировать кеши — данные могли измениться (аудит завершён и т.д.)
             _cacheInvalidate('project');
@@ -8288,17 +8298,26 @@ const app = createApp({
             _cacheInvalidate('optimization');
             _cacheInvalidate('blocks');
             try {
-                // Под нагрузкой список объекта считается дольше 25 с; повтор
-                // по таймауту лишь добавлял серверу второй расчёт, а портал
-                // показывал пустые разделы. Ждём дольше и без повтора.
-                const data = await api('/projects', { timeoutMs: 120000, retries: 0 });
-                projects.value = data.projects;
-                if (data.object_name) objectName.value = data.object_name;
+                // stale_ok: сервер сразу отдаёт прошлый список объекта
+                // (cache_stale=true) и пересчитывает в фоне — смена объекта не
+                // ждёт расчёта (4–20 с, под нагрузкой минуты). Затем ждём свежий
+                // список: вызывающие после await рассчитывают на актуальные данные.
+                // Под нагрузкой расчёт дольше 25 с; повтор по таймауту лишь
+                // добавлял серверу второй расчёт. Ждём дольше и без повтора.
+                let data = await api('/projects?stale_ok=1', { timeoutMs: 120000, retries: 0 });
+                if (!isCurrent()) return;
+                apply(data);
+                if (data.cache_stale) {
+                    loading.value = false;
+                    data = await api('/projects', { timeoutMs: 120000, retries: 0 });
+                    if (!isCurrent()) return;
+                    apply(data);
+                }
                 fetchAllProjectUsage();  // загрузить usage для дашборда
             } catch (e) {
                 console.error('Failed to load projects:', e);
             }
-            loading.value = false;
+            if (seq === _projectsLoadSeq) loading.value = false;
         }
 
         // Монотонный счётчик загрузок проекта: защита от гонки, когда медленный

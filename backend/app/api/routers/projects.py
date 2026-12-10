@@ -142,8 +142,11 @@ async def list_projects(request: Request):
     if read_canary.resolve_read_backend(request) == read_canary.BACKEND_V2:
         # Статус каждого документа — много синхронных чтений: вне event loop,
         # один общий расчёт на объект для всех одновременных запросов.
+        # ?stale_ok=1 (портал при смене объекта): сразу прошлый список объекта
+        # с cache_stale=true, пересчёт — в фоне.
         from backend.app.services.common.object_service import get_current_id
-        return await read_canary.v2_projects_list_shared(get_current_id())
+        stale_ok = request.query_params.get("stale_ok", "").lower() in ("1", "true")
+        return await read_canary.v2_projects_list_shared(get_current_id(), stale_ok=stale_ok)
     from backend.app.services.common.object_service import get_current_object
     current_obj = get_current_object()
     object_name = current_obj["name"] if current_obj else "Объект"

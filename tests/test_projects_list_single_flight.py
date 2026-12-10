@@ -17,8 +17,10 @@ from backend.app.services.storage import read_canary
 @pytest.fixture(autouse=True)
 def _clean_inflight():
     read_canary._projects_list_inflight.clear()
+    read_canary._projects_list_last.clear()
     yield
     read_canary._projects_list_inflight.clear()
+    read_canary._projects_list_last.clear()
 
 
 def _slow_list(calls, delay=0.2, fail=False):
@@ -62,7 +64,7 @@ def test_different_objects_computed_separately(monkeypatch):
 
     ra, rb, ra2 = asyncio.run(run())
     assert sorted(calls) == ["a", "b"]
-    assert ra["object_name"] == "a" and rb["object_name"] == "b" and ra2 is ra
+    assert ra["object_name"] == "a" and rb["object_name"] == "b" and ra2 == ra
 
 
 def test_sequential_request_recomputes_no_stale_cache(monkeypatch):
@@ -125,3 +127,88 @@ def test_none_object_uses_default_key(monkeypatch):
 
     asyncio.run(run())
     assert calls == [None]
+
+
+# ─── stale_ok: прошлый список сразу, пересчёт в фоне (10.12.2026) ───
+
+def test_stale_ok_without_cache_waits_for_fresh(monkeypatch):
+    calls = []
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0.05))
+    result = asyncio.run(read_canary.v2_projects_list_shared("obj1", stale_ok=True))
+    assert calls == ["obj1"]
+    assert result["cache_stale"] is False
+    assert result["projects"][0]["project_id"] == "p-obj1"
+
+
+def test_stale_ok_returns_last_list_at_once_and_recomputes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0))
+    asyncio.run(read_canary.v2_projects_list_shared("obj1"))  # прогрев
+
+    def changed(object_id=None):
+        time.sleep(0.3)
+        calls.append(object_id)
+        return {"projects": [{"project_id": "new"}], "object_name": str(object_id)}
+
+    monkeypatch.setattr(read_canary, "v2_projects_list", changed)
+
+    async def run():
+        t0 = time.monotonic()
+        stale = await read_canary.v2_projects_list_shared("obj1", stale_ok=True)
+        waited = time.monotonic() - t0
+        fresh = await read_canary.v2_projects_list_shared("obj1")  # присоединяется к пересчёту
+        return stale, waited, fresh
+
+    stale, waited, fresh = asyncio.run(run())
+    assert waited < 0.2
+    assert stale["cache_stale"] is True and stale["projects"][0]["project_id"] == "p-obj1"
+    assert stale["cache_age_s"] >= 0
+    assert fresh["cache_stale"] is False and fresh["projects"][0]["project_id"] == "new"
+    assert calls == ["obj1", "obj1"]  # прогрев + ОДИН пересчёт на оба запроса
+
+
+def test_request_without_stale_ok_never_gets_cached_list(monkeypatch):
+    calls = []
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0))
+    asyncio.run(read_canary.v2_projects_list_shared("obj1"))
+    monkeypatch.setattr(
+        read_canary, "v2_projects_list",
+        lambda object_id=None: {"projects": [], "object_name": "after-delete"},
+    )
+    result = asyncio.run(read_canary.v2_projects_list_shared("obj1"))
+    assert result["cache_stale"] is False and result["projects"] == []
+
+
+def test_stale_cache_is_per_object(monkeypatch):
+    calls = []
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0))
+    asyncio.run(read_canary.v2_projects_list_shared("a"))
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0.05))
+    result = asyncio.run(read_canary.v2_projects_list_shared("b", stale_ok=True))
+    assert result["cache_stale"] is False and result["object_name"] == "b"
+
+
+def test_default_object_is_not_cached(monkeypatch):
+    calls = []
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0))
+    asyncio.run(read_canary.v2_projects_list_shared(None))
+    assert read_canary._projects_list_last == {}
+    result = asyncio.run(read_canary.v2_projects_list_shared(None, stale_ok=True))
+    assert result["cache_stale"] is False
+
+
+def test_failed_recompute_keeps_last_good_list(monkeypatch):
+    calls = []
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0))
+    asyncio.run(read_canary.v2_projects_list_shared("obj1"))
+    monkeypatch.setattr(read_canary, "v2_projects_list", _slow_list(calls, delay=0.05, fail=True))
+
+    async def run():
+        stale = await read_canary.v2_projects_list_shared("obj1", stale_ok=True)
+        with pytest.raises(HTTPException):
+            await read_canary.v2_projects_list_shared("obj1")
+        return stale
+
+    stale = asyncio.run(run())
+    assert stale["cache_stale"] is True
+    assert read_canary._projects_list_last["obj1"][1]["projects"][0]["project_id"] == "p-obj1"
