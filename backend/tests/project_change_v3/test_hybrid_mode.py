@@ -407,3 +407,35 @@ def test_refused_resume_without_checkpoint_leads_to_its_donor(monkeypatch, tmp_p
     make("LOOP_B", resumed_from="LOOP_A")
     with pytest.raises(ValueError):
         hs.load_checkpoint("S", "P", "LOOP_A")
+
+
+def test_transient_break_of_a_drawing_answer_is_asked_again(env, monkeypatch):
+    """10.12.2026: CLI Claude завершился, не дописав итоговую строку (TRANSIENT) — пара падала без повтора."""
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    base = handlers()
+    calls = {"n": 0}
+
+    def graphic(**request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ProviderError("TRANSIENT", 'ца отметок\\"}]},{\\"finding_id\\":\\"T-1')
+        return base["MINING"](**request)
+
+    fake = HybridFake(handlers={**base, "MINING": graphic})
+    set_test_provider(fake)
+    state = run(env, model_profile="opus55")
+    assert state["reason_code"] == "v3_completed", state
+    mining = [c["call_id"] for c in fake.calls if c["stage"] == "MINING"]
+    assert len(mining) == 2 and mining[1].endswith("_RETRY_1")
+
+
+def test_transient_break_twice_still_fails_the_pair(env, monkeypatch):
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    base = handlers()
+
+    def graphic(**request):
+        raise ProviderError("TRANSIENT", "stream cut")
+
+    set_test_provider(HybridFake(handlers={**base, "MINING": graphic}))
+    state = run(env, model_profile="opus55")
+    assert state["reason_code"] == "hybrid_validation_failed", state

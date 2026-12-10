@@ -57,7 +57,10 @@ LANES_ENV = "PROJECT_COMPARISON_V3_HYBRID_LANES"
 LANES = ("claude", "codex", "gemini")
 MAX_ATTEMPTS = 2
 # Answers asked again once: invalid by schema, or given without opening every image (Antigravity).
-RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read"}
+#: TRANSIENT here is what the call pool did not already retry as an overload (429, «overloaded»): e.g. the
+#: Claude CLI exiting before its final ``result`` line was written in full.  10.12.2026: four such breaks
+#: on one Opus pair (G004, G011, G013, G015), each with a complete answer in the stream, failed the run.
+RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read", "TRANSIENT"}
 CLOSING = ("MERGED_INTO_CHANGE", "COVERED_BY_EXISTING")
 CARD_KEYS = ("projectchange_id", "engineering_subject", "scope", "locations", "change_summary", "old_state",
              "new_state", "changed_parameters", "evidence_items", "confidence", "why_one_event")
