@@ -30,7 +30,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from . import contracts, parallel_calls, transport
 from . import hybrid_graphic_pass as hgp
@@ -285,7 +285,7 @@ class HybridSearch:
                  source_manifest: dict[str, Any], profile: contracts.ModelProfile, provider: Any,
                  on_outcome: Callable, workers: int, save: Callable, progress: Callable,
                  cancelled: Callable[[], bool] = lambda: False, donor_checkpoint: dict[str, Any] | None = None,
-                 settings: Settings | None = None):
+                 settings: Settings | None = None, donor_lineage: Sequence[str] = ()):
         self.pair_id, self.run_id = pair_id, run_id
         self.work_dir, self.source = Path(work_dir), Path(work_dir) / "source"
         self.structure, self.profile, self.provider = structure, profile, provider
@@ -308,11 +308,18 @@ class HybridSearch:
         self.identity = identity_of(_without_paths)
         self.cache: dict[str, dict[str, Any]] = {}
         if donor_checkpoint:
-            donor_identity, donor_run_id = donor_checkpoint.get("identity"), str(donor_checkpoint.get("run_id") or "")
-            if (donor_identity != self.identity and donor_run_id and donor_run_id != run_id
-                    and donor_identity == identity_of(lambda r: _legacy_without_paths(r, run_id, donor_run_id))):
-                # Same sources saved under the old identity: keep it, so the saved answers' keys match.
-                self.identity = donor_identity
+            donor_identity = donor_checkpoint.get("identity")
+            # The old identity names the run whose folder was hashed: the donor itself or, when the donor
+            # had adopted its own donor's identity, a run further up the resume chain (10.12.2026: the
+            # second resume in a row was refused).
+            candidates = dict.fromkeys(str(r) for r in (donor_checkpoint.get("run_id"), *donor_lineage) if r)
+            for donor_run_id in candidates:
+                if donor_identity == self.identity:
+                    break
+                if donor_run_id != run_id and donor_identity == identity_of(
+                        lambda r, d=donor_run_id: _legacy_without_paths(r, run_id, d)):
+                    # Same sources saved under the old identity: keep it, so the saved answers' keys match.
+                    self.identity = donor_identity
             if donor_identity != self.identity:
                 raise HybridRecoveryError("источники, модель или настройки гибридного режима изменились")
             for row in donor_checkpoint.get("entries") or []:
@@ -831,6 +838,19 @@ class HybridSearch:
 
 def is_hybrid_state(state: dict[str, Any]) -> bool:
     return (state.get("provenance") or {}).get("comparison_mode") == "hybrid"
+
+
+def checkpoint_lineage(session_id: str, pair_id: str, run_id: str) -> list[str]:
+    """``run_id`` and the runs it was resumed from, nearest first (``resumed_from``, no loops, at most 16)."""
+    from . import run_storage
+    chain: list[str] = []
+    current = str(run_id or "")
+    while current and current not in chain and len(chain) < 16:
+        chain.append(current)
+        state = run_storage.read(run_storage.run_dir(session_id, pair_id, current) / "state.json") or {}
+        parent = (state.get("provenance") or {}).get("resumed_from") or {}
+        current = str(parent.get("run_id") or "") if parent.get("mode") == "hybrid_search" else ""
+    return chain
 
 
 def load_checkpoint(session_id: str, pair_id: str, run_id: str, *,

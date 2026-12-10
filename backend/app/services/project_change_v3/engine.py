@@ -1208,7 +1208,9 @@ def _run_admitted(
                 pair_id=pair_id, run_id=run_id, structure=structure, work_dir=work_dir,
                 source_manifest=prepared["manifest"], profile=active_profile(), provider=provider,
                 on_outcome=hybrid_outcome, workers=mapper_workers, save=hybrid_save, progress=progress,
-                cancelled=cancelled, donor_checkpoint=hybrid_checkpoint).run()
+                cancelled=cancelled, donor_checkpoint=hybrid_checkpoint,
+                donor_lineage=(hybrid_search.checkpoint_lineage(session_id, pair_id, hybrid_checkpoint["run_id"])
+                               if hybrid_checkpoint else ())).run()
         except parallel_calls.CapacityPause as exc:
             raise fail("v3_capacity_paused", str(exc)) from exc
         except hybrid_search.HybridError as exc:

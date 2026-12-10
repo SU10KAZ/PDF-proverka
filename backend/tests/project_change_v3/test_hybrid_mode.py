@@ -439,3 +439,45 @@ def test_transient_break_twice_still_fails_the_pair(env, monkeypatch):
     set_test_provider(HybridFake(handlers={**base, "MINING": graphic}))
     state = run(env, model_profile="opus55")
     assert state["reason_code"] == "hybrid_validation_failed", state
+
+
+def test_second_resume_in_a_row_accepts_the_identity_adopted_from_the_first_donor(monkeypatch, tmp_path):
+    """10.12.2026: досчёт из прогона, который сам был досчётом по старому отпечатку, получал отказ."""
+    def record(work_dir, side, page):
+        run = work_dir.parent.name
+        return {"side": side, "physical_page": page, "full_page_ref": f"/r/runs/{run}/full.png",
+                "blocks": [{"block_id": "b1", "modality": "GRAPHIC"}],
+                "legible_tiles": [{"ref": f"/r/runs/{run}/t.png", "block_id": "b1", "sha256": "a" * 64}]}
+
+    monkeypatch.setattr(hs, "load_page_record", record)
+
+    def search(run_id, donor=None, lineage=()):
+        return hs.HybridSearch(
+            pair_id="P", run_id=run_id, structure=[{"side": "NEW", "physical_page": 1}],
+            work_dir=tmp_path / run_id / "project_change_v3", source_manifest={},
+            profile=hs.contracts.MODEL_PROFILES["opus55"], provider=None, on_outcome=None, workers=1,
+            save=lambda *a: None, progress=lambda *a, **k: None, donor_checkpoint=donor, settings=hs.Settings(),
+            donor_lineage=lineage)
+
+    fixed = hs._without_paths
+    monkeypatch.setattr(hs, "_without_paths", lambda r: hs._legacy_without_paths(r, "-", "-"))
+    legacy = search("FIRST").identity  # сохранён до исправления, пути FIRST внутри
+    monkeypatch.setattr(hs, "_without_paths", fixed)
+
+    second = search("SECOND", {"identity": legacy, "run_id": "FIRST", "entries": []})
+    assert second.identity == legacy  # SECOND сохранит отпечаток FIRST
+    saved = {"identity": second.identity, "run_id": "SECOND", "entries": []}
+    with pytest.raises(hs.HybridRecoveryError):
+        search("THIRD", saved)  # без цепочки — прежний отказ
+    assert search("THIRD", saved, ["SECOND", "FIRST"]).identity == legacy
+
+
+def test_checkpoint_lineage_follows_resumed_from(monkeypatch, tmp_path):
+    import json
+    monkeypatch.setattr(run_storage, "run_dir", lambda s, p, r: tmp_path / r)
+    for run, parent in (("C", "B"), ("B", "A"), ("A", None), ("X", "Y"), ("Y", "X")):
+        (tmp_path / run).mkdir()
+        prov = {"resumed_from": {"run_id": parent, "mode": "hybrid_search"}} if parent else {}
+        (tmp_path / run / "state.json").write_text(json.dumps({"provenance": prov}), encoding="utf-8")
+    assert hs.checkpoint_lineage("S", "P", "C") == ["C", "B", "A"]
+    assert hs.checkpoint_lineage("S", "P", "X") == ["X", "Y"]
