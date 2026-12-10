@@ -269,3 +269,43 @@ def test_residual_fallback_packs_hints_instead_of_one_request_each(env, monkeypa
     assert all(len(g["hints"]) <= 2 and len(g["sweep"]) <= 1 for g in groups)
     assert len([g for g in groups if g["hints"]]) == 3  # 5 подсказок пакетами по 2, а не 5 запросов
     assert not [g for g in ledger["gaps"] if g["kind"] in ("HINT_NOT_FITTING", "SWEEP_NOT_FITTING")]
+
+
+def test_verdict_may_cite_whole_page_of_a_sheet_with_several_drawings():
+    """10.12.2026, АР2.2 на Neon: REJECTED-вердикт сослался на тайл над основной надписью (block_id "")
+    листа NEW с тремя чертежами — вся пара упала. Вердикту можно, карточке и подсказке — нет."""
+    records = {("OLD", 22): {"blocks": [{"block_id": "o1", "modality": "GRAPHIC"}]},
+               ("NEW", 22): {"blocks": [{"block_id": n, "modality": "GRAPHIC"} for n in ("n1", "n2", "n3")]}}
+    group = hgp.Group("p", 5, new_pages=[22], old_pages=[22])
+    page_ref = {"side": "NEW", "physical_page": 22, "block_id": ""}
+    answer = {"projectchanges": [], "unresolved_hints": [],
+              "confirmations": [{"finding_id": "T-1", "verdict": "REJECTED",
+                                 "evidence_items": [{"side": "OLD", "physical_page": 22, "block_id": "o1"}, page_ref]}]}
+    assert hs.repair_page_references(answer, records, ("confirmations",)) == []
+    assert hs.check_graphic(answer, group, records) == []
+    outside = {"side": "NEW", "physical_page": 23, "block_id": ""}
+    answer["confirmations"][0]["evidence_items"].append(outside)
+    assert hs.check_graphic(answer, group, records) == ["T-1: NEW p23  не из группы"]
+    answer["confirmations"][0]["evidence_items"].pop()
+    answer["unresolved_hints"] = [{"hint_id": "G-1", "evidence_items": [page_ref]}]
+    answer["projectchanges"] = [{"projectchange_id": "C-1", "evidence_items": [page_ref]}]
+    assert hs.check_graphic(answer, group, records) == ["C-1: NEW p22  не из группы", "G-1: NEW p22  не из группы"]
+
+
+def test_drawing_pass_hint_citing_whole_sheet_is_bound_to_all_its_drawings():
+    """10.12.2026: подсказка чертёжного прохода сослалась на лист с несколькими чертежами целиком."""
+    records = {("OLD", 6): {"blocks": [{"block_id": "o1", "modality": "GRAPHIC"},
+                                       {"block_id": "o2", "modality": "GRAPHIC"}]},
+               ("NEW", 50): {"blocks": [{"block_id": "n1", "modality": "GRAPHIC"}]}}
+    group = hgp.Group("p", 10, new_pages=[50], old_pages=[6])
+    hint = {"hint_id": "G-G010-H002", "evidence_items": [
+        {"side": "NEW", "physical_page": 50, "block_id": "n1", "relevant_fragment": "a"},
+        {"side": "OLD", "physical_page": 6, "block_id": "", "relevant_fragment": "b"}]}
+    answer = {"projectchanges": [], "unresolved_hints": [deepcopy(hint)], "confirmations": []}
+    assert hs.repair_page_references(deepcopy(answer), records, ("unresolved_hints",)) == []  # прочие проходы — как было
+    repairs = hs.repair_page_references(answer, records, ("unresolved_hints",), spread_hints=True)
+    assert repairs == [{"owner": "G-G010-H002", "side": "OLD", "physical_page": 6,
+                        "action": "BOUND_TO_ALL_DRAWINGS", "block_ids": ["o1", "o2"]}]
+    assert [(e["block_id"], e["relevant_fragment"]) for e in answer["unresolved_hints"][0]["evidence_items"]] == [
+        ("n1", "a"), ("o1", "b"), ("o2", "b")]
+    assert hs.check_graphic(answer, group, records) == []

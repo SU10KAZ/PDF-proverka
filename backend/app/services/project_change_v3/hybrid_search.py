@@ -16,7 +16,9 @@ drawings, plus the residual pass's new hints.  Every request goes through the en
 (``parallel_calls``) and the run's provider, so Codex and Claude are handled alike.
 
 Deterministic repairs (no model call): a reference to the whole-page image (``block_id`` "") is bound
-to the only drawing of that sheet or dropped when the item cites the same side elsewhere; a card
+to the only drawing of that sheet or dropped when the item cites the same side elsewhere; in the drawing
+pass a hint citing only the whole sheet is bound to all its drawings, and a verdict on a text finding may
+cite the whole sheet as it is; a card
 without evidence on one side becomes a hint; residual decisions without an existing card stay open.
 What a repair cannot settle is asked again once with the identical request.
 """
@@ -158,12 +160,16 @@ def drawings_of(record: dict[str, Any] | None) -> list[str]:
 
 
 def repair_page_references(answer: dict[str, Any], records: dict[tuple[str, int], dict[str, Any]],
-                           fields: tuple[str, ...]) -> list[dict[str, Any]]:
+                           fields: tuple[str, ...], *, spread_hints: bool = False) -> list[dict[str, Any]]:
     """Bind a whole-page image reference (empty block_id) to the sheet's only drawing, or drop it.
 
     The whole-page image is labelled with an empty block_id (as in the standard Miner). A fact read
     on it belongs to the sheet's drawing when there is exactly one; with several drawings the
     reference is dropped only when the item cites the same side otherwise. Mutates ``answer``.
+
+    ``spread_hints`` (drawing pass): an unresolved hint whose only reference to that side is the whole
+    sheet is bound to every drawing of the sheet — a hint only says where to look, and its refs must
+    name real blocks downstream.  10.12.2026: six such hints on group sheets failed an АР pair.
     """
     repairs: list[dict[str, Any]] = []
     for field in fields:
@@ -183,6 +189,9 @@ def repair_page_references(answer: dict[str, Any], records: dict[tuple[str, int]
                 elif any(other is not ev and other.get("side") == ev.get("side") and other.get("block_id")
                          for other in evidence):
                     repairs.append({**row, "action": "DROPPED_PAGE_REFERENCE"})
+                elif spread_hints and field == "unresolved_hints" and drawings:
+                    kept.extend({**ev, "block_id": block} for block in drawings)
+                    repairs.append({**row, "action": "BOUND_TO_ALL_DRAWINGS", "block_ids": drawings})
                 else:
                     kept.append(ev)
             item["evidence_items"] = kept
@@ -217,13 +226,23 @@ def _blocks(records: dict[tuple[str, int], dict[str, Any]], keys) -> set[tuple[s
 
 def check_graphic(answer: dict[str, Any], group: hgp.Group,
                   records: dict[tuple[str, int], dict[str, Any]]) -> list[str]:
+    """Every reference must name a block of the group's sheets.
+
+    A verdict on a text finding (``confirmations``) may also cite the whole-page image of a group sheet
+    (``block_id`` ""): only its verdict and explanation are used afterwards, never its evidence, and a
+    fact outside every crop (a note above the title block, read on a tile) has no other address.
+    10.12.2026: one such REJECTED verdict on a sheet with three drawings failed the whole pair.
+    """
     keys = [("OLD", p) for p in group.old_pages] + [("NEW", p) for p in group.new_pages]
     blocks = _blocks(records, keys)
+    pages = blocks | {(side, page, "") for side, page in keys}
     errors = []
-    for item in [*answer["projectchanges"], *answer["unresolved_hints"], *answer["confirmations"]]:
-        for ev in item.get("evidence_items") or []:
-            if (ev["side"], ev["physical_page"], ev["block_id"]) not in blocks:
-                errors.append(f"{_owner(item)}: {ev['side']} p{ev['physical_page']} {ev['block_id']} не из группы")
+    for field, allowed in (("projectchanges", blocks), ("unresolved_hints", blocks), ("confirmations", pages)):
+        for item in answer[field]:
+            for ev in item.get("evidence_items") or []:
+                if (ev["side"], ev["physical_page"], ev["block_id"]) not in allowed:
+                    errors.append(f"{_owner(item)}: {ev['side']} p{ev['physical_page']} {ev['block_id']} "
+                                  "не из группы")
     return errors
 
 
@@ -500,7 +519,8 @@ class HybridSearch:
 
             def run(answer):
                 repairs = repair_page_references(answer, self.records,
-                                                 ("projectchanges", "unresolved_hints", "confirmations"))
+                                                 ("projectchanges", "unresolved_hints", "confirmations"),
+                                                 spread_hints=True)
                 kept = [c for c in answer["confirmations"] if c["finding_id"] in known]
                 repairs += [{"owner": c["finding_id"], "action": "UNKNOWN_CONFIRMATION_DROPPED"}
                             for c in answer["confirmations"] if c["finding_id"] not in known]
