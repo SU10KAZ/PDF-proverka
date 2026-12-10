@@ -309,3 +309,43 @@ def test_drawing_pass_hint_citing_whole_sheet_is_bound_to_all_its_drawings():
     assert [(e["block_id"], e["relevant_fragment"]) for e in answer["unresolved_hints"][0]["evidence_items"]] == [
         ("n1", "a"), ("o1", "b"), ("o2", "b")]
     assert hs.check_graphic(answer, group, records) == []
+
+
+def test_resume_identity_ignores_tile_paths_and_accepts_checkpoints_saved_before_the_fix(monkeypatch, tmp_path):
+    """10.12.2026: «Досчитать» обеих гибридных пар объекта 256 отказал — путь тайла (поле ``ref``)
+    содержит id прогона, и отпечаток источников у каждого прогона был свой."""
+    sha = {"tile": "a" * 64}
+
+    def record(work_dir, side, page):
+        run = work_dir.parent.name
+        return {"side": side, "physical_page": page, "full_page_ref": f"/r/runs/{run}/full.png",
+                "blocks": [{"block_id": "b1", "modality": "GRAPHIC", "graphic_crop_ref": f"/r/runs/{run}/b1.png"}],
+                "legible_tiles": [{"ref": f"/r/runs/{run}/project_change_v3/source/t.png", "name": "t.png",
+                                   "block_id": "b1", "sha256": sha["tile"]}]}
+
+    monkeypatch.setattr(hs, "load_page_record", record)
+
+    def search(run_id, donor=None):
+        return hs.HybridSearch(
+            pair_id="P", run_id=run_id, structure=[{"side": "NEW", "physical_page": 1}],
+            work_dir=tmp_path / run_id / "project_change_v3", source_manifest={},
+            profile=hs.contracts.MODEL_PROFILES["opus55"], provider=None, on_outcome=None, workers=1,
+            save=lambda *a: None, progress=lambda *a, **k: None, donor_checkpoint=donor, settings=hs.Settings())
+
+    assert search("RUN_A").identity == search("RUN_B").identity
+
+    # Отпечаток донора, сохранённый прежней формулой (путь тайла внутри).
+    fixed = hs._without_paths
+    monkeypatch.setattr(hs, "_without_paths", lambda r: hs._legacy_without_paths(r, "-", "-"))
+    legacy = search("DONOR").identity
+    monkeypatch.setattr(hs, "_without_paths", fixed)
+    assert legacy != search("DONOR").identity
+
+    resumed = search("NEW", {"identity": legacy, "run_id": "DONOR", "entries": []})
+    assert resumed.identity == legacy  # ключи сохранённых ответов совпадут
+    current = search("NEW", {"identity": search("DONOR").identity, "run_id": "DONOR", "entries": []})
+    assert current.identity == search("DONOR").identity
+
+    sha["tile"] = "b" * 64  # другой файл тайла — уже другой источник
+    with pytest.raises(hs.HybridRecoveryError):
+        search("NEW", {"identity": legacy, "run_id": "DONOR", "entries": []})

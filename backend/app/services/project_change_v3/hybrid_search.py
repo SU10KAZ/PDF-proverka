@@ -125,12 +125,28 @@ def _without_paths(value: Any) -> Any:
     """A page record without run-local paths; the files themselves stay pinned by their sha256 fields.
 
     A resumed run prepares its sources into its own folder, so crop and page paths always differ.
+    A legible tile keeps its path under ``ref`` (pinned by its ``sha256``), so ``ref`` goes too.
     """
     if isinstance(value, dict):
         return {k: _without_paths(v) for k, v in value.items()
-                if not (str(k).endswith("_ref") or k == "source_pdf")}
+                if not (str(k).endswith("_ref") or k in ("ref", "source_pdf"))}
     if isinstance(value, list):
         return [_without_paths(v) for v in value]
+    return value
+
+
+def _legacy_without_paths(value: Any, run_id: str, donor_run_id: str) -> Any:
+    """The page record as identities before 10.12.2026 hashed it, as seen from the donor run.
+
+    Those identities kept a tile's ``ref`` path, which names the run folder, so no run with tiles could
+    ever be resumed.  Swapping this run's id for the donor's in ``ref`` reproduces the donor's value.
+    """
+    if isinstance(value, dict):
+        return {k: (v.replace(f"/{run_id}/", f"/{donor_run_id}/") if k == "ref" and isinstance(v, str)
+                    else _legacy_without_paths(v, run_id, donor_run_id))
+                for k, v in value.items() if not (str(k).endswith("_ref") or k == "source_pdf")}
+    if isinstance(value, list):
+        return [_legacy_without_paths(v, run_id, donor_run_id) for v in value]
     return value
 
 
@@ -277,17 +293,24 @@ class HybridSearch:
         self.records = {key: load_page_record(self.work_dir, *key) for key in keys}
         self.expected_pdf = {"OLD": source_manifest.get("old_pdf_sha256"), "NEW": source_manifest.get("new_pdf_sha256")}
         self.images = transport.PlanningImageCache()
-        identity = {
-            "version": VERSION, "pdf": self.expected_pdf,
-            "pages": {f"{s}:{p}": digest(_without_paths(r)) for (s, p), r in self.records.items()},
-            "profile": asdict(profile), "reasoning": contracts.REASONING,
-            "contract": contract_provenance(self.settings),
-            "source_packaging": contracts.SOURCE_PACKAGING_VERSION,
-        }
-        self.identity = digest(identity)
+        def identity_of(page_value: Callable[[dict[str, Any]], Any]) -> str:
+            return digest({
+                "version": VERSION, "pdf": self.expected_pdf,
+                "pages": {f"{s}:{p}": digest(page_value(r)) for (s, p), r in self.records.items()},
+                "profile": asdict(profile), "reasoning": contracts.REASONING,
+                "contract": contract_provenance(self.settings),
+                "source_packaging": contracts.SOURCE_PACKAGING_VERSION,
+            })
+
+        self.identity = identity_of(_without_paths)
         self.cache: dict[str, dict[str, Any]] = {}
         if donor_checkpoint:
-            if donor_checkpoint.get("identity") != self.identity:
+            donor_identity, donor_run_id = donor_checkpoint.get("identity"), str(donor_checkpoint.get("run_id") or "")
+            if (donor_identity != self.identity and donor_run_id and donor_run_id != run_id
+                    and donor_identity == identity_of(lambda r: _legacy_without_paths(r, run_id, donor_run_id))):
+                # Same sources saved under the old identity: keep it, so the saved answers' keys match.
+                self.identity = donor_identity
+            if donor_identity != self.identity:
                 raise HybridRecoveryError("источники, модель или настройки гибридного режима изменились")
             for row in donor_checkpoint.get("entries") or []:
                 if row.get("answer_sha256") != digest(row.get("answer")):
