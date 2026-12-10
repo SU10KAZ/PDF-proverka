@@ -362,3 +362,48 @@ def test_resume_identity_ignores_tile_paths_and_accepts_checkpoints_saved_before
     sha["tile"] = "b" * 64  # другой файл тайла — уже другой источник
     with pytest.raises(hs.HybridRecoveryError):
         search("NEW", {"identity": legacy, "run_id": "DONOR", "entries": []})
+
+
+def test_refused_resume_without_checkpoint_leads_to_its_donor(monkeypatch, tmp_path):
+    """10.12.2026: после отказа досчёта последним прогоном пары стал отказ без контрольной точки,
+    и кнопка «Досчитать» пропала, хотя ответы донора целы."""
+    import json
+    from backend.app.services.project_change_v3 import resume
+
+    monkeypatch.setattr(run_storage, "run_dir", lambda s, p, r: tmp_path / r)
+
+    def make(run_id, *, checkpoint=None, resumed_from=None):
+        d = tmp_path / run_id
+        d.mkdir()
+        prov = {"comparison_mode": "hybrid", "model_profile": "opus55"}
+        if resumed_from:
+            prov["resumed_from"] = {"run_id": resumed_from, "mode": "hybrid_search", "saved_answers": 1}
+        if checkpoint is not None:
+            (d / (hs.CHECKPOINT + ".json")).write_text(json.dumps(checkpoint), encoding="utf-8")
+            prov["hybrid_checkpoint_sha256"] = hs.digest(checkpoint)
+        (d / "state.json").write_text(json.dumps({"status": "FAILED", "provenance": prov}), encoding="utf-8")
+        (d / "run_manifest.json").write_text(json.dumps({"session_id": "S", "pair_id": "P", "run_id": run_id}),
+                                             encoding="utf-8")
+
+    donor_checkpoint = {"run_id": "DONOR", "identity": "x", "entries": [{"key": "k"}]}
+    make("DONOR", checkpoint=donor_checkpoint)
+    make("REFUSED", resumed_from="DONOR")
+    make("REFUSED2", resumed_from="REFUSED")
+
+    for run in ("REFUSED", "REFUSED2"):
+        checkpoint, state = hs.load_checkpoint("S", "P", run)
+        assert checkpoint == donor_checkpoint
+        assert resume.resume_available("S", "P", run)
+        assert resume.resume_options("S", "P", run)["saved_regions"] == 1
+
+    # Свой файл есть, но изменён — к донору не переходим.
+    make("TAMPERED", checkpoint={"run_id": "TAMPERED", "entries": []}, resumed_from="DONOR")
+    (tmp_path / "TAMPERED" / (hs.CHECKPOINT + ".json")).write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        hs.load_checkpoint("S", "P", "TAMPERED")
+
+    # Петля в цепочке не зацикливается.
+    make("LOOP_A", resumed_from="LOOP_B")
+    make("LOOP_B", resumed_from="LOOP_A")
+    with pytest.raises(ValueError):
+        hs.load_checkpoint("S", "P", "LOOP_A")

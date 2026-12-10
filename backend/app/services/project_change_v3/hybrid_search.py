@@ -830,11 +830,17 @@ def is_hybrid_state(state: dict[str, Any]) -> bool:
     return (state.get("provenance") or {}).get("comparison_mode") == "hybrid"
 
 
-def load_checkpoint(session_id: str, pair_id: str, run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def load_checkpoint(session_id: str, pair_id: str, run_id: str, *,
+                    _seen: frozenset = frozenset()) -> tuple[dict[str, Any], dict[str, Any]]:
     """Explicit recovery only, from a failed or paused hybrid run of this pair.
 
     Every accepted answer of the donor is reused when the new run asks exactly the same request
     (same sources, model, prompts and settings); everything after the search is computed again.
+
+    A resume that failed before saving anything has no checkpoint of its own; its saved answers
+    are still those of the run it resumed, so recovery follows ``resumed_from`` to that run.
+    10.12.2026: refused resumes hid «Досчитать» of two pairs whose donors were intact.
+    A checkpoint that exists but does not match is never skipped.
     """
     from . import run_storage
     directory = run_storage.run_dir(session_id, pair_id, run_id)
@@ -844,7 +850,12 @@ def load_checkpoint(session_id: str, pair_id: str, run_id: str) -> tuple[dict[st
             or (manifest.get("session_id"), manifest.get("pair_id"), manifest.get("run_id")) !=
                (session_id, pair_id, run_id)):
         raise ValueError("not a failed hybrid run of this pair")
-    checkpoint = run_storage.read(directory / (CHECKPOINT + ".json"))
+    path = directory / (CHECKPOINT + ".json")
+    parent = ((state.get("provenance") or {}).get("resumed_from") or {})
+    if (not path.exists() and parent.get("mode") == "hybrid_search" and parent.get("run_id")
+            and parent["run_id"] not in _seen | {run_id} and len(_seen) < 16):
+        return load_checkpoint(session_id, pair_id, str(parent["run_id"]), _seen=_seen | {run_id})
+    checkpoint = run_storage.read(path)
     expected = (state.get("provenance") or {}).get("hybrid_checkpoint_sha256")
     if not checkpoint or digest(checkpoint) != expected or checkpoint.get("run_id") != run_id:
         raise ValueError("hybrid checkpoint is missing or changed")

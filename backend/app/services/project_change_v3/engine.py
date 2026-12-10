@@ -971,7 +971,8 @@ def _run_admitted(
             hybrid_checkpoint, prior = hybrid_search.load_checkpoint(session_id, pair_id, resume_from_run_id)
         except (ValueError, OSError) as exc:
             raise fail("resume_refused", f"V2 — гибридный: досборка невозможна: {exc}", exc) from exc
-        provenance["resumed_from"] = {"run_id": resume_from_run_id, "mode": "hybrid_search",
+        provenance["resumed_from"] = {"run_id": hybrid_checkpoint.get("run_id") or resume_from_run_id,
+                                      "mode": "hybrid_search",
                                       "saved_answers": len(hybrid_checkpoint.get("entries") or [])}
     subject_checkpoint = None
     subject_donor_profile = None
