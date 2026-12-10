@@ -1,4 +1,5 @@
-"""Очереди анализа выбранных пар: по одной в дорожке, дорожки Codex и Claude параллельно.
+"""Очереди анализа выбранных пар: по одной в дорожке, дорожки Codex и Claude параллельно;
+в идущую очередь пары дописываются в конец, отдельный анализ той же подписки очередь ждёт.
 
 Без моделей: прогон подменён."""
 from __future__ import annotations
@@ -237,24 +238,150 @@ def test_codex_and_claude_queues_run_in_parallel_one_pair_at_a_time_each(env, mo
     assert [b["lane"] for b in B.statuses(sid)] == ["codex", "claude"]
 
 
-def test_same_lane_is_refused_and_a_pair_cannot_sit_in_both_queues(env, monkeypatch):
+def _other(built, suffix="x", label="B"):
+    return [{"left_pdf": built["left"]["pdf_path"] + suffix, "right_pdf": built["right"]["pdf_path"], "label": label}]
+
+
+def test_same_lane_appends_with_own_settings_and_a_pair_cannot_sit_in_both_queues(env, monkeypatch):
     built, B = env
     _fake_pairs(B, monkeypatch)
     sid = built["session_id"]
-    gate = threading.Event()
+    gate, entered = threading.Event(), threading.Event()
+    calls = []
 
     def runner(session_id, pair_id, **kwargs):
+        calls.append(kwargs)
+        entered.set()
         gate.wait(5)
         return {"status": "COMPLETED"}
 
-    B.start(sid, _pairs(built), ai_mode=None, model_profile="astra62", runner=runner)
-    other = [{"left_pdf": built["left"]["pdf_path"] + "x", "right_pdf": built["right"]["pdf_path"], "label": "B"}]
-    with pytest.raises(B.BatchConflictError, match="Codex"):
-        B.start(sid, other, ai_mode=None, model_profile="sol62", runner=runner)
+    first = B.start(sid, _pairs(built), ai_mode="FAST", model_profile="astra62", runner=runner)
+    assert first["added"] == 1
+    assert entered.wait(5)
+    appended = B.start(sid, _other(built), ai_mode="DEEP", model_profile="sol62", parallelism=10, runner=runner)
+    assert appended["batch_id"] == first["batch_id"] and appended["lane"] == "codex"
+    assert appended["added"] == 1
+    assert [i["status"] for i in appended["items"]] == ["RUNNING", "QUEUED"]
+    with pytest.raises(B.BatchConflictError, match="уже стоят в очереди Codex"):
+        B.start(sid, _other(built), ai_mode=None, model_profile="sol62", runner=runner)
     with pytest.raises(B.BatchConflictError, match="другой очереди"):
         B.start(sid, _pairs(built), ai_mode=None, model_profile="sonnet55", runner=runner)
     gate.set()
-    assert _wait(B, sid, "codex")["status"] == "DONE"
+    done = _wait(B, sid, "codex")
+    assert done["status"] == "DONE"
+    assert [i["status"] for i in done["items"]] == ["COMPLETED", "COMPLETED"]
+    assert [(c["model_profile"], c["ai_mode"], c["parallelism"]) for c in calls] == [
+        ("astra62", "FAST", 5), ("sol62", "DEEP", 10)]
+
+
+def test_appended_pairs_are_picked_up_and_a_finished_queue_starts_anew(env, monkeypatch):
+    built, B = env
+    _fake_pairs(B, monkeypatch)
+    sid = built["session_id"]
+    gate, entered = threading.Event(), threading.Event()
+    order = []
+
+    def runner(session_id, pair_id, **kwargs):
+        order.append(kwargs["comparison_mode"])
+        entered.set()
+        gate.wait(5)
+        return {"status": "COMPLETED"}
+
+    B.start(sid, _pairs(built), ai_mode=None, model_profile="opus55", runner=runner)
+    assert entered.wait(5)
+    B.start(sid, _other(built, "y", "C"), ai_mode=None, model_profile="opus55", comparison_mode="hybrid",
+            runner=runner)
+    B.start(sid, _other(built, "z", "D"), ai_mode=None, model_profile="sonnet55", runner=runner)
+    gate.set()
+    done = _wait(B, sid, "claude")
+    assert done["status"] == "DONE" and len(done["items"]) == 3
+    assert order == ["standard", "hybrid", "standard"]
+    again = B.start(sid, _pairs(built), ai_mode=None, model_profile="opus55", runner=runner)
+    assert again["batch_id"] != done["batch_id"] and len(again["items"]) == 1
+    assert _wait(B, sid, "claude")["status"] == "DONE"
+
+
+def test_stopping_queue_refuses_new_pairs(env, monkeypatch):
+    built, B = env
+    _fake_pairs(B, monkeypatch)
+    sid = built["session_id"]
+    gate, entered = threading.Event(), threading.Event()
+
+    def runner(session_id, pair_id, **kwargs):
+        entered.set()
+        gate.wait(5)
+        return {"status": "COMPLETED"}
+
+    B.start(sid, _pairs(built), ai_mode=None, model_profile="sol62", runner=runner)
+    assert entered.wait(5)
+    B.stop(sid, "codex")
+    with pytest.raises(B.BatchConflictError, match="останавливается"):
+        B.start(sid, _other(built), ai_mode=None, model_profile="sol62", runner=runner)
+    gate.set()
+    assert _wait(B, sid, "codex")["status"] == "STOPPED"
+
+
+class _Control:
+    def __init__(self, pair_id, model_profile):
+        self.pair_id, self.model_profile = pair_id, model_profile
+
+
+def test_queue_waits_for_a_separate_run_on_the_same_subscription(env, monkeypatch):
+    built, B = env
+    _fake_pairs(B, monkeypatch)
+    sid = built["session_id"]
+    from backend.app.services.stage_comparison import production_orchestrator as O
+    separate = [_Control("other-pair", "opus55"), _Control("codex-pair", "sol62")]
+    monkeypatch.setattr(O, "active_model_runs", lambda session_id: list(separate))
+    monkeypatch.setattr(B, "WAIT_SECONDS", 0.05)
+    started = threading.Event()
+
+    def runner(session_id, pair_id, **kwargs):
+        started.set()
+        return {"status": "COMPLETED"}
+
+    B.start(sid, _pairs(built), ai_mode=None, model_profile="sonnet55", runner=runner)
+    for _ in range(100):
+        state = B.status(sid, "claude")
+        if state.get("waiting"):
+            break
+        threading.Event().wait(0.02)
+    assert "подписка Claude занята" in state["waiting"]
+    assert not started.is_set() and state["items"][0]["status"] == "QUEUED"
+    separate.pop(0)  # отдельный анализ Claude закончился; Codex дорожке Claude не мешает
+    done = _wait(B, sid, "claude")
+    assert started.is_set()
+    assert done["status"] == "DONE" and done["items"][0]["status"] == "COMPLETED"
+    assert done.get("waiting") is None
+
+
+def test_pair_already_running_separately_is_skipped_not_rerun(env, monkeypatch):
+    built, B = env
+    _fake_pairs(B, monkeypatch)
+    sid = built["session_id"]
+    from backend.app.services.stage_comparison import production_orchestrator as O
+    monkeypatch.setattr(O, "active_model_runs", lambda session_id: [_Control("same-pair", None)])
+    monkeypatch.setattr(B.store, "find_pair", lambda session_id, left, right: {"pair": {"id": "same-pair"}})
+    monkeypatch.setattr(B.production_store, "load_artifact",
+                        lambda *a: {"provenance": {"model_profile": "opus55"}})
+    calls = []
+    B.start(sid, _pairs(built), ai_mode=None, model_profile="opus55",
+            runner=lambda *a, **k: calls.append(k) or {"status": "COMPLETED"})
+    done = _wait(B, sid, "claude")
+    assert calls == []
+    assert done["items"][0]["status"] == "SKIPPED" and "отдельно" in done["items"][0]["message"]
+
+
+def test_items_of_older_queues_use_the_queue_settings(env):
+    built, B = env
+    sid = built["session_id"]
+    B._write(sid, {"kind": B.KIND, "status": "RUNNING", "batch_id": "old", "lane": "claude",
+                   "ai_mode": "DEEP", "model_profile": "opus55", "comparison_mode": "hybrid", "parallelism": 20,
+                   "items": [{"left_pdf": "a", "right_pdf": "b", "status": "QUEUED"}]})
+    index, item = B._next(sid, "claude", "old", threading.Event())
+    assert index == 0
+    assert {k: item[k] for k in B.SETTINGS} == {"ai_mode": "DEEP", "model_profile": "opus55",
+                                               "comparison_mode": "hybrid", "parallelism": 20}
 
 
 def test_stop_by_lane_leaves_the_other_queue_running(env, monkeypatch):
@@ -279,3 +406,14 @@ def test_stop_by_lane_leaves_the_other_queue_running(env, monkeypatch):
     gate.set()
     assert _wait(B, sid, "claude")["status"] == "STOPPED"
     assert _wait(B, sid, "codex")["status"] == "DONE"
+
+
+def test_only_model_runs_of_the_session_are_reported(monkeypatch):
+    from backend.app.services.stage_comparison import production_orchestrator as O
+    monkeypatch.setattr(O, "_RUN_CONTROLS", {})
+    run = O._register_run("s1", "p1", "r1", model_run=True, model_profile="opus55")
+    O._register_run("s1", "p2", "r2")  # сведение дублей и прочие не-модельные прогоны
+    O._register_run("s2", "p3", "r3", model_run=True)
+    assert [(c.pair_id, c.model_profile) for c in O.active_model_runs("s1")] == [("p1", "opus55")]
+    O._release_run(run)
+    assert O.active_model_runs("s1") == []

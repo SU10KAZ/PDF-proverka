@@ -74,3 +74,12 @@ it('две очереди: Codex и Claude идут параллельно, па
     expect(B.running([])).toBe(false);
     expect(B.summaries(null)).toEqual([]);
 });
+
+it('очередь, ждущая отдельного анализа той же подписки, говорит об этом', () => {
+    const batch = {lane: 'claude', status: 'RUNNING', waiting: 'ждёт: подписка Claude занята анализом, запущенным отдельно',
+        items: [{left_pdf: '/o/A.pdf', right_pdf: '/n/B.pdf', status: 'QUEUED'}]};
+    expect(B.summary(batch).text).toBe(
+        'Очередь анализа Claude: 0 из 1 готово · ждёт: подписка Claude занята анализом, запущенным отдельно');
+    const running = {...batch, items: [{status: 'RUNNING', label: 'A → B'}]};
+    expect(B.summary(running).text).toBe('Очередь анализа Claude: 0 из 1 готово · сейчас: A → B');
+});

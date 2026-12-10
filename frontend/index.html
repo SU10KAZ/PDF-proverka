@@ -5854,7 +5854,7 @@
                 :object-name="objectName" :session-id="scSession?.id || ''" :pair-rows="scVisiblePairRows"
                 :pairs-loading="scSessionLoading || scObjectsLoading" :can-start="scCatalogCanStart" :pair-status="scCatalogPairStatus"
                 :row-checked="scBatchRowChecked" :all-checked="scBatchAllChecked"
-                :selection-disabled="!scBatchCanQueue || pcReadOnlySources || scSessionLoading || scObjectsLoading"
+                :selection-disabled="pcReadOnlySources || scSessionLoading || scObjectsLoading"
                 @select-pair="scToggleBatchRow" @select-all="scToggleBatchAll"
                 :opening="pcCatalogOpening" :error="pcCatalogError" @open="pcOpenCatalogEntry" @open-pair="scOpenPairRowResult" @start="scStartCatalogPair"
                 :worked-mark="pcWorkedMark" :marking-worked="pcWorkedMarking" @mark-worked="pcMarkPairWorked"></project-comparison-catalog>
@@ -6124,13 +6124,13 @@
                             @click="scAutoMatchDocumentProjects()">Сопоставить автоматически</button>
                             <button v-for="lane in scBatchRunningLanes" :key="'stop-' + lane" class="btn btn-sm btn-secondary" :disabled="scBatchBusy"
                                 @click="scStopBatch(lane)">Остановить очередь {{ lane === 'claude' ? 'Claude' : 'Codex' }}</button>
-                            <button v-if="scBatchCanQueue" class="btn btn-sm btn-primary"
+                            <button class="btn btn-sm btn-primary"
                                 :disabled="pcReadOnlySources || scBatchBusy || scComparisonLaunchBusy || !scBatchSelectedRows.length"
                                 :title="pcReadOnlySources ? 'Для опубликованного набора доступен только просмотр.'
                                     : (scBatchSelectedRows.length ? (scBatchRunning
-                                        ? 'Вторая очередь на модели другого семейства (Codex / Claude) пойдёт параллельно с первой.'
+                                        ? 'Пары встанут в очередь выбранной модели: в конец идущей очереди той же подписки или в свободную очередь другой (Codex / Claude) — она пойдёт параллельно.'
                                         : 'Выбрать режим и модель; пары будут проанализированы по очереди.') : 'Отметьте галочками пары слева.')"
-                                @click="scOpenBatchLaunchDialog()">{{ scBatchRunning ? 'Запустить вторую очередь' : 'Запустить анализ выбранных' }}<template v-if="scBatchSelectedRows.length"> ({{ scBatchSelectedRows.length }})</template></button></div>
+                                @click="scOpenBatchLaunchDialog()">{{ scBatchRunning ? 'Добавить в очередь' : 'Запустить анализ выбранных' }}<template v-if="scBatchSelectedRows.length"> ({{ scBatchSelectedRows.length }})</template></button></div>
                     </div>
                     <div v-if="scBatchError" class="sc-batch-status is-error" role="status">{{ scBatchError }}</div>
                     <div v-for="summary in scBatchSummaries" :key="'batch-' + summary.lane" class="sc-batch-status"
@@ -6171,7 +6171,7 @@
                     <div class="sc-pair-board">
                         <div class="sc-pair-board__header">
                             <span class="sc-batch-head"><input v-if="pcUiEnabled && scBatchSelectableRows.length" type="checkbox" class="sc-batch-check"
-                                :checked="scBatchAllChecked" :disabled="!scBatchCanQueue"
+                                :checked="scBatchAllChecked"
                                 :title="scBatchAllChecked ? 'Снять все галочки' : 'Отметить все пары для анализа'"
                                 aria-label="Отметить все пары для анализа"
                                 @change="scToggleBatchAll($event.target.checked)">№</span>
@@ -6197,7 +6197,7 @@
                                   @dragstart="scStartPairRowDrag($event, row)"
                                   @dragend="scFinishPairRowDrag()">
                                 <input v-if="pcUiEnabled && !pcReadOnlySources && row.left && row.right" type="checkbox" class="sc-batch-check"
-                                    :checked="scBatchRowChecked(row)" :disabled="!scBatchCanQueue || scBatchRowBusy(row)" draggable="false"
+                                    :checked="scBatchRowChecked(row)" :disabled="scBatchRowBusy(row)" draggable="false"
                                     :aria-label="'Отметить пару ' + (visibleIndex + 1) + ' для анализа'" title="Отметить для анализа"
                                     @mousedown.stop @click.stop @change="scToggleBatchRow(row, $event.target.checked)">
                                 <small>{{ visibleIndex + 1 }}</small><i>⠿</i>
@@ -6424,7 +6424,8 @@
                                         <!-- Пункты — столбиком в одном выпадающем списке; у нижней строки доска
                                              прокручивается, чтобы список был виден целиком; после выбора меню закрывается. -->
                                         <div class="pc-pair-menu__list" @click="$event.currentTarget.closest('details').open = false">
-                                            <button class="btn btn-sm btn-secondary" :disabled="pcReadOnlySources || !row.left || !row.right || scPairRowBusy(row) || scComparisonLaunchBusy || scComparisonLaunchAwaitingSheetMap"
+                                            <button class="btn btn-sm btn-secondary" :disabled="pcReadOnlySources || !row.left || !row.right || scPairRowBusy(row) || scBatchRowBusy(row) || scBatchBusy || scComparisonLaunchBusy"
+                                                :title="scBatchRowBusy(row) ? 'Пара уже стоит в очереди анализа' : 'Пара встанет в очередь подписки выбранной модели'"
                                                 @click="scOpenComparisonLaunchDialog(row)">Перезапустить анализ пары</button>
                                             <button class="btn btn-sm btn-secondary" :disabled="pcReadOnlySources || scBoardRemoving || scPairRowBusy(row)"
                                                 @click="scDeleteBoardRow(row)">{{ row.group || (row.left && row.right) ? 'Удалить пару из списка' : 'Удалить проект из списка' }}</button>
@@ -6437,7 +6438,7 @@
                                         </div>
                                     </details>
                                     <button v-else-if="canOperate" class="btn btn-sm btn-primary"
-                                            :disabled="!row.left || !row.right || scPairRowBusy(row) || scComparisonLaunchBusy || scComparisonLaunchAwaitingSheetMap"
+                                            :disabled="!row.left || !row.right || scPairRowBusy(row) || scBatchRowBusy(row) || scBatchBusy || scComparisonLaunchBusy"
                                             @click="scOpenComparisonLaunchDialog(row)">Запустить сравнение</button>
                                     </span>
                                 </div>
@@ -8107,11 +8108,12 @@
             <div class="modal pause-modal">
                 <button type="button" class="modal-close" aria-label="Закрыть"
                         @click="scCloseComparisonLaunchDialog()">×</button>
-                <h3 id="sc-comparison-launch-title">{{ scComparisonLaunchBatch ? 'Анализ выбранных пар' : 'Запустить сравнение' }}</h3>
+                <h3 id="sc-comparison-launch-title">{{ scComparisonLaunchBatch && scComparisonLaunchBatch.length > 1 ? 'Анализ выбранных пар' : 'Запустить сравнение' }}</h3>
                 <p v-if="scComparisonLaunchBatch" class="pause-modal__desc">
-                    Выбрано пар: <b>{{ scComparisonLaunchBatch.length }}</b>. Они будут проанализированы по очереди, одна за другой,
-                    в выбранном режиме и выбранной моделью. Анализ идёт на сервере — вкладку можно закрыть.
-                    Очереди на Codex (Astra, Sol) и на Claude (Opus, Sonnet) идут параллельно, по одной очереди на каждое семейство.
+                    <template v-if="scComparisonLaunchBatch.length > 1">Выбрано пар: <b>{{ scComparisonLaunchBatch.length }}</b>. </template>
+                    Пары встают в очередь подписки выбранной модели — Codex (Astra, Sol) или Claude (Opus, Sonnet).
+                    Очередь свободна — анализ начнётся сразу; идёт — пары встанут в её конец, одна за другой.
+                    Очереди Codex и Claude идут параллельно. Анализ идёт на сервере — вкладку можно закрыть.
                 </p>
                 <p v-else class="pause-modal__desc">Выберите глубину анализа для этого запуска.</p>
                 <ol v-if="scComparisonLaunchBatch" class="sc-batch-list">
@@ -8125,11 +8127,11 @@
                     <legend>Модель анализа</legend>
                     <label v-for="option in scV3ModelOptions" :key="option.code"
                            :class="{'is-selected': scV3Model === option.code}"
-                           :title="scV3ModelLaneBusy(option) ? 'Очередь ' + (option.lane === 'claude' ? 'Claude' : 'Codex') + ' уже идёт' : ''">
+                           :title="scV3ModelLaneBusy(option) ? 'Очередь ' + (option.lane === 'claude' ? 'Claude' : 'Codex') + ' уже идёт: пары встанут в её конец' : ''">
                         <input type="radio" name="sc-v3-model" :value="option.code"
-                               :checked="scV3Model === option.code" :disabled="scComparisonLaunchBusy || scV3ModelLaneBusy(option)"
+                               :checked="scV3Model === option.code" :disabled="scComparisonLaunchBusy"
                                @change="scSelectV3Model(option.code)">
-                        <span>{{ option.label }}<small v-if="scV3ModelLaneBusy(option)"> — очередь {{ option.lane === 'claude' ? 'Claude' : 'Codex' }} занята</small></span>
+                        <span>{{ option.label }}<small v-if="scV3ModelLaneBusy(option)"> — очередь {{ option.lane === 'claude' ? 'Claude' : 'Codex' }} идёт, встанет в конец</small></span>
                     </label>
                 </fieldset>
                 <fieldset class="sc-v3-model-choice">

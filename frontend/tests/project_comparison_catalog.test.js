@@ -336,12 +336,16 @@ describe('all pair rows alongside saved results', () => {
         const start = app.indexOf('        function scCatalogCanStart(');
         const end = app.indexOf('        function scBatchUrl(', start);
         const launches = [];
-        const c = {scGroupStatus: () => null, scPairRowBusy: () => false,
+        let queued = false;
+        const c = {scGroupStatus: () => null, scPairRowBusy: () => false, scBatchRowBusy: () => queued,
             scOpenComparisonLaunchDialog: r => launches.push(r)};
         const flags = ['pcReadOnlySources', 'pcCatalogOpening', 'scSessionLoading', 'scObjectsLoading',
-            'scPairingSaving', 'scPairingMatching', 'scDocumentGroupsBusy', 'scBatchRunning',
-            'scProductionRunActive', 'scComparisonLaunchBusy', 'scComparisonLaunchAwaitingSheetMap'];
+            'scPairingSaving', 'scPairingMatching', 'scDocumentGroupsBusy', 'scBatchBusy', 'scComparisonLaunchBusy'];
         flags.forEach(k => { c[k] = {value: false}; });
+        // Идущие очереди и анализ открытой пары запуску из строки не мешают: пара встанет в очередь.
+        c.scBatchRunning = {value: true};
+        c.scProductionRunActive = {value: true};
+        c.scComparisonLaunchAwaitingSheetMap = {value: true};
         vm.createContext(c);
         vm.runInContext(app.slice(start, end), c);
         const complete = row(0);
@@ -353,6 +357,10 @@ describe('all pair rows alongside saved results', () => {
             c.scStartCatalogPair(complete);
             c[flag].value = false;
         }
+        queued = true;  // пара уже стоит в очереди
+        c.scStartCatalogPair(complete);
+        queued = false;
+        c.scStartCatalogPair(row(2, {comparisonRun: {state: {status: 'RUNNING'}}}));
         c.scGroupStatus = () => ({label: 'Собирается сборка…'});
         c.scStartCatalogPair(complete);
         expect(launches).toHaveLength(1);

@@ -13437,9 +13437,9 @@ const app = createApp({
         const scComparisonLaunchDialogOpen = ref(false);
         const scComparisonLaunchBusy = ref(false);
         const scComparisonLaunchPending = ref(null);
-        let scComparisonLaunchTarget = null;
-        // Очереди анализа выбранных пар: галочки строк и состояние очередей сервера
-        // (две дорожки — Codex и Claude — идут параллельно; scBatch — их список).
+        // Очереди анализа пар: галочки строк и состояние очередей сервера (две дорожки —
+        // подписки Codex и Claude — идут параллельно; scBatch — их список). Запуск пары
+        // из строки тоже идёт через очередь; в занятую дорожку пары дописываются в конец.
         const SC_BATCH = window.StageComparisonBatch;
         const scBatchChecked = reactive({});
         const scBatch = ref([]);
@@ -19294,13 +19294,6 @@ const app = createApp({
         const scBatchSummaries = computed(() => SC_BATCH.summaries(scBatch.value));
         const scBatchBusyLanes = computed(() => SC_BATCH.busyLanes(scBatch.value));
         const scBatchBusyKeys = computed(() => SC_BATCH.busyKeys(scBatch.value));
-        // Новую очередь можно поставить, пока свободна хотя бы одна дорожка из предложенных моделей.
-        const scBatchFreeLanes = computed(() => {
-            const lanes = new Set((scV3ModelOptions.value.length ? scV3ModelOptions.value : [{lane: 'codex'}, {lane: 'claude'}])
-                .map(item => item.lane || 'codex'));
-            return [...lanes].filter(lane => !scBatchBusyLanes.value.has(lane));
-        });
-        const scBatchCanQueue = computed(() => scBatchFreeLanes.value.length > 0);
         const scBatchRunningLanes = computed(() => SC_BATCH.list(scBatch.value)
             .filter(batch => batch.status === 'RUNNING').map(batch => batch.lane || ''));
         const scBatchSelectableRows = computed(() => (pcReadOnlySources.value ? []
@@ -19336,13 +19329,14 @@ const app = createApp({
             return SC_BATCH.badge(SC_BATCH.itemFor(scBatch.value, row));
         }
 
+        // Запуск из строки ставит пару в очередь подписки, поэтому идущие очереди и
+        // анализ другой пары ему не мешают; нельзя только пару, которая уже стоит в очереди.
         function scCatalogCanStart(row) {
             return Boolean(row?.left && row?.right && row.comparisonRun?.state?.status !== 'RUNNING' && !scGroupStatus(row.group)
-                && !pcReadOnlySources.value && !pcCatalogOpening.value && !scPairRowBusy(row)
+                && !pcReadOnlySources.value && !pcCatalogOpening.value && !scPairRowBusy(row) && !scBatchRowBusy(row)
                 && !scSessionLoading.value && !scObjectsLoading.value && !scPairingSaving.value
                 && !scPairingMatching.value && !scDocumentGroupsBusy.value
-                && !scBatchRunning.value && !scProductionRunActive.value
-                && !scComparisonLaunchBusy.value && !scComparisonLaunchAwaitingSheetMap.value);
+                && !scBatchBusy.value && !scComparisonLaunchBusy.value);
         }
 
         function scCatalogPairStatus(row) {
@@ -19386,27 +19380,22 @@ const app = createApp({
             return data && data.batch ? [data.batch] : [];
         }
 
-        // Модель занята, если её дорожка (Codex / Claude) уже ведёт очередь.
+        // Дорожка модели (Codex / Claude) уже ведёт очередь — пары встанут в её конец.
         function scV3ModelLaneBusy(option) {
             return Boolean(scComparisonLaunchBatch.value && option && scBatchBusyLanes.value.has(option.lane || 'codex'));
         }
 
-        function scPickFreeV3Model() {
-            const current = scV3ModelOptions.value.find(item => item.code === scV3Model.value);
-            if (!current || !scV3ModelLaneBusy(current)) return;
-            const free = scV3ModelOptions.value.find(item => !scV3ModelLaneBusy(item));
-            if (free) scV3Model.value = free.code;  // без записи в localStorage: выбор вынужденный
-        }
-
-        async function scOpenBatchLaunchDialog() {
+        async function scOpenQueueLaunchDialog(rows) {
             if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;  // viewer: только просмотр
-            if (!scBatchSelectedRows.value.length || !scBatchCanQueue.value || scBatchBusy.value
-                    || scComparisonLaunchBusy.value) return;
-            scComparisonLaunchBatch.value = SC_BATCH.payload(scBatchSelectedRows.value);
-            scComparisonLaunchTarget = null;
+            const pairs = SC_BATCH.payload(rows);
+            if (!pairs.length || scBatchBusy.value || scComparisonLaunchBusy.value) return;
+            scComparisonLaunchBatch.value = pairs;
             scComparisonLaunchDialogOpen.value = true;
             await scLoadProductionAiModes();
-            scPickFreeV3Model();
+        }
+
+        function scOpenBatchLaunchDialog() {
+            return scOpenQueueLaunchDialog(scBatchSelectedRows.value);
         }
 
         async function scStartBatchLaunch(mode) {
@@ -19431,7 +19420,7 @@ const app = createApp({
                 scClearReactiveRecord(scBatchChecked);
                 void scLoadBatch();
             } catch (error) {
-                scBatchError.value = 'Очередь не запущена: ' + String(error.message || error);
+                scBatchError.value = 'Пары не поставлены в очередь: ' + String(error.message || error);
             } finally {
                 scBatchBusy.value = false;
             }
@@ -19480,15 +19469,16 @@ const app = createApp({
             scOpenComparisonLaunchDialog();
         }
 
+        // Со строкой — пара встаёт в очередь подписки выбранной модели (свободна —
+        // анализ начнётся сразу); без строки — прямой запуск открытой пары.
         function scOpenComparisonLaunchDialog(row = null) {
             if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;  // viewer: только просмотр
+            if (row) {
+                if (row.left && row.right && !scPairRowBusy(row) && !scBatchRowBusy(row)) void scOpenQueueLaunchDialog([row]);
+                return;
+            }
             if (scComparisonLaunchBusy.value || scComparisonLaunchPending.value
                     || scProductionRunActive.value) return;
-            if (row && (!row.left || !row.right || scPairRowBusy(row))) return;
-            scComparisonLaunchTarget = row ? {
-                leftPdf: row.left.pdf_path,
-                rightPdf: row.right.pdf_path,
-            } : null;
             scComparisonLaunchDialogOpen.value = true;
             void scLoadProductionAiModes();
             // Pre-analysis prelinks: one line of what will be reconciled after the analysis (no-op when off).
@@ -19498,7 +19488,6 @@ const app = createApp({
         function scCloseComparisonLaunchDialog() {
             if (scComparisonLaunchBusy.value) return;
             scComparisonLaunchDialogOpen.value = false;
-            scComparisonLaunchTarget = null;
             scComparisonLaunchBatch.value = null;
         }
 
@@ -19552,32 +19541,17 @@ const app = createApp({
                     || !scComparisonLaunchModeAllowed(mode)
                     || scComparisonLaunchBusy.value) return;
             if (scComparisonLaunchBatch.value) return scStartBatchLaunch(mode);
-            const target = scComparisonLaunchTarget;
             scComparisonLaunchDialogOpen.value = false;
-            scComparisonLaunchTarget = null;
             scComparisonLaunchBusy.value = true;
             scProcessingError.value = '';
             scSessionError.value = '';
-            let launchRow = null;
             try {
-                let pairData = scPairData.value;
-                if (target) {
-                    launchRow = scPairRows.value.find(item => (
-                        item.left && item.right
-                        && item.left.pdf_path === target.leftPdf
-                        && item.right.pdf_path === target.rightPdf
-                    ));
-                    if (!launchRow) throw new Error('Пара документов больше не доступна.');
-                    pairData = await scOpenPairRow(launchRow);
-                    if (!pairData) {
-                        throw new Error(scPairRowError(launchRow) || 'Не удалось открыть пару документов.');
-                    }
-                }
+                const pairData = scPairData.value;
                 if (!pairData || !scActivePair.value) {
                     throw new Error('Сначала выберите пару документов.');
                 }
 
-                const inputMode = target ? 'DOCUMENT' : scProductionInputMode.value;
+                const inputMode = scProductionInputMode.value;
                 const {aiMode: selectedAiMode, comparisonMode: selectedComparisonMode} = scLaunchModeParams(mode);
                 scProductionInputMode.value = inputMode;
                 scProductionAiMode.value = selectedAiMode;
@@ -19602,7 +19576,6 @@ const app = createApp({
                 if (plan.action !== 'USE_SAVED') {
                     matching = await scProcessPair(scActivePair.value);
                     if (!matching) throw new Error('Не удалось построить карту листов.');
-                    if (launchRow) scMutablePairRowState(launchRow).status = 'done';
                     plan = SC_PRODUCTION_REVIEW.comparisonLaunchPlan(matching);
                 }
                 if (plan.action === 'USE_SAVED') {
@@ -19626,11 +19599,6 @@ const app = createApp({
                 scComparisonLaunchPending.value = null;
                 scProcessingError.value = String(error.message || error);
                 scSessionError.value = scProcessingError.value;
-                if (launchRow) {
-                    const state = scMutablePairRowState(launchRow);
-                    state.status = 'error';
-                    state.error = scProcessingError.value;
-                }
             } finally {
                 scComparisonLaunchBusy.value = false;
             }
@@ -22634,7 +22602,7 @@ const app = createApp({
             scCancelProductionRun, scResumeProductionRun, scLoadProductionAiModes,
             scComparisonLaunchModeAllowed, scOpenComparisonLaunchDialog,
             scBatch, scBatchBusy, scBatchError, scBatchRunning, scBatchSummaries, scBatchSelectableRows,
-            scBatchCanQueue, scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy,
+            scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy,
             scBatchSelectedRows, scBatchAllChecked, scBatchRowChecked, scToggleBatchRow, scToggleBatchAll,
             scBatchBadge, scOpenBatchLaunchDialog, scStopBatch, scComparisonLaunchBatch,
             scCatalogCanStart, scCatalogPairStatus, scStartCatalogPair,

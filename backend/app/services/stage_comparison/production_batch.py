@@ -1,13 +1,18 @@
 """Очереди анализа нескольких пар: выбранные пары сравниваются по одной.
 
-Инженер отмечает пары на шаге «Загрузка документации», один раз выбирает режим
-и модель, и сервер по очереди выполняет для каждой тот же прогон, что кнопка
-«Запустить сравнение» строки (``run_production_comparison``, ``DOCUMENT``).
+Инженер отмечает пары на шаге «Загрузка документации» (или запускает одну пару
+из меню строки), выбирает режим и модель, и сервер по очереди выполняет для
+каждой пары прогон ``run_production_comparison`` (``DOCUMENT``).
 
-У сессии две независимые очереди — «дорожки» по семейству модели: Codex
-(Astra, Sol) и Claude (Opus, Sonnet). Подписки Codex и Claude не делят
+У сессии две независимые очереди — «дорожки» по семейству модели, то есть по
+подписке: Codex (Astra, Sol) и Claude (Opus, Sonnet). Подписки не делят
 мощности, поэтому дорожки идут параллельно; внутри дорожки пары — строго по
-одной. Дорожку определяет модель очереди.
+одной. Дорожку определяет модель запуска.
+
+Пока дорожка занята, новые пары той же подписки дописываются в конец её
+очереди; режим, модель и параллельность у каждой пары свои. Анализ пары,
+запущенный отдельно (вкладка «Изменения проекта», досборка) на той же
+подписке, тоже занимает дорожку: очередь ждёт его окончания.
 
 Очередь живёт в фоновом потоке процесса backend, поэтому вкладку можно
 закрыть. Состояние пишется в ``<session>/production_batch_<дорожка>.json``
@@ -36,6 +41,10 @@ KIND = "stage_comparison_production_batch"
 ACTIVE = "RUNNING"
 FINAL_ITEM = {"PAUSED", "COMPLETED", "REVIEW", "FAILED", "CANCELLED", "STOPPED", "INTERRUPTED", "SKIPPED"}
 MAX_ITEMS = 100
+#: Настройки запуска пары: у каждой пары свои (пары дописываются в идущую очередь).
+SETTINGS = ("ai_mode", "model_profile", "comparison_mode", "parallelism")
+#: Как часто очередь проверяет, освободилась ли подписка от отдельного анализа.
+WAIT_SECONDS = 15.0
 #: Дорожки очереди = семейства провайдеров ProjectChange V3 (``ModelProfile.selection``).
 LANES = ("codex", "claude")
 LANE_LABELS = {"codex": "Codex", "claude": "Claude"}
@@ -195,7 +204,13 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
           model_profile: str | None, requested_by: str | None = None,
           comparison_mode: str = "standard",
           parallelism: int = 5, runner: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Поставить пары в очередь и сразу начать первую."""
+    """Поставить пары в очередь дорожки модели.
+
+    Дорожка свободна — заводится новая очередь, первая пара начинается сразу.
+    Дорожка занята — пары дописываются в конец идущей очереди со своими
+    режимом, моделью и параллельностью (ответ — эта очередь, ``added`` — сколько
+    пар дописано).
+    """
     from backend.app.services.project_change_v3.parallel_calls import ALLOWED_PARALLELISM
     if type(parallelism) is not int or parallelism not in ALLOWED_PARALLELISM:
         raise ValueError("parallelism must be 5, 10 or 20")
@@ -216,22 +231,24 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
         seen.add((left, right))
         items.append({"left_pdf": left, "right_pdf": right, "label": str(pair.get("label") or "")[:200],
                       "pair_id": None, "status": "QUEUED", "message": "", "run_id": None,
-                      "started_at": None, "finished_at": None})
+                      "started_at": None, "finished_at": None, "queued_at": _now(),
+                      "ai_mode": ai_mode, "model_profile": model_profile,
+                      "comparison_mode": comparison_mode, "parallelism": parallelism})
     if not items:
         raise ValueError("Не выбрано ни одной пары документов.")
     if len(items) > MAX_ITEMS:
         raise ValueError(f"За один раз можно поставить не больше {MAX_ITEMS} пар.")
     lane = lane_for(model_profile)
     with _lock:
-        current = status(session_id, lane)
-        if current and current.get("status") == ACTIVE:
-            raise BatchConflictError(f"Очередь {LANE_LABELS[lane]} этой сессии уже выполняется.")
         taken = _active_keys(session_id, except_lane=lane)
         busy = [item["label"] or item["left_pdf"] for item in items
                 if (item["left_pdf"], item["right_pdf"]) in taken]
         if busy:
             raise BatchConflictError("Пары уже стоят в другой очереди анализа: " + "; ".join(busy[:5])
                                      + (f" и ещё {len(busy) - 5}" if len(busy) > 5 else ""))
+        current = status(session_id, lane)  # потерянная перезапуском очередь здесь становится «прервано»
+        if current and current.get("status") == ACTIVE:
+            return _append(session_id, lane, items)
         batch = {"kind": KIND, "schema_version": 2, "batch_id": uuid.uuid4().hex, "status": ACTIVE, "lane": lane,
                  "ai_mode": ai_mode, "model_profile": model_profile, "parallelism": parallelism, "requested_by": requested_by,
                  "comparison_mode": comparison_mode,
@@ -243,7 +260,26 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
                                   name=f"production-batch-{session_id}-{lane}", daemon=True)
         _threads[(session_id, lane)] = thread
         thread.start()
-        return {**batch, "lane_label": LANE_LABELS[lane]}
+        return {**batch, "lane_label": LANE_LABELS[lane], "added": len(items)}
+
+
+def _append(session_id: str, lane: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Дописать пары в конец идущей очереди дорожки (вызывается под ``_lock``)."""
+    batch = _read(session_id, lane) or {}
+    label = LANE_LABELS[lane]
+    if batch.get("stop_requested"):
+        raise BatchConflictError(f"Очередь {label} останавливается — поставьте пары после её остановки.")
+    present = {(str(item.get("left_pdf") or ""), str(item.get("right_pdf") or ""))
+               for item in batch.get("items") or [] if item.get("status") in ("QUEUED", "RUNNING")}
+    fresh = [item for item in items if (item["left_pdf"], item["right_pdf"]) not in present]
+    if not fresh:
+        raise BatchConflictError(f"Выбранные пары уже стоят в очереди {label}.")
+    waiting = sum(1 for item in batch.get("items") or [] if item.get("status") == "QUEUED")
+    if waiting + len(fresh) > MAX_ITEMS:
+        raise ValueError(f"В очереди {label} может ждать не больше {MAX_ITEMS} пар.")
+    batch.setdefault("items", []).extend(fresh)
+    _write(session_id, batch)
+    return {**batch, "lane_label": label, "added": len(fresh)}
 
 
 def stop(session_id: str, lane: str | None = None, *, cancel_current: bool = False,
@@ -291,6 +327,56 @@ def _update(session_id: str, lane: str, batch_id: str, index: int | None = None,
         return batch
 
 
+def _foreign_run(session_id: str, lane: str) -> str | None:
+    """Пара сессии, которую на подписке дорожки анализирует отдельный запуск."""
+    from . import production_orchestrator
+    for control in production_orchestrator.active_model_runs(session_id):
+        profile = control.model_profile
+        if not profile:  # модель установки или модель дособираемого прогона
+            state = production_store.load_artifact(session_id, control.pair_id, "state") or {}
+            profile = (state.get("provenance") or {}).get("model_profile") or state.get("model_profile")
+        try:
+            if lane_for(profile) == lane:
+                return control.pair_id
+        except ValueError:
+            continue
+    return None
+
+
+def _pair_id(session_id: str, item: dict[str, Any]) -> str:
+    view = store.find_pair(session_id, item["left_pdf"], item["right_pdf"]) or {}
+    return str((view.get("pair") or view).get("id") or "")
+
+
+def _next(session_id: str, lane: str, batch_id: str,
+          stop_event: threading.Event) -> tuple[int, dict[str, Any]] | None:
+    """Следующая пара очереди; пар нет — очередь закрывается (всё под ``_lock``,
+    чтобы дописывание из ``start`` не попало в уже закрытую очередь)."""
+    with _lock:
+        batch = _read(session_id, lane)
+        if not batch or batch.get("batch_id") != batch_id:
+            return None
+        items = batch.get("items") or []
+        if stop_event.is_set():
+            for item in items:
+                if item.get("status") == "QUEUED":
+                    item.update(status="STOPPED", finished_at=_now(),
+                                message="Очередь остановлена до начала анализа этой пары.")
+        index = next((i for i, item in enumerate(items) if item.get("status") == "QUEUED"), None)
+        if index is None:
+            batch.update(status="STOPPED" if stop_event.is_set() else "DONE", finished_at=_now(), waiting=None)
+            _write(session_id, batch)
+            if _threads.get((session_id, lane)) is threading.current_thread():
+                _threads.pop((session_id, lane), None)
+                _stop.pop((session_id, lane), None)
+            return None
+        item = dict(items[index])
+        for key in SETTINGS:  # пункты прежних очередей своих настроек не хранят
+            if key not in item:
+                item[key] = batch.get(key)
+        return index, item
+
+
 def _work(session_id: str, lane: str, batch_id: str, stop_event: threading.Event,
           runner: Callable[..., dict[str, Any]] | None) -> None:
     if runner is None:
@@ -300,12 +386,18 @@ def _work(session_id: str, lane: str, batch_id: str, stop_event: threading.Event
         _update(session_id, lane, batch_id, index, **fields)
 
     try:
-        batch = _read(session_id, lane) or {}
-        for index, item in enumerate(batch.get("items") or []):
-            if stop_event.is_set():
-                update(index, status="STOPPED", finished_at=_now(),
-                       message="Очередь остановлена до начала анализа этой пары.")
+        while (picked := _next(session_id, lane, batch_id, stop_event)) is not None:
+            index, item = picked
+            foreign = _foreign_run(session_id, lane)
+            if foreign and foreign == _pair_id(session_id, item):
+                update(index, status="SKIPPED", finished_at=_now(),
+                       message="По этой паре уже идёт анализ, запущенный отдельно.")
                 continue
+            if foreign:
+                update(waiting=f"ждёт: подписка {LANE_LABELS[lane]} занята анализом, запущенным отдельно")
+                stop_event.wait(WAIT_SECONDS)
+                continue
+            update(waiting=None)
             update(index, status="RUNNING", started_at=_now(), message="Идёт анализ…")
             try:
                 view = store.create_pair(session_id, item["left_pdf"], item["right_pdf"])
@@ -314,9 +406,9 @@ def _work(session_id: str, lane: str, batch_id: str, stop_event: threading.Event
                     raise ValueError("пара не создана")
                 update(index, pair_id=pair_id)
                 state = runner(session_id, pair_id, input_mode="DOCUMENT",
-                               ai_mode=batch.get("ai_mode"), model_profile=batch.get("model_profile"),
-                               comparison_mode=batch.get("comparison_mode", "standard"),
-                               parallelism=batch.get("parallelism", 5)) or {}
+                               ai_mode=item.get("ai_mode"), model_profile=item.get("model_profile"),
+                               comparison_mode=item.get("comparison_mode") or "standard",
+                               parallelism=item.get("parallelism") or 5) or {}
                 result = str(state.get("status") or "FAILED").upper()
                 if state.get("reason_code") == "v3_cancelled":
                     result = "CANCELLED"
@@ -330,7 +422,6 @@ def _work(session_id: str, lane: str, batch_id: str, stop_event: threading.Event
                 logger.exception("production batch: pair %s failed", item.get("label"))
                 update(index, status="FAILED", finished_at=_now(),
                        message=f"Анализ не выполнен ({type(exc).__name__}).")
-        update(status="STOPPED" if stop_event.is_set() else "DONE", finished_at=_now())
     finally:
         with _lock:
             key = (session_id, lane)

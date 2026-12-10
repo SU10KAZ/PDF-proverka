@@ -4,9 +4,10 @@
     root.StageComparisonBatch = api;
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
     'use strict';
-    // Очереди анализа выбранных пар (шаг «Загрузка документации»): галочки у строк,
-    // один выбор режима и модели на очередь. У сессии две независимые очереди —
-    // «дорожки» Codex и Claude: они идут параллельно, внутри дорожки пары по одной.
+    // Очереди анализа пар (шаг «Загрузка документации»): галочки у строк или запуск
+    // пары из её меню. У сессии две независимые очереди — «дорожки» подписок Codex и
+    // Claude: они идут параллельно, внутри дорожки пары по одной; в идущую очередь
+    // пары дописываются в конец, режим и модель у каждой пары свои.
     // Функции принимают и одну очередь, и список очередей (ответ API ``batches``).
     const LANE_LABELS = {codex: 'Codex', claude: 'Claude'};
     const ITEM = {
@@ -66,7 +67,7 @@
         return LANE_LABELS[lane] || String(lane || '');
     }
 
-    // Дорожки, в которых сейчас идёт очередь: в них новую очередь не поставить.
+    // Дорожки, в которых сейчас идёт очередь: новые пары встанут в её конец.
     function busyLanes(batches) {
         return new Set(list(batches).filter(isRunning).map(batch => batch.lane).filter(Boolean));
     }
@@ -122,6 +123,7 @@
         if (isRunning(batch)) {
             text = name + ': ' + done + ' из ' + total + ' готово'
                 + (current ? ' · сейчас: ' + (current.label || 'пара') : '')
+                + (!current && batch.waiting ? ' · ' + batch.waiting : '')
                 + (batch.stop_requested ? ' · остановится после текущей пары' : '');
         } else {
             const how = {DONE: 'выполнена', STOPPED: 'остановлена', INTERRUPTED: 'прервана перезапуском сервера'}[batch.status]

@@ -905,7 +905,7 @@ class ProductionBatchPair(BaseModel):
 
 
 class ProductionBatchRequest(BaseModel):
-    """Очередь анализа выбранных пар: режим и модель — одни на всю очередь."""
+    """Пары в очередь анализа: режим и модель — одни на эти пары (в идущей очереди у пар бывают разные)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -918,7 +918,10 @@ class ProductionBatchRequest(BaseModel):
 
 @router.post("/sessions/{session_id}/production/batch")
 async def start_production_batch(session_id: str, request: ProductionBatchRequest, http_request: Request):
-    """Поставить выбранные пары в очередь дорожки модели (Codex или Claude): по одной внутри дорожки."""
+    """Поставить пары в очередь дорожки модели (Codex или Claude): по одной внутри дорожки.
+
+    Очередь дорожки уже идёт — пары дописываются в её конец (``added`` — сколько дописано).
+    """
     from backend.app.services.stage_comparison import production_batch
     _require_comparison_mode_enabled(request.comparison_mode, request.model_profile)
     if request.model_profile:

@@ -6599,6 +6599,10 @@ class _RunControl:
     cancel_token: Any
     requested_by: str | None = None
     requested_at: str | None = None
+    #: Прогон анализа моделью (V3): по нему очередь пар видит, что подписка занята.
+    model_run: bool = False
+    #: Модель прогона; ``None`` — модель установки или модель дособираемого прогона.
+    model_profile: str | None = None
 
     @property
     def cancelled(self) -> bool:
@@ -6609,12 +6613,15 @@ _RUN_CONTROLS: dict[tuple[str, str], _RunControl] = {}
 _RUN_CONTROLS_LOCK = threading.Lock()
 
 
-def _register_run(session_id: str, pair_id: str, run_id: str) -> _RunControl:
+def _register_run(session_id: str, pair_id: str, run_id: str, *, model_run: bool = False,
+                  model_profile: str | None = None) -> _RunControl:
     control = _RunControl(
         session_id=session_id,
         pair_id=pair_id,
         run_id=run_id,
         cancel_token=ai_gateway.CancelToken(),
+        model_run=model_run,
+        model_profile=model_profile,
     )
     with _RUN_CONTROLS_LOCK:
         _RUN_CONTROLS[(session_id, pair_id)] = control
@@ -6633,6 +6640,12 @@ def _release_run(control: _RunControl | None) -> None:
 def active_run_control(session_id: str, pair_id: str) -> _RunControl | None:
     with _RUN_CONTROLS_LOCK:
         return _RUN_CONTROLS.get((session_id, pair_id))
+
+
+def active_model_runs(session_id: str) -> list[_RunControl]:
+    """Идущие в этом процессе прогоны анализа моделью (V3) пар сессии."""
+    with _RUN_CONTROLS_LOCK:
+        return [control for (sid, _), control in _RUN_CONTROLS.items() if sid == session_id and control.model_run]
 
 
 def _raise_if_cancelled(control: _RunControl | None) -> None:
@@ -6766,7 +6779,8 @@ def run_production_comparison(
         with production_store.production_pair_lock(session_id, pair_id):
             # Same run control as legacy: "Остановить анализ" of this pair
             # must reach the V3 run (token), not answer "run not found".
-            control = _register_run(session_id, pair_id, uuid4().hex)
+            control = _register_run(session_id, pair_id, uuid4().hex, model_run=True,
+                                    model_profile=model_profile)
             try:
                 # Pre-analysis human prelinks are frozen here for the post-analysis
                 # reconciliation and NEVER passed to the engine (flag OFF: no-op).
