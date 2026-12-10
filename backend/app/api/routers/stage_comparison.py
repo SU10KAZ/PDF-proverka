@@ -875,6 +875,16 @@ async def run_production_comparison(
             await run_in_threadpool(v3_resume.resume_options, session_id, pair_id, request.resume_from_run_id)
         except ValueError as exc:  # ResumeRefused, or an unsafe id
             raise HTTPException(400, f"Досборка невозможна: {exc}") from exc
+    from backend.app.services.stage_comparison import v3_runner
+    if v3_runner.handles_engine() and await run_in_threadpool(v3_runner.use_runner):
+        # Прогон ведёт отдельный процесс исполнителя V3: ответ сразу, портал
+        # следит за состоянием пары (см. get_production_state, runner_pending).
+        try:
+            return await run_in_threadpool(
+                v3_runner.submit_pair_run, session_id, pair_id, request.model_dump(),
+            )
+        except production_store.ProductionConflictError as exc:
+            raise HTTPException(409, str(exc)) from exc
     try:
         return await run_in_threadpool(
             production.run_production_comparison,

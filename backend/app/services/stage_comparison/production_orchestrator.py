@@ -6745,6 +6745,12 @@ def cancel_production_comparison(
                 "requested_by": requested_by,
                 "requested_at": requested_at,
             }
+        from . import v3_runner
+        if (v3_runner.cancel_pending("pair_run", session_id=session_id, pair_id=pair_id)
+                or v3_runner.cancel_pending("consolidation", session_id=session_id, pair_id=pair_id)):
+            return {"cancelled": True, "reason_code": "cancelled_before_start", "status": status,
+                    "run_id": (state or {}).get("run_id"), "requested_by": requested_by,
+                    "requested_at": utc_now()}
         return {
             "cancelled": False,
             "reason_code": (
@@ -6792,6 +6798,14 @@ def start_consolidation_stage(session_id: str, pair_id: str) -> dict[str, Any]:
         raise ValueError("у пары нет завершённого прогона V3")
     if not stage.enabled():
         raise ValueError(f"этап сведения дублей выключен ({stage.FLAG}=0)")
+    from . import v3_runner
+    if v3_runner.use_runner():
+        if (production_store.production_pair_runner_active(session_id, pair_id)
+                or v3_runner.find_live("pair_run", session_id=session_id, pair_id=pair_id)
+                or v3_runner.find_live("consolidation", session_id=session_id, pair_id=pair_id)):
+            raise production_store.ProductionConflictError("production pair is being updated")
+        v3_runner.submit("consolidation", {"session_id": session_id, "pair_id": pair_id})
+        return {"started": True, "source_run_id": state["run_id"], "executor": "v3_runner"}
     ready = threading.Event()
     outcome: dict[str, Any] = {}
 
@@ -6816,6 +6830,33 @@ def start_consolidation_stage(session_id: str, pair_id: str) -> dict[str, Any]:
     if "conflict" in outcome:
         raise outcome["conflict"]
     return {"started": True, "source_run_id": state["run_id"]}
+
+
+def run_consolidation_stage(session_id: str, pair_id: str) -> None:
+    """Повтор «Сведения дублей» в этом процессе (процесс заявки исполнителя V3)."""
+    from backend.app.services.project_change_consolidator import stage
+
+    state = production_store.load_artifact(session_id, pair_id, "state")
+    if not stage.source_completed(state):
+        raise ValueError("у пары нет завершённого прогона V3")
+    with production_store.production_pair_lock(session_id, pair_id):
+        control = _register_run(session_id, pair_id, uuid4().hex)
+        try:
+            stage.run(session_id, pair_id, state, cancel_token=control.cancel_token)
+        finally:
+            _release_run(control)
+
+
+def running_run(session_id: str, pair_id: str) -> dict[str, Any] | None:
+    """Идущий прогон пары в ЛЮБОМ процессе: ручка этого процесса или state + живой замок."""
+    control = active_run_control(session_id, pair_id)
+    if control is not None:
+        return {"run_id": control.run_id}
+    state = production_store.load_artifact(session_id, pair_id, "state") or {}
+    if (str(state.get("status") or "") in ACTIVE_RUN_STATUSES
+            and production_store.production_pair_runner_active(session_id, pair_id)):
+        return {"run_id": state.get("run_id")}
+    return None
 
 
 def run_production_comparison(
@@ -7005,7 +7046,43 @@ def _v3_resume_available(session_id: str, pair_id: str, state: Mapping[str, Any]
         return False
 
 
+RUNNER_PENDING_MESSAGE = "Анализ передан исполнителю V3, ожидает запуска…"
+
+
 def get_production_state(session_id: str, pair_id: str) -> dict[str, Any]:
+    """Состояние пары + заявка исполнителя V3, которую прогон ещё не подхватил.
+
+    Между постановкой заявки и захватом замка пары процессом исполнителя
+    state.json ещё прежний (или его нет): без метки портал увидел бы
+    «не идёт» и перестал бы опрашивать.
+    """
+    public = _get_production_state_base(session_id, pair_id)
+    if public.get("runner_active") or str(public.get("status") or "") in ACTIVE_RUN_STATUSES:
+        return public
+    from . import v3_runner
+    try:
+        pending = v3_runner.find_live("pair_run", session_id=session_id, pair_id=pair_id)
+        finished = None if pending else v3_runner.last_finished("pair_run", session_id=session_id,
+                                                                  pair_id=pair_id)
+    except OSError:
+        return public
+    if pending:
+        public.update(status="RUNNING", runner_pending=True, progress=0, current_stage=None,
+                      current_substage=None, message=RUNNER_PENDING_MESSAGE, orphaned_run=False,
+                      run_recoverable=False, resume_available=False)
+        return public
+    if finished and finished.get("outcome") in ("failed", "spawn_failed", "exited") and finished.get("error"):
+        # Процесс исполнителя упал, не дойдя до записи своего состояния.
+        started = _parse_timestamp(public.get("started_at"))
+        submitted = _parse_timestamp(finished.get("submitted_at"))
+        if submitted and (started is None or submitted > started):
+            public["runner_error"] = {"request_id": finished.get("request_id"), "error": finished.get("error"),
+                                      "finished_at": finished.get("finished_at")}
+            public["message"] = f"Исполнитель V3 не смог выполнить запуск ({finished.get('error')})."
+    return public
+
+
+def _get_production_state_base(session_id: str, pair_id: str) -> dict[str, Any]:
     """Read state and compute source staleness without starting a producer."""
     pair = store.get_pair_for_production(session_id, pair_id)
     state = production_store.load_artifact(session_id, pair_id, "state")

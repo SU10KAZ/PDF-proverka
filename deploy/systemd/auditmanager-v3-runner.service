@@ -1,0 +1,68 @@
+# Исполнитель прогонов ProjectChange V3 вне backend (docs/v3_external_runner.md).
+# Песочница и данные — как у боевого auditmanager-backend.service, чтобы пути
+# сессий сравнения и учётные данные моделей совпадали байт в байт.
+[Unit]
+Description=AuditManager ProjectChange V3 runner (supervisor)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=coder
+Group=coder
+SupplementaryGroups=web-ocr-agent-gateway
+Environment=HOME=/home/coder
+Environment=PATH=/home/coder/.local/bin:/usr/local/bin:/usr/bin:/bin
+BindPaths=/srv/auditmanager/data:/home/coder/projects/PDF-proverka
+Type=simple
+WorkingDirectory=/home/coder/auditmanager/current/app
+EnvironmentFile=/etc/auditmanager/backend.secrets.env
+EnvironmentFile=/etc/auditmanager/backend.phaseb.env
+EnvironmentFile=/etc/auditmanager/migration.env
+EnvironmentFile=/home/coder/auditmanager/shared/projectchange-models.env
+# Выбор моделей перечитывается при каждом запуске прогона, без рестарта службы.
+Environment=V3_RUNNER_REFRESH_ENV_FILES=/home/coder/auditmanager/shared/projectchange-models.env
+Environment=V3_RUNNER_RELEASE_LINK=/home/coder/auditmanager/current
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/test -L /home/coder/auditmanager/current
+ExecStartPre=/usr/bin/test -w /home/coder/.codex
+ExecStartPre=/usr/bin/test -w /home/coder/.gemini/jetski-standalone-oauth-token
+ExecStart=/home/coder/auditmanager/current/venv/bin/python -m backend.app.services.stage_comparison.v3_runner serve
+Restart=on-failure
+RestartSec=5s
+# Рестарт/остановка службы снимает только супервизор: процессы идущих прогонов
+# (свои сессии) доживают, новый супервизор их не теряет — живость по замкам.
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+UMask=0077
+
+# Портал важнее фонового анализа: при споре за CPU/диск backend получает
+# вдвое больше (вес по умолчанию 100).
+CPUWeight=50
+IOWeight=50
+Nice=5
+MemoryHigh=20G
+MemoryMax=24G
+OOMScoreAdjust=300
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+ReadOnlyPaths=/home/coder/auditmanager/releases
+ReadWritePaths=/home/coder/projects/PDF-proverka
+ReadWritePaths=/home/coder/.codex
+ReadWritePaths=/home/coder/.gemini
+ReadWritePaths=/home/coder/auditmanager/shared/norms
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

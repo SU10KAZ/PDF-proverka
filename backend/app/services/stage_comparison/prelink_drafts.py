@@ -312,10 +312,10 @@ def launch_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _running_run(session_id: str, pair_id: str) -> dict[str, Any] | None:
-    from .production_orchestrator import active_run_control
+    # Прогон может вести процесс исполнителя V3, а не этот: смотрим и замок пары.
+    from .production_orchestrator import running_run
 
-    control = active_run_control(session_id, pair_id)
-    return {"run_id": control.run_id} if control is not None else None
+    return running_run(session_id, pair_id)
 
 
 def _read_or_conflict(session_id: str, pair_id: str) -> tuple[bytes | None, dict[str, Any] | None]:

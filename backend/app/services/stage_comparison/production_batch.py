@@ -174,11 +174,15 @@ def _lane_lock_held(session_id: str, lane: str) -> bool:
 
 
 def _alive(session_id: str, lane: str) -> bool:
-    """Очередь дорожки ведёт поток этого процесса или живой процесс-владелец замка."""
+    """Очередь дорожки ведёт поток этого процесса, живой процесс-владелец замка
+    или её заявка ждёт исполнителя V3 (замок он возьмёт при запуске)."""
     thread = _threads.get((session_id, lane))
     if thread and thread.is_alive():
         return True
-    return _lane_lock_held(session_id, lane)
+    if _lane_lock_held(session_id, lane):
+        return True
+    from . import v3_runner
+    return v3_runner.find_live("lane", session_id=session_id, lane=lane) is not None
 
 
 def _refresh_pair_statuses(session_id: str, batch: dict[str, Any]) -> None:
@@ -309,6 +313,12 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
                  "comparison_mode": comparison_mode,
                  "created_at": _now(), "finished_at": None, "stop_requested": False, "items": items}
         _write(session_id, batch)
+        from . import v3_runner
+        if runner is None and v3_runner.use_runner():
+            # Очередь ведёт отдельный процесс исполнителя V3, не поток backend.
+            v3_runner.submit("lane", {"session_id": session_id, "lane": lane, "batch_id": batch["batch_id"]},
+                             requested_by=requested_by)
+            return {**batch, "lane_label": LANE_LABELS[lane], "added": len(items), "executor": "v3_runner"}
         stop_event = threading.Event()
         _stop[(session_id, lane)] = stop_event
         thread = threading.Thread(target=_work, args=(session_id, lane, batch["batch_id"], stop_event, runner),
@@ -464,6 +474,15 @@ def _next(session_id: str, lane: str, batch_id: str,
             if key not in item:
                 item[key] = batch.get(key)
         return index, item
+
+
+def run_lane(session_id: str, lane: str, batch_id: str) -> None:
+    """Вести очередь дорожки в этом процессе (процесс заявки исполнителя V3)."""
+    _check_lane(lane)
+    if _lane_lock_held(session_id, lane):
+        logger.warning("production batch: очередь %s/%s уже ведёт другой процесс", session_id, lane)
+        return
+    _work(session_id, lane, batch_id, threading.Event(), None)
 
 
 def _work(session_id: str, lane: str, batch_id: str, stop_event: threading.Event,
