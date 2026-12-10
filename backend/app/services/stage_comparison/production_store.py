@@ -167,6 +167,41 @@ def production_pair_runner_active(session_id: str, pair_id: str) -> bool:
         local.release()
 
 
+# ─── Заявка на остановку прогона, понятная любому процессу ───
+# Ручка прогона (_RunControl с CancelToken) живёт в памяти процесса, который
+# его ведёт. Чтобы «Остановить анализ» доходил до прогона в другом процессе
+# (исполнитель V3 вне backend), остановка дополнительно передаётся файлом в
+# каталоге пары; прогон опрашивает его раз в несколько секунд.
+
+CANCEL_REQUEST_FILE = "cancel_request.json"
+
+
+def cancel_request_path(session_id: str, pair_id: str) -> Path:
+    return paths.production_dir(session_id, pair_id) / CANCEL_REQUEST_FILE
+
+
+def write_cancel_request(session_id: str, pair_id: str, request: Mapping[str, Any]) -> None:
+    path = cancel_request_path(session_id, pair_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(path, dict(request))
+
+
+def read_cancel_request(session_id: str, pair_id: str) -> dict[str, Any] | None:
+    """Заявка или None; нечитаемый файл — как отсутствующий (не роняет прогон)."""
+    try:
+        payload = json.loads(cancel_request_path(session_id, pair_id).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def clear_cancel_request(session_id: str, pair_id: str) -> None:
+    try:
+        cancel_request_path(session_id, pair_id).unlink()
+    except FileNotFoundError:
+        pass
+
+
 def artifact_path(session_id: str, pair_id: str, name: str) -> Path:
     try:
         factory = ARTIFACT_PATHS[name]

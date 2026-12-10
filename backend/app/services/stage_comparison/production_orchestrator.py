@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -6603,6 +6603,10 @@ class _RunControl:
     model_run: bool = False
     #: Модель прогона; ``None`` — модель установки или модель дособираемого прогона.
     model_profile: str | None = None
+    #: Время регистрации (epoch): файловая заявка на остановку, поданная раньше,
+    #: относится к прошлому прогону пары и этот прогон не останавливает.
+    registered_at: float = field(default_factory=time.time)
+    released: threading.Event = field(default_factory=threading.Event)
 
     @property
     def cancelled(self) -> bool:
@@ -6611,6 +6615,43 @@ class _RunControl:
 
 _RUN_CONTROLS: dict[tuple[str, str], _RunControl] = {}
 _RUN_CONTROLS_LOCK = threading.Lock()
+#: Как часто прогон проверяет файловую заявку на остановку из другого процесса.
+CANCEL_REQUEST_POLL_SECONDS = 2.0
+
+
+def _cancel_request_applies(request: Mapping[str, Any], control: _RunControl) -> bool:
+    """Заявка адресована этому прогону: по run_id или подана после его старта."""
+    if request.get("run_id") and request.get("run_id") == control.run_id:
+        return True
+    try:
+        return float(request.get("requested_epoch")) >= control.registered_at
+    except (TypeError, ValueError):
+        return False
+
+
+def _apply_cancel_request(control: _RunControl) -> bool:
+    request = production_store.read_cancel_request(control.session_id, control.pair_id)
+    if not request or not _cancel_request_applies(request, control):
+        return False
+    control.requested_by = request.get("requested_by")
+    control.requested_at = request.get("requested_at") or utc_now()
+    control.cancel_token.cancel()
+    killed = ai_gateway.kill_live_processes(control.run_id)
+    logger.info("production run cancelled by request file: session=%s pair=%s run=%s killed=%s",
+                control.session_id, control.pair_id, control.run_id, killed)
+    return True
+
+
+def _watch_cancel_requests(control: _RunControl) -> None:
+    while not control.released.wait(CANCEL_REQUEST_POLL_SECONDS):
+        if control.cancelled:
+            return
+        try:
+            if _apply_cancel_request(control):
+                return
+        except Exception:  # noqa: BLE001 — наблюдатель не должен ронять прогон
+            logger.exception("cancel request watcher failed: session=%s pair=%s",
+                             control.session_id, control.pair_id)
 
 
 def _register_run(session_id: str, pair_id: str, run_id: str, *, model_run: bool = False,
@@ -6625,16 +6666,28 @@ def _register_run(session_id: str, pair_id: str, run_id: str, *, model_run: bool
     )
     with _RUN_CONTROLS_LOCK:
         _RUN_CONTROLS[(session_id, pair_id)] = control
+    threading.Thread(target=_watch_cancel_requests, args=(control,), daemon=True,
+                     name=f"cancel-watch-{pair_id}").start()
     return control
 
 
 def _release_run(control: _RunControl | None) -> None:
     if control is None:
         return
+    control.released.set()
     with _RUN_CONTROLS_LOCK:
         current = _RUN_CONTROLS.get((control.session_id, control.pair_id))
         if current is control:
             _RUN_CONTROLS.pop((control.session_id, control.pair_id), None)
+    # Отработанная заявка этого прогона больше не нужна; чужую (поданную уже
+    # следующему прогону) не трогаем.
+    try:
+        request = production_store.read_cancel_request(control.session_id, control.pair_id)
+        if request and _cancel_request_applies(request, control):
+            production_store.clear_cancel_request(control.session_id, control.pair_id)
+    except OSError:
+        logger.warning("cancel request cleanup failed: session=%s pair=%s",
+                       control.session_id, control.pair_id)
 
 
 def active_run_control(session_id: str, pair_id: str) -> _RunControl | None:
@@ -6673,6 +6726,25 @@ def cancel_production_comparison(
     if control is None:
         state = production_store.load_artifact(session_id, pair_id, "state")
         status = str((state or {}).get("status") or "NOT_STARTED")
+        if status in ACTIVE_RUN_STATUSES and production_store.production_pair_runner_active(session_id, pair_id):
+            # Прогон ведёт другой процесс (замок пары держит живой исполнитель):
+            # передаём остановку файлом, прогон подхватит её в течение секунд.
+            requested_at = utc_now()
+            production_store.write_cancel_request(session_id, pair_id, {
+                "run_id": (state or {}).get("run_id"),
+                "requested_by": requested_by,
+                "requested_at": requested_at,
+                "requested_epoch": time.time(),
+            })
+            return {
+                "cancelled": True,
+                "reason_code": "cancel_requested",
+                "delivery": "cancel_request_file",
+                "run_id": (state or {}).get("run_id"),
+                "killed_model_sessions": None,
+                "requested_by": requested_by,
+                "requested_at": requested_at,
+            }
         return {
             "cancelled": False,
             "reason_code": (

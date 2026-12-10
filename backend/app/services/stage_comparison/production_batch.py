@@ -27,9 +27,15 @@ import logging
 import os
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+
+try:  # pragma: no cover - Linux production path
+    import fcntl as _fcntl
+except Exception:  # pragma: no cover
+    _fcntl = None
 
 from . import paths as paths_mod
 from . import production_store
@@ -121,9 +127,58 @@ def _read(session_id: str, lane: str) -> dict[str, Any] | None:
     return batch
 
 
+def _lane_lock_path(session_id: str, lane: str) -> Path:
+    return paths_mod.session_dir(session_id) / f".production_batch_{_check_lane(lane)}.lock"
+
+
+@contextmanager
+def _hold_lane_lock(session_id: str, lane: str) -> Iterator[None]:
+    """Замок дорожки на всё время работы её очереди.
+
+    По нему любой процесс видит, что очередь жива, даже если её ведёт другой
+    процесс (исполнитель V3 вне backend). Упавший процесс снимает замок сам.
+    """
+    stream = None
+    try:
+        path = _lane_lock_path(session_id, lane)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stream = path.open("a+", encoding="utf-8")
+        if _fcntl is not None:
+            _fcntl.flock(stream.fileno(), _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+    except (OSError, BlockingIOError):
+        logger.warning("production batch: lane lock unavailable session=%s lane=%s", session_id, lane)
+        if stream is not None:
+            stream.close()
+            stream = None
+    try:
+        yield
+    finally:
+        if stream is not None:
+            stream.close()  # закрытие снимает flock
+
+
+def _lane_lock_held(session_id: str, lane: str) -> bool:
+    path = _lane_lock_path(session_id, lane)
+    if _fcntl is None or not path.exists():
+        return False
+    try:
+        with path.open("a+", encoding="utf-8") as stream:
+            try:
+                _fcntl.flock(stream.fileno(), _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            _fcntl.flock(stream.fileno(), _fcntl.LOCK_UN)
+            return False
+    except OSError:
+        return False
+
+
 def _alive(session_id: str, lane: str) -> bool:
+    """Очередь дорожки ведёт поток этого процесса или живой процесс-владелец замка."""
     thread = _threads.get((session_id, lane))
-    return bool(thread and thread.is_alive())
+    if thread and thread.is_alive():
+        return True
+    return _lane_lock_held(session_id, lane)
 
 
 def _refresh_pair_statuses(session_id: str, batch: dict[str, Any]) -> None:
@@ -327,17 +382,48 @@ def _update(session_id: str, lane: str, batch_id: str, index: int | None = None,
         return batch
 
 
+def _state_profile(state: dict[str, Any]) -> str | None:
+    return (state.get("provenance") or {}).get("model_profile") or state.get("model_profile")
+
+
+def _file_model_runs(session_id: str) -> list[tuple[str, str | None]]:
+    """Идущие прогоны V3 пар сессии в ЛЮБОМ процессе: state RUNNING + живой замок пары."""
+    from .production_orchestrator import ACTIVE_RUN_STATUSES
+    runs: list[tuple[str, str | None]] = []
+    try:
+        pair_dirs = sorted(p for p in paths_mod.pairs_root(session_id).iterdir() if p.is_dir())
+    except OSError:
+        return runs
+    for pair_dir in pair_dirs:
+        pair_id = pair_dir.name
+        try:
+            state = production_store.load_artifact(session_id, pair_id, "state") or {}
+        except Exception:  # noqa: BLE001 — битое состояние одной пары не роняет очередь
+            continue
+        if state.get("engine") != "projectchange_v3" or state.get("status") not in ACTIVE_RUN_STATUSES:
+            continue
+        if production_store.production_pair_runner_active(session_id, pair_id):
+            runs.append((pair_id, _state_profile(state)))
+    return runs
+
+
 def _foreign_run(session_id: str, lane: str) -> str | None:
     """Пара сессии, которую на подписке дорожки анализирует отдельный запуск."""
     from . import production_orchestrator
+    candidates: dict[str, str | None] = {}
     for control in production_orchestrator.active_model_runs(session_id):
         profile = control.model_profile
         if not profile:  # модель установки или модель дособираемого прогона
             state = production_store.load_artifact(session_id, control.pair_id, "state") or {}
-            profile = (state.get("provenance") or {}).get("model_profile") or state.get("model_profile")
+            profile = _state_profile(state)
+        candidates[control.pair_id] = profile
+    # Прогоны, которые ведёт другой процесс (в памяти этого их нет).
+    for pair_id, profile in _file_model_runs(session_id):
+        candidates.setdefault(pair_id, profile)
+    for pair_id, profile in candidates.items():
         try:
             if lane_for(profile) == lane:
-                return control.pair_id
+                return pair_id
         except ValueError:
             continue
     return None
@@ -357,6 +443,9 @@ def _next(session_id: str, lane: str, batch_id: str,
         if not batch or batch.get("batch_id") != batch_id:
             return None
         items = batch.get("items") or []
+        # Остановку мог записать другой процесс: в памяти его события нет.
+        if batch.get("stop_requested"):
+            stop_event.set()
         if stop_event.is_set():
             for item in items:
                 if item.get("status") == "QUEUED":
@@ -379,6 +468,12 @@ def _next(session_id: str, lane: str, batch_id: str,
 
 def _work(session_id: str, lane: str, batch_id: str, stop_event: threading.Event,
           runner: Callable[..., dict[str, Any]] | None) -> None:
+    with _hold_lane_lock(session_id, lane):
+        _work_locked(session_id, lane, batch_id, stop_event, runner)
+
+
+def _work_locked(session_id: str, lane: str, batch_id: str, stop_event: threading.Event,
+                 runner: Callable[..., dict[str, Any]] | None) -> None:
     if runner is None:
         from .production_orchestrator import run_production_comparison as runner
 
