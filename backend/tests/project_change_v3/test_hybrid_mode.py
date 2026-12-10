@@ -199,6 +199,19 @@ def test_disabled_hybrid_mode_is_refused_everywhere(monkeypatch):
             pass
     with pytest.raises(HTTPException):
         api._require_comparison_mode_enabled("hybrid")
+
+
+def test_subjects_mode_is_withdrawn_from_the_portal_unless_enabled(monkeypatch):
+    from fastapi import HTTPException
+    from backend.app.api.routers import stage_comparison as api
+    monkeypatch.delenv(comparison_mode.SUBJECTS_ENV, raising=False)
+    assert [item["code"] for item in api._comparison_mode_choices() if item["code"] == "subjects"] == []
+    with pytest.raises(HTTPException) as refused:
+        api._require_comparison_mode_enabled("subjects", "opus55")
+    assert refused.value.status_code == 400 and "снят" in refused.value.detail
+    api._require_comparison_mode_enabled(None)  # досборка прежнего прогона режим не передаёт
+    monkeypatch.setenv(comparison_mode.SUBJECTS_ENV, "1")
+    assert any(item["code"] == "subjects" for item in api._comparison_mode_choices())
     api._require_comparison_mode_enabled("subjects")
 
 

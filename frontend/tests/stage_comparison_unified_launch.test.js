@@ -42,11 +42,12 @@ describe('единая кнопка запуска сравнения', () => {
         app.indexOf('];', app.indexOf('const scComparisonLaunchModes = [')));
     expect(launchModes).not.toContain("'FAST'");  // «Быстро» в V3 = «Стандартно», кнопки нет
     expect(app).toContain("{code: 'STANDARD', label: 'Стандартно'}");
-    expect(app).toContain("{code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'}");
+    expect(launchModes).not.toContain("'SUBJECTS'");  // «По инженерным предметам» снят 10.12.2026
     expect(html).not.toContain('<legend>Метод сравнения</legend>');
     expect(html).toContain('<span v-if="mode.note">{{ mode.note }}</span>');
     expect(app).toContain("{code: 'HYBRID', label: 'V2 — гибридный'");
-    expect(app).toContain("const SC_LAUNCH_COMPARISON_MODES = {SUBJECTS: 'subjects', HYBRID: 'hybrid'}");
+    expect(app).toContain("const SC_LAUNCH_COMPARISON_MODES = {HYBRID: 'hybrid'}");
+    expect(app).toContain("const scComparisonModesAvailable = ref(['standard']);");
     expect(app).toContain("return {aiMode: comparisonMode === 'standard' ? code : 'STANDARD', comparisonMode}");
     expect(app).toContain('const aiMode = scLaunchModeParams(code).aiMode');
     // Гибрид виден, только если установка его разрешает (comparison_modes из /production/ai-modes).

@@ -533,10 +533,14 @@ def test_http_resume_inherits_experimental_mode(env, monkeypatch):
     app.include_router(stage_comparison.router)
     client = TestClient(app)
     url = f"/api/stage-comparison/sessions/{env['session_id']}/pairs/{gf.PAIR_ID}/production/run"
+    # С портала режим снят: без флага новый запуск отклоняется, досборка прежнего прогона — нет.
+    assert client.post(url, json={'input_mode': 'DOCUMENT', 'comparison_mode': 'subjects'}).status_code == 400
+    monkeypatch.setenv('PROJECT_COMPARISON_V3_SUBJECTS_ENABLED', '1')
     set_test_provider(SubjectFake(handlers=handlers(fail_phase='catalog_new')))
     response = client.post(url, json={'input_mode': 'DOCUMENT', 'comparison_mode': 'subjects'})
     assert response.status_code == 200
     stopped = response.json()
+    monkeypatch.delenv('PROJECT_COMPARISON_V3_SUBJECTS_ENABLED')
     fake = SubjectFake(handlers=handlers())
     set_test_provider(fake)
     response = client.post(url, json={'input_mode': 'DOCUMENT', 'resume_from_run_id': stopped['run_id']})

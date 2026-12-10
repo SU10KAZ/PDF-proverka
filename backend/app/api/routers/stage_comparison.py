@@ -995,11 +995,10 @@ async def get_production_ai_modes():
 
 
 def _comparison_mode_choices() -> list[dict[str, str]]:
-    from backend.app.services.project_change_v3 import hybrid_search
-    items = [
-        {"code": "standard", "label": "Стандартный"},
-        {"code": "subjects", "label": "По инженерным предметам — экспериментальный"},
-    ]
+    from backend.app.services.project_change_v3 import comparison_mode, hybrid_search
+    items = [{"code": "standard", "label": "Стандартный"}]
+    if comparison_mode.subjects_enabled():
+        items.append({"code": "subjects", "label": "По инженерным предметам — экспериментальный"})
     if hybrid_search.lanes():
         # lanes: очереди моделей (Codex/Claude/Gemini), для которых портал показывает кнопку.
         items.append({"code": "hybrid", "label": "V2 — гибридный", "lanes": list(hybrid_search.lanes())})
@@ -1007,8 +1006,10 @@ def _comparison_mode_choices() -> list[dict[str, str]]:
 
 
 def _require_comparison_mode_enabled(mode: str | None, model_profile: str | None = None) -> None:
-    from backend.app.services.project_change_v3 import hybrid_search
+    from backend.app.services.project_change_v3 import comparison_mode, hybrid_search
     from backend.app.services.project_change_v3.contracts import resolve_profile
+    if mode == "subjects" and not comparison_mode.subjects_enabled():
+        raise HTTPException(400, "Режим «По инженерным предметам» снят с портала")
     if mode != "hybrid":
         return
     if not hybrid_search.lanes():

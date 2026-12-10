@@ -294,7 +294,7 @@ describe('стороны, режимы и глубина анализа по-р�
         const launchModes = app.slice(app.indexOf('const scComparisonLaunchModes = ['),
             app.indexOf('];', app.indexOf('const scComparisonLaunchModes = [')));
         expect(launchModes).not.toContain("'FAST'");  // «Быстро» в V3 = «Стандартно», кнопки нет
-        expect(app).toContain("{code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'}");
+        expect(launchModes).not.toContain("'SUBJECTS'");  // «По инженерным предметам» снят 10.12.2026
         expect(html).toContain('<span v-if="mode.note">{{ mode.note }}</span>');
         expect(app).not.toContain("{code: 'OFF'");
     });

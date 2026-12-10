@@ -13410,16 +13410,16 @@ const app = createApp({
             {code: 'DEEP', label: 'Глубокая проверка'},
         ]);
         // «Быстро» в окне запуска нет: движок V3 режим ИИ (FAST/STANDARD/DEEP) не получает,
-        // и «Быстро» работало ровно как «Стандартно». Подписи прежних прогонов «Быстро» остаются.
+        // и «Быстро» работало ровно как «Стандартно». «По инженерным предметам» снят 10.12.2026:
+        // на эталоне ЭОМ в 20 раз дороже стандартного по входу. Подписи прежних прогонов остаются.
         const scComparisonLaunchModes = [
             {code: 'STANDARD', label: 'Стандартно'},
-            {code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'},
             {code: 'HYBRID', label: 'V2 — гибридный', note: 'Текст потоком, чертежи по карте, сверка остатков'},
         ];
         // Кнопка запуска → режим ИИ и алгоритм сравнения. Алгоритмы кроме стандартного идут на «Стандартно».
-        const SC_LAUNCH_COMPARISON_MODES = {SUBJECTS: 'subjects', HYBRID: 'hybrid'};
+        const SC_LAUNCH_COMPARISON_MODES = {HYBRID: 'hybrid'};
         // Алгоритмы, которые разрешает установка (/production/ai-modes → comparison_modes).
-        const scComparisonModesAvailable = ref(['standard', 'subjects']);
+        const scComparisonModesAvailable = ref(['standard']);
         // Для каких очередей моделей (codex/claude) установка разрешает алгоритм; нет записи — для всех.
         const scComparisonModeLanes = ref({});
         function scLaunchModeParams(code) {

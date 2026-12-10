@@ -1,4 +1,5 @@
 """Run-local algorithm selection, independent of model and reasoning depth."""
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -9,6 +10,16 @@ MODES = (STANDARD, SUBJECTS, HYBRID)
 LABELS = {STANDARD: "Стандартный", SUBJECTS: "По инженерным предметам (эксперимент)",
           HYBRID: "V2 — гибридный"}
 _MODE = ContextVar("projectchange_comparison_mode", default=STANDARD)
+
+
+#: «По инженерным предметам» снят с портала 10.12.2026: на эталоне ЭОМ прогон шёл 1 ч 51 мин и
+#: взял 59 млн токенов входа против 2,2–2,8 млн у стандартного. Движок остаётся для стенда и
+#: чтения прежних прогонов; новые запуски через API — только при этом флаге.
+SUBJECTS_ENV = "PROJECT_COMPARISON_V3_SUBJECTS_ENABLED"
+
+
+def subjects_enabled() -> bool:
+    return os.environ.get(SUBJECTS_ENV, "0").strip() == "1"
 
 
 def current():
