@@ -291,7 +291,9 @@ describe('стороны, режимы и глубина анализа по-р�
     it('предлагает инженеру выбрать глубину анализа при запуске', () => {
         expect(html).toContain('Выберите глубину анализа для этого запуска.');
         expect(html).toContain('scComparisonLaunchModes');
-        expect(app).toContain("{code: 'FAST', label: 'Быстро'}");
+        const launchModes = app.slice(app.indexOf('const scComparisonLaunchModes = ['),
+            app.indexOf('];', app.indexOf('const scComparisonLaunchModes = [')));
+        expect(launchModes).not.toContain("'FAST'");  // «Быстро» в V3 = «Стандартно», кнопки нет
         expect(app).toContain("{code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'}");
         expect(html).toContain('<span v-if="mode.note">{{ mode.note }}</span>');
         expect(app).not.toContain("{code: 'OFF'");

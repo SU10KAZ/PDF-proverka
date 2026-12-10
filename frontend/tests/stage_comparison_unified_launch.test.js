@@ -38,7 +38,9 @@ describe('единая кнопка запуска сравнения', () => {
     expect(html).toContain('@click="scOpenComparisonLaunchDialog(row)">Запустить сравнение</button>');
     expect(html).not.toContain('Сопоставить листы');
     expect(html).toContain('v-for="mode in scComparisonLaunchModes"');
-    expect(app).toContain("{code: 'FAST', label: 'Быстро'}");
+    const launchModes = app.slice(app.indexOf('const scComparisonLaunchModes = ['),
+        app.indexOf('];', app.indexOf('const scComparisonLaunchModes = [')));
+    expect(launchModes).not.toContain("'FAST'");  // «Быстро» в V3 = «Стандартно», кнопки нет
     expect(app).toContain("{code: 'STANDARD', label: 'Стандартно'}");
     expect(app).toContain("{code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'}");
     expect(html).not.toContain('<legend>Метод сравнения</legend>');

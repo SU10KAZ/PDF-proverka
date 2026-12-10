@@ -13409,8 +13409,9 @@ const app = createApp({
             {code: 'STANDARD', label: 'Стандартно'},
             {code: 'DEEP', label: 'Глубокая проверка'},
         ]);
+        // «Быстро» в окне запуска нет: движок V3 режим ИИ (FAST/STANDARD/DEEP) не получает,
+        // и «Быстро» работало ровно как «Стандартно». Подписи прежних прогонов «Быстро» остаются.
         const scComparisonLaunchModes = [
-            {code: 'FAST', label: 'Быстро'},
             {code: 'STANDARD', label: 'Стандартно'},
             {code: 'SUBJECTS', label: 'По инженерным предметам', note: 'Экспериментальный'},
             {code: 'HYBRID', label: 'V2 — гибридный', note: 'Текст потоком, чертежи по карте, сверка остатков'},
