@@ -191,6 +191,10 @@ def reusable_records(store_root, prepared, config):
     return found
 
 
+class ShadowCancelled(RuntimeError):
+    """Остановка во время вызовов: проверка и сборка не выполняются (ответы модели сохранены для повтора)."""
+
+
 def run_shadow(bundle: Any, provider: Any, store_root: Path | str, *, max_calls: int,
                watch_roots: Iterable[Path] = (), flags: dict[str, str] | None = None,
                prepared: PreparedRun | None = None, workers: int = 1, reuse_previous: bool = False, should_stop: Callable[[], bool] = lambda: False,
@@ -230,6 +234,10 @@ def run_shadow(bundle: Any, provider: Any, store_root: Path | str, *, max_calls:
 
         records = execute(prepared, provider, max_calls=max_calls, on_record=on_record, should_stop=should_stop,
                           workers=workers, reused=reused)
+        if should_stop():
+            # 11.12.2026: без этой проверки остановленная сводка ещё часами проверяла
+            # все группы (~50 с на группу), оставаясь в портале «идущей».
+            raise ShadowCancelled(f"{sum(r['status'] == 'CANCELLED_BEFORE_SEND' for r in records)} calls not sent")
         by_call = {r["call_id"]: r for r in records}
         outcomes = []
         for c in prepared.calls:

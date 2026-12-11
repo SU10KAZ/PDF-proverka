@@ -231,6 +231,9 @@ def run(session_id: str, pair_id: str, v3_state: Any, *, cancel_token: Any = Non
         _drop_older(session_id, pair_id, store_root, run_id, str(done["consolidator_run_id"]))
         return finish("COMPLETED", **done)
     except Exception as exc:  # noqa: BLE001 — сбой этапа не роняет прогон V3
+        from .shadow import ShadowCancelled
+        if isinstance(exc, ShadowCancelled):
+            return finish("CANCELLED", "cancelled", "Сведение дублей остановлено.")
         log.exception("consolidation stage failed for %s/%s", pair_id, run_id)
         return finish("FAILED", type(exc).__name__, f"{type(exc).__name__}: {exc}"[:500])
     finally:

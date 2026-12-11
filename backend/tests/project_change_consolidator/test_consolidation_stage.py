@@ -212,6 +212,30 @@ def test_cancelled_stage_sends_nothing(env):  # noqa: F811
     assert out["status"] == "CANCELLED" and fake.calls == []
 
 
+def test_stop_during_calls_skips_validation_and_keeps_answers(env, monkeypatch):  # noqa: F811
+    # 11.12.2026: после «Остановить» сводка ещё часами проверяла все 454 группы
+    # (~50 с на группу) и оставалась в портале «идущей».
+    from backend.app.services.project_change_consolidator import shadow
+    from backend.app.services.project_change_v3.provider import FakeProvider
+    from backend.app.services.stage_comparison.ai.gateway import CancelToken
+
+    _client, sid, state = _run_pair(env)
+    token = CancelToken()
+
+    def answer_then_stop(**kwargs):
+        token.cancel()
+        return consolidate(**kwargs)
+    validated = []
+    real_validate = shadow.validate_call
+    monkeypatch.setattr(shadow, "validate_call", lambda *a, **k: validated.append(1) or real_validate(*a, **k))
+    out = S.run(sid, gf.PAIR_ID, state, provider=FakeProvider(handlers={C.STAGE: answer_then_stop}),
+                cancel_token=token)
+    assert (out["status"], out["reason_code"]) == ("CANCELLED", "cancelled") and validated == []
+    again = FakeProvider(handlers={C.STAGE: consolidate})
+    assert S.run(sid, gf.PAIR_ID, state, provider=again)["status"] == "COMPLETED"
+    assert len(again.calls) == 1  # из двух групп одна взята из остановленного запуска
+
+
 def test_retry_endpoint_needs_a_completed_run(env):  # noqa: F811
     client, sid = env["client"], env["session_id"]
     response = client.post(f"/api/stage-comparison/sessions/{sid}/pairs/{gf.PAIR_ID}/production/consolidation")
