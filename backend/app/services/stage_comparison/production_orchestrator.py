@@ -6726,9 +6726,13 @@ def cancel_production_comparison(
     if control is None:
         state = production_store.load_artifact(session_id, pair_id, "state")
         status = str((state or {}).get("status") or "NOT_STARTED")
-        if status in ACTIVE_RUN_STATUSES and production_store.production_pair_runner_active(session_id, pair_id):
-            # Прогон ведёт другой процесс (замок пары держит живой исполнитель):
-            # передаём остановку файлом, прогон подхватит её в течение секунд.
+        from . import v3_runner
+        if production_store.production_pair_runner_active(session_id, pair_id) and (
+                status in ACTIVE_RUN_STATUSES
+                or v3_runner.find_live("consolidation", session_id=session_id, pair_id=pair_id)):
+            # Прогон или сводку ведёт другой процесс (замок пары держит живой
+            # исполнитель; у сводки состояние пары остаётся REVIEW/COMPLETED):
+            # передаём остановку файлом, процесс подхватит её в течение секунд.
             requested_at = utc_now()
             production_store.write_cancel_request(session_id, pair_id, {
                 "run_id": (state or {}).get("run_id"),
@@ -6745,7 +6749,6 @@ def cancel_production_comparison(
                 "requested_by": requested_by,
                 "requested_at": requested_at,
             }
-        from . import v3_runner
         if (v3_runner.cancel_pending("pair_run", session_id=session_id, pair_id=pair_id)
                 or v3_runner.cancel_pending("consolidation", session_id=session_id, pair_id=pair_id)):
             return {"cancelled": True, "reason_code": "cancelled_before_start", "status": status,

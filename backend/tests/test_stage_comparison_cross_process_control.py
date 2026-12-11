@@ -235,3 +235,40 @@ def test_lane_is_busy_while_another_process_runs_a_pair_of_that_subscription(env
         assert B._foreign_run(sid, "codex") is None
     # исполнитель умер: state остался RUNNING, но дорожку он больше не занимает
     assert B._foreign_run(sid, "claude") is None
+
+
+# ─── Сводка (сведение дублей) в исполнителе V3 ───
+# 11.12.2026: сводка пары шла в исполнителе, а портал показывал «Сведение дублей
+# прервано перезапуском портала», не опрашивал ход и не мог её остановить.
+
+def _runner_consolidation(monkeypatch, env, pair_id):
+    from backend.app.services.stage_comparison import v3_runner
+
+    def find_live(kind, **match):
+        if kind == "consolidation" and match == {"session_id": env["sid"], "pair_id": pair_id}:
+            return {"kind": kind, "payload": match, "phase": "active"}
+        return None
+    monkeypatch.setattr(v3_runner, "find_live", find_live)
+
+
+def test_consolidation_running_in_runner_is_live(env, monkeypatch):
+    from backend.app.services.project_change_consolidator import stage
+
+    stage._write(env["sid"], "p1", {"status": "RUNNING", "source_run_id": "r" * 32})
+    assert stage.public_status(env["sid"], "p1", "r" * 32)["status"] == "INTERRUPTED"
+    _runner_consolidation(monkeypatch, env, "p1")
+    public = stage.public_status(env["sid"], "p1", "r" * 32)
+    assert public["status"] == "RUNNING" and public["live"] is True
+
+
+def test_cancel_of_consolidation_in_runner_is_delivered_as_request_file(env, monkeypatch):
+    orch, S, sid = env["orch"], env["S"], env["sid"]
+    S.save_artifact(sid, "p1", "state", {
+        "kind": "stage_comparison_production_state", "session_id": sid, "pair_id": "p1",
+        "status": "REVIEW", "engine": "projectchange_v3", "run_id": "run-done"})
+    with held_by_other_process(_pair_lock(env, "p1")):
+        assert orch.cancel_production_comparison(sid, "p1")["cancelled"] is False  # чужой замок без сводки
+        _runner_consolidation(monkeypatch, env, "p1")
+        result = orch.cancel_production_comparison(sid, "p1", requested_by="engineer")
+    assert result["cancelled"] is True and result["delivery"] == "cancel_request_file"
+    assert S.read_cancel_request(sid, "p1")["requested_by"] == "engineer"

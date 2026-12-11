@@ -235,7 +235,7 @@ def test_public_status_corrects_historical_false_success(monkeypatch, accepted, 
              'stats': {'calls': {'PROVIDER_FAILED': 3, 'ACCEPTED': accepted}}}
     before = copy.deepcopy(saved)
     monkeypatch.setattr(S, 'read_status', lambda *args: saved)
-    monkeypatch.setattr(S, 'is_live', lambda *args: False)
+    monkeypatch.setattr(S, 'is_live', lambda *args, **kwargs: False)
     public = S.public_status('s', 'p', 'r')
     assert public['status'] == expected
     assert public['reason_code'] == 'provider_failed'

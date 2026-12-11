@@ -52,9 +52,19 @@ def source_completed(state: Any) -> bool:
             and state.get("status") in ("COMPLETED", "REVIEW") and bool(state.get("run_id")))
 
 
-def is_live(session_id: str, pair_id: str) -> bool:
+def is_live(session_id: str, pair_id: str, *, include_runner: bool = True) -> bool:
+    """Этап идёт в этом процессе или в исполнителе V3 (отдельная служба, docs/v3_external_runner.md)."""
     with _LIVE_LOCK:
-        return (session_id, pair_id) in _LIVE
+        if (session_id, pair_id) in _LIVE:
+            return True
+    if not include_runner:
+        return False
+    try:
+        from backend.app.services.stage_comparison import v3_runner
+
+        return v3_runner.find_live("consolidation", session_id=session_id, pair_id=pair_id) is not None
+    except Exception:  # noqa: BLE001 — нечитаемая очередь исполнителя не роняет статус
+        return False
 
 
 def _now() -> str:
@@ -80,7 +90,8 @@ def public_status(session_id: str, pair_id: str, run_id: str | None) -> dict[str
     value = read_status(session_id, pair_id)
     if not value or not run_id or value.get("source_run_id") != run_id:
         return None
-    live = is_live(session_id, pair_id)
+    # Очередь исполнителя читается только для RUNNING: каталог зовёт это для каждой пары.
+    live = is_live(session_id, pair_id, include_runner=value.get("status") == "RUNNING")
     out = {**value, "live": live}
     if value.get("status") == "RUNNING" and not live:
         out.update(status="INTERRUPTED", message="Сведение дублей прервано перезапуском портала.")
