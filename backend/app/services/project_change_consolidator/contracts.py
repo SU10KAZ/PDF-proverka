@@ -61,10 +61,13 @@ HINT_TEXT_CHARS = 420
 HINTS_PER_CARD = 6
 PAYLOAD_BUDGET_CHARS = 200_000
 
-ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+# "~" is allowed: the V3 hybrid search de-duplicates repeated model ids as "<id>~N"
+# (project_change_v3/hybrid_search.py), and such ids reach the consolidator as is.
+_ID_CHARS = r"[A-Za-z0-9_.:~-]+"
+ID_RE = re.compile(rf"^{_ID_CHARS}$")
 LOCATION_ID_RE = re.compile(r"^L[0-9]{2,3}$")
-PARAM_REF_RE = re.compile(r"^([A-Za-z0-9_.:-]+)#p([0-9]+)$")
-EVIDENCE_REF_RE = re.compile(r"^([A-Za-z0-9_.:-]+)#e([0-9]+)$")
+PARAM_REF_RE = re.compile(rf"^({_ID_CHARS})#p([0-9]+)$")
+EVIDENCE_REF_RE = re.compile(rf"^({_ID_CHARS})#e([0-9]+)$")
 PLACEHOLDER_RE = re.compile(r"\{\{(P[0-9]+)\.(old|new|unit)\}\}")
 # Evaluation vocabulary that must never reach a model payload.
 LABEL_LEAK_RE = re.compile(

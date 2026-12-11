@@ -89,6 +89,16 @@ def test_unserializable_hint_identity_fails_closed():
     assert exc.value.code == "HINT_ID_UNSERIALIZABLE"
 
 
+def test_hybrid_deduplicated_hint_id_is_accepted():
+    # Пары АР2.6/АР2.7 (10.12.2026): гибридный поиск переименовал дубль в «H005~95»,
+    # сводка падала с HINT_ID_UNSERIALIZABLE.
+    hint = _hint("T-O1N3-H005~95", "x")
+    table = canonical_hints([hint], [("HYB_R_R010", [hint])], method="TEST")
+    assert table.by_key[("HYB_R_R010", "T-O1N3-H005~95")].hint_id == "T-O1N3-H005~95"
+    card = {"projectchange_id": "PC-1~3"}
+    assert card_table({"projectchanges": [card], "projectchange_regions": {"PC-1~3": "R-A"}})["PC-1~3"]
+
+
 def test_card_table_rejects_collision_and_missing_region():
     card = {"projectchange_id": "PC-1"}
     with pytest.raises(IdentityError) as exc:
