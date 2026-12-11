@@ -7,6 +7,7 @@ import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Query
+from fastapi.concurrency import run_in_threadpool
 
 from backend.app.core import portal_auth
 from backend.app.core.attribution import resolve_author, resolve_import_author
@@ -73,7 +74,7 @@ async def get_expert_review(
     _vid: Optional[str] = Depends(use_version),
 ):
     """Загрузить сохранённые решения эксперта для проекта."""
-    data = kb_svc.load_expert_review(project_id)
+    data = await run_in_threadpool(kb_svc.load_expert_review, project_id)
     if data is None:
         return {"project_id": project_id, "has_review": False, "data": None}
     return {"project_id": project_id, "has_review": True, "data": data}
@@ -89,8 +90,16 @@ async def get_kb_entries(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
 ):
-    """Получить записи базы знаний с фильтрацией."""
-    return kb_svc.get_knowledge_base(
+    """Получить записи базы знаний с фильтрацией.
+
+    Чтение — в пуле потоков: подтягивание исходных замечаний по версиям
+    проектов читает диск и шло до часа (11.12.2026, «Отклонённые» по объекту),
+    а в цикле событий это останавливало весь портал. Записи базы знаний
+    (сохранение, отмена, согласование, импорт) в поток НЕ выносятся: журнал
+    решений пишется как «прочитал → изменил → записал» без общей блокировки.
+    """
+    return await run_in_threadpool(
+        kb_svc.get_knowledge_base,
         status=status, section=section, item_type=item_type,
         search=search, object_id=object_id, limit=limit, offset=offset,
     )
@@ -99,7 +108,7 @@ async def get_kb_entries(
 @router.get("/stats")
 async def get_kb_stats(object_id: Optional[str] = Query(None)):
     """Счётчики по вкладкам (rejected, accepted, customer_confirmed, fixed_by_customer)."""
-    return kb_svc.get_kb_stats(object_id=object_id)
+    return await run_in_threadpool(kb_svc.get_kb_stats, object_id=object_id)
 
 
 @router.post("/customer-confirm")
@@ -132,7 +141,7 @@ async def revoke_decision(body: dict):
 @router.get("/patterns")
 async def get_patterns():
     """Получить все обнаруженные паттерны."""
-    patterns = kb_svc.get_patterns()
+    patterns = await run_in_threadpool(kb_svc.get_patterns)
     return {"patterns": patterns}
 
 
