@@ -5843,7 +5843,7 @@
                 <p v-if="pcPipeline.restored" class="pc-comparison-pipeline__note">Статусы этапов восстановлены по сохранённому результату. Время отдельных этапов не записывалось.</p>
                 <p v-else-if="pcPipeline.historical" class="pc-comparison-pipeline__note">Для этого запуска подробная история этапов не сохранена.</p>
             </section>
-            <div v-if="pcUiEnabled && scTab === 'links' && scProductionError" class="sc-shell-error" role="alert">{{ scProductionError }}</div>
+            <div v-if="pcUiEnabled && (scTab === 'links' || scTab === 'diffs') && scProductionError" class="sc-shell-error" role="alert">{{ scProductionError }}</div>
             <sbm-link-notice v-if="scBlockStore" :store="scBlockStore"></sbm-link-notice>
             <!-- viewer: сравнение готовит администратор; здесь — только его состояние -->
             <div v-if="!canOperate && scViewerNotPrepared" class="pc-notice" role="status">{{ scViewerNotPrepared }}</div>

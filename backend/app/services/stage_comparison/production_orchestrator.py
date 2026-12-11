@@ -6729,7 +6729,7 @@ def cancel_production_comparison(
         from . import v3_runner
         if production_store.production_pair_runner_active(session_id, pair_id) and (
                 status in ACTIVE_RUN_STATUSES
-                or v3_runner.find_live("consolidation", session_id=session_id, pair_id=pair_id)):
+                or _consolidation_live_elsewhere(session_id, pair_id)):
             # Прогон или сводку ведёт другой процесс (замок пары держит живой
             # исполнитель; у сводки состояние пары остаётся REVIEW/COMPLETED):
             # передаём остановку файлом, процесс подхватит её в течение секунд.
@@ -6788,6 +6788,16 @@ def _projectchange_consolidation_stage(session_id: str, pair_id: str, state: dic
         logger.exception("consolidation stage hook failed: session=%s pair=%s", session_id, pair_id)
 
 
+def _consolidation_live_elsewhere(session_id: str, pair_id: str) -> bool:
+    """Сведение пары идёт: заявкой ``consolidation`` или внутри очереди/прогона исполнителя."""
+    try:
+        from backend.app.services.project_change_consolidator import stage
+
+        return stage.is_live(session_id, pair_id)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def start_consolidation_stage(session_id: str, pair_id: str) -> dict[str, Any]:
     """Повторить этап «Сведение дублей» для текущего завершённого прогона V3 (в фоне).
 
@@ -6805,7 +6815,7 @@ def start_consolidation_stage(session_id: str, pair_id: str) -> dict[str, Any]:
     if v3_runner.use_runner():
         if (production_store.production_pair_runner_active(session_id, pair_id)
                 or v3_runner.find_live("pair_run", session_id=session_id, pair_id=pair_id)
-                or v3_runner.find_live("consolidation", session_id=session_id, pair_id=pair_id)):
+                or _consolidation_live_elsewhere(session_id, pair_id)):
             raise production_store.ProductionConflictError("production pair is being updated")
         v3_runner.submit("consolidation", {"session_id": session_id, "pair_id": pair_id})
         return {"started": True, "source_run_id": state["run_id"], "executor": "v3_runner"}

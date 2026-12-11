@@ -13832,7 +13832,13 @@ const app = createApp({
                 await scProductionRequest('/consolidation', {fetch: {method: 'POST'}});
                 pcPollConsolidation(scActivePair.value.id, 1500);
             } catch (error) {
-                scProductionError.value = 'Сведение дублей не запущено: ' + String(error.message || error);
+                if (error && error.status === 409) {
+                    // Сведение или анализ пары уже идёт: показать ход вместо ошибки.
+                    scProductionError.value = 'Сведение дублей уже выполняется — дождитесь окончания.';
+                    pcPollConsolidation(scActivePair.value.id, 1500);
+                } else {
+                    scProductionError.value = 'Сведение дублей не запущено: ' + String(error.message || error);
+                }
             } finally {
                 pcConsolidationStarting.value = false;
             }

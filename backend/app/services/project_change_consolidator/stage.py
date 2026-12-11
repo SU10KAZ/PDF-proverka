@@ -52,13 +52,41 @@ def source_completed(state: Any) -> bool:
             and state.get("status") in ("COMPLETED", "REVIEW") and bool(state.get("run_id")))
 
 
+def _owner() -> dict[str, Any]:
+    """Процесс, который ведёт этап: по нему другой процесс отличает живой этап от прерванного."""
+    from backend.app.services.stage_comparison import v3_runner
+
+    pid = os.getpid()
+    return {"pid": pid, "pid_start_time": v3_runner._proc_start_time(pid)}
+
+
+def _owner_alive(status: Any) -> bool:
+    """Жив ли процесс, записавший RUNNING (этап мог прийти из очереди или прогона исполнителя)."""
+    if not isinstance(status, dict) or not isinstance(status.get("pid"), int):
+        return False
+    try:
+        from backend.app.services.stage_comparison import v3_runner
+
+        return v3_runner._process_alive({"pid": status["pid"], "pid_start_time": status.get("pid_start_time")})
+    except Exception:  # noqa: BLE001 — нечитаемый /proc не роняет статус
+        return False
+
+
 def is_live(session_id: str, pair_id: str, *, include_runner: bool = True) -> bool:
-    """Этап идёт в этом процессе или в исполнителе V3 (отдельная служба, docs/v3_external_runner.md)."""
+    """Этап идёт в этом процессе или в другом (исполнитель V3, docs/v3_external_runner.md).
+
+    Другой процесс узнаём по pid в файле статуса: сведение запускают не только
+    заявки ``consolidation``, но и очередь подписки (``lane``) и прогон пары
+    (``pair_run``) сразу после V3 — у них в заявке нет признака этапа.
+    """
     with _LIVE_LOCK:
         if (session_id, pair_id) in _LIVE:
             return True
     if not include_runner:
         return False
+    value = read_status(session_id, pair_id)
+    if value and value.get("status") == "RUNNING" and _owner_alive(value):
+        return True
     try:
         from backend.app.services.stage_comparison import v3_runner
 
@@ -152,6 +180,10 @@ def run(session_id: str, pair_id: str, v3_state: Any, *, cancel_token: Any = Non
     run_id = str(v3_state["run_id"])
     base = {"source_run_id": run_id, "started_at": _now(), "finished_at": None, "consolidator_run_id": None,
             "model": None, "calls_total": None, "calls_done": 0, "stats": None, "reason_code": "", "message": ""}
+    try:
+        base.update(_owner())
+    except Exception:  # noqa: BLE001 — без pid статус по-прежнему виден этому процессу
+        log.exception("consolidation owner pid not recorded for %s", pair_id)
 
     def cancelled() -> bool:
         return bool(cancel_token is not None and getattr(cancel_token, "cancelled", False))

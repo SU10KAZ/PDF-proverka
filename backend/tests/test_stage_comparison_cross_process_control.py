@@ -272,3 +272,85 @@ def test_cancel_of_consolidation_in_runner_is_delivered_as_request_file(env, mon
         result = orch.cancel_production_comparison(sid, "p1", requested_by="engineer")
     assert result["cancelled"] is True and result["delivery"] == "cancel_request_file"
     assert S.read_cancel_request(sid, "p1")["requested_by"] == "engineer"
+
+
+# 11.12.2026 (Спартак, пара p5ee4b809e6): сводку начала очередь подписки (заявка
+# «lane», не «consolidation») — портал показывал «прервано перезапуском», а кнопка
+# «Свести дубли» молча получала 409. Живость теперь по pid в файле статуса.
+
+@contextmanager
+def _sleeper():
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        yield proc
+    finally:
+        proc.kill()
+        proc.wait(10)
+
+
+def _status_of_process(stage, sid, pair_id, pid):
+    from backend.app.services.stage_comparison import v3_runner
+
+    stage._write(sid, pair_id, {"status": "RUNNING", "source_run_id": "r" * 32,
+                                "pid": pid, "pid_start_time": v3_runner._proc_start_time(pid)})
+
+
+def test_consolidation_of_lane_process_is_live_by_pid(env):
+    from backend.app.services.project_change_consolidator import stage
+
+    with _sleeper() as proc:
+        _status_of_process(stage, env["sid"], "p1", proc.pid)
+        public = stage.public_status(env["sid"], "p1", "r" * 32)
+        assert public["status"] == "RUNNING" and public["live"] is True
+    # процесс умер, файл остался RUNNING — это и есть прерванное сведение
+    assert stage.public_status(env["sid"], "p1", "r" * 32)["status"] == "INTERRUPTED"
+
+
+def test_recycled_pid_is_not_taken_for_live_consolidation(env):
+    from backend.app.services.project_change_consolidator import stage
+
+    with _sleeper() as proc:
+        stage._write(env["sid"], "p1", {"status": "RUNNING", "source_run_id": "r" * 32,
+                                        "pid": proc.pid, "pid_start_time": "1"})
+        assert stage.public_status(env["sid"], "p1", "r" * 32)["status"] == "INTERRUPTED"
+
+
+def test_retry_while_lane_consolidates_is_conflict(env, monkeypatch):
+    from backend.app.services.project_change_consolidator import stage
+    from backend.app.services.stage_comparison import v3_runner
+
+    orch, S, sid = env["orch"], env["S"], env["sid"]
+    S.save_artifact(sid, "p1", "state", {
+        "kind": "stage_comparison_production_state", "session_id": sid, "pair_id": "p1",
+        "status": "REVIEW", "engine": "projectchange_v3", "run_id": "r" * 32, "reason_code": "v3_completed"})
+    monkeypatch.setattr(v3_runner, "use_runner", lambda: True)
+    submitted = []
+    monkeypatch.setattr(v3_runner, "submit", lambda *a, **k: submitted.append(a) or {"request_id": "x"})
+    with _sleeper() as proc:
+        _status_of_process(stage, sid, "p1", proc.pid)
+        with pytest.raises(S.ProductionConflictError):
+            orch.start_consolidation_stage(sid, "p1")
+    assert submitted == []
+
+
+def test_consolidation_records_its_process(env, monkeypatch):
+    import os
+
+    from backend.app.services.project_change_consolidator import stage
+
+    seen = {}
+    real_write = stage._write
+
+    def spy(session_id, pair_id, value):
+        seen.setdefault("first", dict(value))
+        return real_write(session_id, pair_id, value)
+    monkeypatch.setattr(stage, "_write", spy)
+    monkeypatch.setattr(stage, "enabled", lambda: True)
+    monkeypatch.setattr(stage, "_drop_older", lambda *a, **k: None)
+    state = {"reason_code": "v3_completed", "status": "REVIEW", "run_id": "r" * 32}
+
+    class _Provider:
+        model = provider = reasoning = None
+    stage.run(env["sid"], "p1", state, provider=_Provider())  # дальше упадёт на чтении прогона — не важно
+    assert seen["first"]["status"] == "RUNNING" and seen["first"]["pid"] == os.getpid()
+    assert seen["first"]["pid_start_time"]
