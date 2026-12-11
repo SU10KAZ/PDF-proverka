@@ -206,14 +206,55 @@ def _group_common(g: dict[str, Any], resp: dict[str, Any], ctx: _Ctx, cluster_ca
             raise GroupInvalid("K5", "NOT_MATERIAL without a reason")
 
 
-def _trace(text: str, ctx: _Ctx, where: str, ids: dict[str, set[str]]) -> None:
+_WORD_CHAR_RE = re.compile(r"[0-9A-Za-zА-Яа-яЁё]")
+
+
+class IdTokens:
+    """Идентификаторы пары для R6: «нет ли в тексте номера карточки, региона или подсказки».
+
+    Раньше на каждый текст собиралось регулярное выражение на КАЖДЫЙ номер пары: на
+    большой паре (3619 карточек, 12 722 подсказки) это ~660 тыс. компиляций и
+    ~2 мин на группу (ИОС1.1 ЭОМ, 11.12.2026). Здесь то же правило за один проход:
+    номер найден, если он стоит в тексте подстрокой, слева и справа от которой нет
+    буквы или цифры (границы те же, что у прежнего выражения). Любое вхождение номера
+    целиком состоит из «символов номеров», поэтому достаточно перебрать подстроки
+    непрерывных отрезков из таких символов.
+    """
+
+    def __init__(self, ids: dict[str, set[str]]):
+        self.kinds = [(kind, {t for t in values if t}) for kind, values in ids.items()]
+        tokens = [t for _kind, values in self.kinds for t in values]
+        self.max_len = max((len(t) for t in tokens), default=0)
+        chars = "".join(sorted(set("".join(tokens))))
+        self._run_re = re.compile(f"[{re.escape(chars)}]+") if chars else None
+
+    def found(self, raw: str) -> tuple[str, str] | None:
+        if self._run_re is None:
+            return None
+        candidates: set[str] = set()
+        for run in self._run_re.finditer(raw):
+            starts = [i for i in range(run.start(), run.end())
+                      if i == 0 or not _WORD_CHAR_RE.fullmatch(raw[i - 1])]
+            ends = {j for j in range(run.start() + 1, run.end() + 1)
+                    if j == len(raw) or not _WORD_CHAR_RE.fullmatch(raw[j])}
+            for i in starts:
+                for j in range(i + 1, min(run.end(), i + self.max_len) + 1):
+                    if j in ends:
+                        candidates.add(raw[i:j])
+        for kind, values in self.kinds:
+            hits = candidates & values
+            if hits:
+                return kind, min(hits)
+        return None
+
+
+def _trace(text: str, ctx: _Ctx, where: str, ids: "dict[str, set[str]] | IdTokens") -> None:
     raw = _strip_placeholders(text)
     if BLOCK_ID_RE.search(raw):
         raise GroupInvalid("R6", f"{where}: block identifier in prose")
-    for kind, values in ids.items():
-        for token in values:
-            if token and re.search(rf"(?<![0-9A-Za-zА-Яа-яЁё]){re.escape(token)}(?![0-9A-Za-zА-Яа-яЁё])", raw):
-                raise GroupInvalid("R6", f"{where}: {kind} identifier {token!r} in prose")
+    hit = (ids if isinstance(ids, IdTokens) else IdTokens(ids)).found(raw)
+    if hit:
+        raise GroupInvalid("R6", f"{where}: {hit[0]} identifier {hit[1]!r} in prose")
     extra = _number_values(raw.replace("−", "-")) - ctx.numbers
     if extra:
         raise GroupInvalid("C4", f"{where}: numbers {sorted(extra)} are not in the members, hints or places")
@@ -223,7 +264,7 @@ def _trace(text: str, ctx: _Ctx, where: str, ids: dict[str, set[str]]) -> None:
 
 
 def _recomposition(g: dict[str, Any], rec: dict[str, Any], ctx: _Ctx, payload: dict[str, Any],
-                   resp: dict[str, Any], ids: dict[str, set[str]]) -> None:
+                   resp: dict[str, Any], ids: "dict[str, set[str]] | IdTokens") -> None:
     members = g["member_refs"]
     # C7 — lengths and non-empty prose
     for key, limit in PROSE_LIMITS.items():
@@ -421,6 +462,7 @@ def validate_call(prepared: Any, call: Any, record: dict[str, Any] | None, *, co
     recs = {r["group_id"]: r for r in resp["recompositions"]}
     ids = {"card": set(prepared.cards), "region": {c.region_id for c in prepared.cards.values()},
            "hint": {e.hint_id for e in prepared.hints.entries} | {e.ref for e in prepared.hints.entries}}
+    ids = IdTokens(ids)
     catalog = {x["location_id"]: x for x in payload["location_catalog"]}
     response_sha = record.get("raw_response_sha256") or sha256_json(resp)
     for g in resp["groups"]:
