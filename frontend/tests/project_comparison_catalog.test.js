@@ -37,6 +37,30 @@ function load(fetchImpl) {
 }
 
 describe('All project comparisons — catalog component', () => {
+    it('filters mobile monitoring rows and reports only valid current stage percentages', () => {
+        const {definition} = load();
+        const step = {status: 'RUNNING', processed: 419, total: 733};
+        const pairRows = ['RUNNING', 'FAILED', 'PAUSED', 'DONE'].map((status, index) => ({
+            index, left: {document_code: 'Пара-' + index}, right: {}, pair: {id: 'p' + index},
+            comparisonRun: {state: {status, pipeline_current: 'A', pipeline_stages: {A: step}}},
+        }));
+        const state = definition.setup({pairRows, sessionId: 's'}, {emit() {}});
+        expect(state.activeCount.value).toBe(1);
+        expect(state.issueCount.value).toBe(2);
+        state.monitor.value = 'active';
+        expect(state.visibleEntries.value).toHaveLength(1);
+        const active = state.visibleEntries.value[0];
+        expect(state.stagePercent(active)).toBe(57);
+        state.progressError.value = true;
+        expect(state.stagePercent(active)).toBeNull();
+        state.progressError.value = false;
+        step.total = 0;
+        expect(state.stagePercent(active)).toBeNull();
+        state.monitor.value = 'issue';
+        state.search.value = 'пара-2';
+        expect(state.visibleEntries.value.map(e => e.title)).toEqual(['Пара-2']);
+    });
+
     it('requests only the selected object and ignores a late response after switching objects', async () => {
         const requests = [];
         const {definition, mounted, watched} = load(url => new Promise(resolve => requests.push({url, resolve})));

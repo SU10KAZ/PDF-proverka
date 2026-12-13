@@ -2165,6 +2165,15 @@
         <!-- ═══ Queue View ═══ -->
         <div v-if="currentView === 'queue'" class="container">
             <div class="queue-view">
+                <section class="phone-audits" v-if="canOperate">
+                    <header><strong>Анализы · {{ phoneAuditIds.length }}</strong>
+                        <button type="button" v-if="canView('stage_comparison')" @click="navigate('/stage-comparison')">Сравнения →</button>
+                    </header>
+                    <div v-for="pid in phoneAuditIds" :key="pid" class="phone-audit">
+                        <b>{{ pid }}</b>
+                        <span>{{ batchProgressText(pid) }}</span>
+                    </div>
+                </section>
                 <div class="queue-view__header">
                     <h2>Очередь</h2>
                     <div class="queue-view__actions">
@@ -5740,6 +5749,7 @@
         <div v-if="currentView === 'stage-comparison'" class="container" data-stage-page :ref="scBindScrollLayout"
              :class="{'sc-container--fit': scTab === 'links' || (pcUiEnabled && scTab === 'diffs'), 'sc-container--scroll': scTab === 'links', 'pc-v1': pcUiEnabled}">
             <div class="sc-steps-bar" :class="{'sc-steps-bar--tight': scTab === 'links'}">
+                <button type="button" v-if="canOperate && scTab === 'upload'" class="phone-queue-link" @click="navigate('/queue')">Анализы · {{ phoneAuditIds.length }} →</button>
                 <div class="project-tabs">
                     <button class="project-tab" :class="{'project-tab--active': scTab==='upload'}" @click="scTab='upload'">
                         <span class="stage-full-label">1. Загрузка документации</span><span class="phone-tab">Проекты</span>

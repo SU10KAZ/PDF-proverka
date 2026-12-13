@@ -116,12 +116,15 @@
                     const entries = computed(() => pairEntries(catalog.value?.entries, props.pairRows,
                         props.objectId, props.objectName, props.sessionId));
                     const search = ref('');
+                    const monitor = ref('all');
                     const visibleEntries = computed(() => {
                         const query = search.value.trim().toLowerCase();
-                        return query ? entries.value.filter(e => String(e.title || '').toLowerCase().includes(query)) : entries.value;
+                        if (!query && monitor.value === 'all') return entries.value;
+                        return entries.value.filter(e => (monitor.value === 'all' || phase(e) === monitor.value)
+                            && String(e.title || '').toLowerCase().includes(query));
                     });
                     const phone = root.matchMedia?.('(max-width: 767px), (pointer: coarse) and (max-height: 500px) and (max-width: 930px)');
-                    const resetSearch = () => { search.value = ''; };
+                    const resetSearch = () => { search.value = ''; monitor.value = 'all'; };
                     phone?.addEventListener?.('change', resetSearch);
                     const progress = ref([]);
                     const progressError = ref(false);
@@ -171,12 +174,38 @@
                     }
                     if (typeof document !== 'undefined' && document.addEventListener)
                         document.addEventListener('visibilitychange', onVisibility);
+                    const liveByPair = computed(() => new Map(progress.value.map(item =>
+                        [item.session_id + '/' + item.pair_id, item.state])));
+                    function currentState(entry) {
+                        const row = entry.selection_pair;
+                        const own = row?.pair?.id && liveByPair.value.get(props.sessionId + '/' + row.pair.id);
+                        return own || liveByPair.value.get(entry.open?.session_id + '/' + entry.open?.pair_id)
+                            || row?.comparisonRun?.state;
+                    }
+                    function phase(entry) {
+                        const state = currentState(entry);
+                        if (!state) return '';
+                        if (state.orphaned_run) return 'issue';
+                        const status = state.status;
+                        if (ACTIVE.has(status)) return 'active';
+                        const stopped = ['FAILED', 'INTERRUPTED', 'PAUSED'];
+                        if (stopped.includes(status)) return 'issue';
+                        if (ACTIVE.has(state.consolidation?.status)) return 'active';
+                        return stopped.includes(state.consolidation?.status) ? 'issue' : '';
+                    }
+                    const activeCount = computed(() => entries.value.filter(e => phase(e) === 'active').length);
+                    const issueCount = computed(() => entries.value.filter(e => phase(e) === 'issue').length);
+                    function stagePercent(entry) {
+                        const state = currentState(entry);
+                        if (progressError.value || state?.status !== 'RUNNING' || state.orphaned_run) return null;
+                        const step = state.pipeline_stages?.[state.pipeline_current || state.current_stage];
+                        if (step?.status !== 'RUNNING' || !Number.isFinite(step.processed) || !Number.isFinite(step.total) || step.total <= 0
+                            || step.processed < 0 || step.processed > step.total) return null;
+                        return Math.floor(100 * step.processed / step.total);
+                    }
                     function rowProgress(entry) {
                         if (progressError.value) return 'Обновление недоступно';
-                        const sid = entry.open?.session_id || props.sessionId;
-                        const pid = entry.open?.pair_id || entry.selection_pair?.pair?.id;
-                        const current = progress.value.find(p => p.session_id === sid && p.pair_id === pid);
-                        return progressLabel(current?.state || entry.selection_pair?.comparisonRun?.state);
+                        return progressLabel(currentState(entry));
                     }
                     let loadId = 0;
                     async function load() {
@@ -233,7 +262,7 @@
                         return 'Отработано: ' + (mark.by || 'инженер')
                             + (at && !Number.isNaN(at.getTime()) ? ', ' + at.toLocaleString('ru-RU') : '');
                     }
-                    return {rowProgress, catalog, entries, search, visibleEntries, loading, overviewLoading, loadError, load, date, model, effort, isRunning, start, startDisabled, selectPair, selectAll, canOperate, canMarkWorked, workedTitle,
+                    return {rowProgress, catalog, entries, search, visibleEntries, monitor, phase, activeCount, issueCount, stagePercent, progressError, loading, overviewLoading, loadError, load, date, model, effort, isRunning, start, startDisabled, selectPair, selectAll, canOperate, canMarkWorked, workedTitle,
                         sourceLabel: s => SOURCE_LABEL[s] || s,
                         open: (entry, options) => (options ? emit('open', entry, options) : emit('open', entry))};
                 },
@@ -244,13 +273,21 @@
                     <div v-if="error" class="pc-notice" role="alert">{{ error }}</div>
                     <p v-if="overviewLoading" class="pc-catalog__empty" role="status">Загрузка сравнений…</p>
                     <p v-else-if="catalog && !pairsLoading && !entries.length" class="pc-catalog__empty">В этом объекте пока нет пар для сравнения.</p>
-                    <div v-if="entries.length" class="phone-search">
+                    <div v-if="entries.length" class="phone-monitor">
+                        <div class="phone-filters" role="group" aria-label="Состояние сравнений">
+                            <button type="button" :aria-pressed="monitor === 'all'" @click="monitor = 'all'">Все {{ entries.length }}</button>
+                            <button type="button" :aria-pressed="monitor === 'active'" @click="monitor = 'active'">В работе {{ activeCount }}</button>
+                            <button type="button" :aria-pressed="monitor === 'issue'" @click="monitor = 'issue'">Сбои и паузы {{ issueCount }}</button>
+                        </div>
+                        <div class="phone-search">
                         <input type="search" v-model="search" aria-label="Поиск по шифру" placeholder="Поиск по шифру" autocomplete="off">
-                        <span role="status">{{ visibleEntries.length }} из {{ entries.length }}</span>
+                        <span v-if="search" role="status">{{ visibleEntries.length }} из {{ entries.length }}</span>
+                        </div>
+                        <small v-if="progressError" role="alert">Нет обновлений. Показаны последние данные.</small>
                     </div>
-                    <p v-if="entries.length && !visibleEntries.length" class="pc-catalog__empty">Шифр не найден</p>
+                    <p v-if="entries.length && !visibleEntries.length" class="pc-catalog__empty">{{ search ? 'Шифр не найден в выбранной группе' : 'Нет сравнений в этой группе' }}</p>
                     <div v-if="visibleEntries.length" class="pc-catalog__scroll">
-                    <table class="pc-catalog__table">
+                    <table class="pc-catalog__table" :class="{'phone-filtered': monitor !== 'all' || search.trim()}">
                         <colgroup><col class="pc-catalog__col-select"><col class="pc-catalog__col-project">
                             <col class="pc-catalog__col-model"><col class="pc-catalog__col-date">
                             <col class="pc-catalog__col-count"><col class="pc-catalog__col-review"><col class="pc-catalog__col-status"><col class="pc-catalog__col-progress"><col class="pc-catalog__col-actions"></colgroup>
@@ -260,7 +297,7 @@
                             <th class="num">Изменения</th><th class="num">Требуют проверки</th><th>Статус</th><th>Ход выполнения</th><th></th></tr></thead>
                         <tbody>
                         <tr v-for="entry in visibleEntries" :key="entry.catalog_entry_id" :data-entry-id="entry.catalog_entry_id"
-                            :class="{'phone-pending': entry.pending_pair && !entry.pending_pair.comparisonRun, 'is-active': entry.catalog_entry_id === activeEntryId}">
+                            :data-phase="phase(entry)" :class="{'phone-no-result': !!entry.pending_pair, 'phone-pending': entry.pending_pair && !entry.pending_pair.comparisonRun, 'is-active': entry.catalog_entry_id === activeEntryId}">
                             <td><input v-if="canOperate && entry.selection_pair" type="checkbox"
                                 :aria-label="'Выбрать для анализа: ' + entry.title"
                                 :checked="rowChecked(entry.selection_pair)" :disabled="selectionDisabled"
@@ -272,7 +309,12 @@
                             <td class="num">{{ entry.counts.unresolved_hints ?? '—' }}</td>
                             <td class="pc-catalog__state"><span class="pc-catalog__state-line"
                                 :title="pairStatus(entry.selection_pair)">{{ pairStatus(entry.selection_pair) }}</span></td>
-                            <td class="pc-catalog__progress" :title="rowProgress(entry)">{{ rowProgress(entry) }}</td>
+                            <td class="pc-catalog__progress" :title="rowProgress(entry)">{{ rowProgress(entry) }}
+                                <span class="phone-meter" v-if="stagePercent(entry) !== null">
+                                    <progress :value="stagePercent(entry)" max="100" aria-label="Выполнение текущего этапа"></progress>
+                                    {{ stagePercent(entry) }}%
+                                </span>
+                            </td>
                             <td v-if="entry.pending_pair" class="pc-catalog__actions">
                                 <span v-if="isRunning(entry)" class="pc-catalog__running" role="status"
                                     aria-label="Сравнение выполняется" title="По этой паре выполняется сравнение">

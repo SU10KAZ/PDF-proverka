@@ -1849,6 +1849,8 @@ const app = createApp({
 
         // ─── Live Status (polling) ───
         const liveStatus = ref({ running: {}, batches: {} });
+        const phoneAuditIds = computed(() => Object.keys(liveStatus.value.running || {})
+            .filter(id => id !== '__BATCH__' && id !== '__ALL__'));
         const elapsedTick = ref(0); // реактивный тик для обновления таймера
         let pollTimer = null;
         let tickTimer = null;
@@ -22293,7 +22295,7 @@ const app = createApp({
             currentFindingStage,
             wsConnected,
             // Live status
-            liveStatus,
+            liveStatus, phoneAuditIds,
             isProjectRunning, getProjectLiveInfo,
             stageLabel, formatElapsed, batchPercent, batchProgressText,
             currentProjectLive,
