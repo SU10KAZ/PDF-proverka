@@ -325,6 +325,20 @@ const app = createApp({
         }
 
         // Sidebar
+        const phoneMenu = ref(false);
+        const phoneScreen = window.matchMedia?.('(max-width: 767px), (pointer: coarse) and (max-height: 500px) and (max-width: 930px)');
+        function setPhoneMenu(open) {
+            phoneMenu.value = open;
+            nextTick(() => document.querySelector(open ? '.phone-close' : '.phone-menu')?.focus({preventScroll: true}));
+        }
+        function onPhoneNavigation(event) {
+            if (phoneMenu.value && event.target.closest('.sidebar-logo, .nav-item, .nav-sub-item, a')) {
+                setPhoneMenu(false);
+            }
+        }
+        function closePhoneMenu() { phoneMenu.value = false; }
+        phoneScreen?.addEventListener?.('change', closePhoneMenu);
+        onUnmounted(() => phoneScreen?.removeEventListener?.('change', closePhoneMenu));
         const sidebarSectionsOpen = ref(false);  // по умолчанию «Разделы» свёрнуты
         const sidebarFilterSection = ref(null);  // null = все разделы
 
@@ -22393,6 +22407,7 @@ const app = createApp({
             supportedDisciplines, getDisciplineColor, disciplineLabel, disciplineBadgeStyle,
             isSectionAuditable, auditableSectionGroups, auditableProjects, selectedAuditableCount,
             objectName, projectsBySection, collapsedSections, toggleSection,
+            phoneMenu, setPhoneMenu, onPhoneNavigation,
             sidebarSectionsOpen, sidebarFilterSection, toggleSectionsNav,
             allSectionsCollapsed, toggleAllSections,
             showEditSection, editSectionCode, editSectionName, editSectionColor,

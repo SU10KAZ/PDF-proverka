@@ -56,6 +56,21 @@ describe('All project comparisons — catalog component', () => {
         expect(state.loading.value).toBe(false);
         expect(state.entries.value).toEqual([]);
     });
+    it('filters mobile titles without changing pair selection or carrying search across versions', () => {
+        const {definition, watched} = load(async () => ({ok: true, json: async () => ({entries: []})}));
+        const pairRows = ['ИОС5.4 (АК)', 'ИОС5.7'].map((code, index) => ({
+            index, left: {document_code: code, pdf_path: 'l' + index}, right: {pdf_path: 'r' + index},
+        }));
+        const state = definition.setup({objectId: 'obj', pairRows}, {emit: () => {}});
+        state.search.value = ' ак ';
+        expect(state.visibleEntries.value.map(e => e.selection_pair)).toEqual([pairRows[0]]);
+        expect(state.entries.value).toHaveLength(2);
+        state.search.value = 'другой';
+        expect(state.visibleEntries.value).toHaveLength(0);
+        watched[0].fn();
+        expect(state.visibleEntries.value).toHaveLength(2);
+    });
+
     it('uses fixed catalog columns so completed results do not resize rows', () => {
         expect(source).toContain('<col class="pc-catalog__col-project">');
         expect(source).not.toContain('<col class="pc-catalog__col-docs">');

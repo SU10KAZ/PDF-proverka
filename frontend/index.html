@@ -29,11 +29,15 @@
     <link rel="stylesheet" href="/static/css/version-comparison-ai.css?v={{js_version}}&ui=ai-report-2">
     <link rel="stylesheet" href="/static/css/version-comparison-batch.css?v={{js_version}}&ui=folder-batch-1">
     <link rel="stylesheet" href="/static/css/version-comparison.css?v={{js_version}}&ui=projects-page-1">
+    <link rel="stylesheet" href="/static/css/mobile.css?v={{js_version}}">
 </head>
 <body>
     <div id="app" v-cloak>
         <!-- SIDEBAR -->
-        <div class="sidebar">
+        <button v-if="phoneMenu" class="phone-shade" aria-label="Закрыть меню" tabindex="-1" @click="setPhoneMenu(false)"></button>
+        <div class="sidebar" id="portal-sidebar" :class="{'phone-open': phoneMenu}"
+             @keydown.esc="setPhoneMenu(false)" @click="onPhoneNavigation">
+            <button type="button" class="phone-close" aria-label="Закрыть меню" @click="setPhoneMenu(false)">×</button>
             <div class="sidebar-logo" @click="navigate('/')">
                 <div class="logo-bars">
                     <span></span><span></span><span></span><span></span><span></span>
@@ -178,10 +182,16 @@
         </div>
 
         <!-- MAIN AREA -->
-        <div class="main-area">
+        <div class="main-area" :inert="phoneMenu || undefined">
 
         <!-- Header -->
         <header class="header">
+            <button type="button" class="phone-menu" aria-label="Открыть меню" aria-controls="portal-sidebar"
+                    :aria-expanded="phoneMenu" @click="setPhoneMenu(true)">
+                <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M3 6h18M3 12h18M3 18h18"/>
+                </svg>
+            </button>
             <div class="header-left" style="position:relative">
                 <span class="header-object-name" @click.stop="toggleHeaderPopover('object')" style="font-size:14px;font-weight:700;color:var(--text);white-space:nowrap;cursor:pointer">{{ objectName || 'Объект' }}
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:middle;margin-left:4px;opacity:.5"><path d="M6 9l6 6 6-6"/></svg>
@@ -5727,21 +5737,21 @@
             <version-comparison-page :portal-object-id="currentObjectId || ''"></version-comparison-page>
         </div>
         <!-- ─── Documentation comparison shell ───────────────────────── -->
-        <div v-if="currentView === 'stage-comparison'" class="container" :ref="scBindScrollLayout"
+        <div v-if="currentView === 'stage-comparison'" class="container" data-stage-page :ref="scBindScrollLayout"
              :class="{'sc-container--fit': scTab === 'links' || (pcUiEnabled && scTab === 'diffs'), 'sc-container--scroll': scTab === 'links', 'pc-v1': pcUiEnabled}">
             <div class="sc-steps-bar" :class="{'sc-steps-bar--tight': scTab === 'links'}">
                 <div class="project-tabs">
                     <button class="project-tab" :class="{'project-tab--active': scTab==='upload'}" @click="scTab='upload'">
-                        1. Загрузка документации
+                        <span class="stage-full-label">1. Загрузка документации</span><span class="phone-tab">Проекты</span>
                     </button>
                     <button class="project-tab" :class="{'project-tab--active': scTab==='links'}" @click="scTab='links'">
-                        2. Сопоставление листов
+                        <span class="stage-full-label">2. Сопоставление листов</span><span class="phone-tab">Листы</span>
                     </button>
                     <button class="project-tab" :class="{'project-tab--active': scTab==='diffs'}" @click="scTab='diffs'">
-                        3. Изменения проекта
+                        <span class="stage-full-label">3. Изменения проекта</span><span class="phone-tab">Изменения</span>
                     </button>
                     <button class="project-tab" :class="{'project-tab--active': scTab==='report'}" @click="scTab='report'">
-                        4. Отчёт
+                        <span class="stage-full-label">4. Отчёт</span><span class="phone-tab">Отчёт</span>
                     </button>
                 </div>
                 <!-- Версии сравнения: у проекта несколько независимых сравнений, у каждого свои комплекты и результат. -->
