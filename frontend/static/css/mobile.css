@@ -248,6 +248,9 @@
   .project-group__name, .group-create-row input { min-width: 0; max-width: 100%; }
 
   /* Only the wide tables scroll. Keep the surrounding controls on screen. */
+  .sched-kpis .sched-kpi { min-width: 0; }
+  .sched-kpi .sched-kpi__body { flex-wrap: wrap; row-gap: 3px; white-space: normal; }
+  .sched-kpi .sched-kpi__label { white-space: normal; }
   .sched-gridwrap .sched-grid { min-width: 720px; }
   .sched-gridwrap--month .sched-grid { min-width: 1260px; }
   .sched-gridwrap .sched-eng-col { width: 132px; min-width: 132px; max-width: 132px; }
