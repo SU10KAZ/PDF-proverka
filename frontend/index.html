@@ -182,7 +182,9 @@
         </div>
 
         <!-- MAIN AREA -->
-        <div class="main-area" :inert="phoneMenu || undefined">
+        <div class="main-area" :inert="phoneMenu || undefined"
+             @touchstart.passive="beginPhoneRefresh" @touchend="finishPhoneRefresh" @touchcancel="cancelPhoneRefresh">
+            <div v-if="pullHint" class="phone-refresh" role="status">{{ pullHint }}</div>
 
         <!-- Header -->
         <header class="header">

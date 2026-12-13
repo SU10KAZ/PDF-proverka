@@ -334,3 +334,13 @@
   .weekly-limits summary span:first-child { max-width: 65px; }
   .weekly-limits summary span { overflow-wrap: anywhere; }
 }
+
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) and (max-width: 930px) {
+  .main-area { overscroll-behavior-y: contain; }
+  .phone-refresh {
+    position: fixed; z-index: 100; top: calc(env(safe-area-inset-top, 0px) + 12px);
+    left: 50%; transform: translateX(-50%); pointer-events: none;
+    font-size: 12px; font-weight: 600; white-space: nowrap; border-radius: 18px;
+    background: #00796e; color: white; padding: 9px 15px; box-shadow: 0 3px 12px #0003;
+  }
+}

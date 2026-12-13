@@ -339,6 +339,52 @@ const app = createApp({
         function closePhoneMenu() { phoneMenu.value = false; }
         phoneScreen?.addEventListener?.('change', closePhoneMenu);
         onUnmounted(() => phoneScreen?.removeEventListener?.('change', closePhoneMenu));
+        // Only intercept a deliberate downward pull at the top of the portal scroll area.
+        const pullHint = ref('');
+        const pullThreshold = 85;
+        let pull = null;
+        function refreshBlocked() {
+            return !phoneScreen?.matches || phoneMenu.value || scUploadsActive.value || uploadLoading.value
+                || scPairingDirty.value || scPairingSaving.value || schedPlanEdit.value
+                || (window.visualViewport?.scale || 1) > 1.01
+                || document.querySelector('.modal-overlay, .modal-backdrop, [aria-modal="true"], .weekly-limits[open], .dash-object-picker');
+        }
+        function cancelPhoneRefresh() {
+            pull?.area.removeEventListener('touchmove', movePhoneRefresh);
+            pull = null;
+            pullHint.value = '';
+        }
+        function beginPhoneRefresh(event) {
+            cancelPhoneRefresh();
+            const area = event.currentTarget;
+            if (event.touches.length !== 1 || area.scrollTop > 0 || refreshBlocked()) return;
+            if (event.target.closest('input,select,textarea,[contenteditable],canvas,iframe,.modal-card,.queue-item__handle')) return;
+            for (let node = event.target; node && node !== area; node = node.parentElement) {
+                if (node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY)) return;
+            }
+            const point = event.touches[0];
+            if (point.clientX < 20 || point.clientX > window.innerWidth - 20) return;
+            pull = {area, x:point.clientX, y:point.clientY, ready:false};
+            area.addEventListener('touchmove', movePhoneRefresh, {passive:false});
+        }
+        function movePhoneRefresh(event) {
+            if (!pull || event.touches.length !== 1 || pull.area.scrollTop > 0) return cancelPhoneRefresh();
+            const point = event.touches[0];
+            const dy = point.clientY - pull.y, dx = Math.abs(point.clientX - pull.x);
+            if (dy < -3 || dx > Math.max(8, dy * 0.65)) return cancelPhoneRefresh();
+            if (dy > 0 && event.cancelable) event.preventDefault();
+            pull.ready = dy >= pullThreshold;
+            pullHint.value = pull.ready ? 'Отпустите для обновления' : dy > 15 ? 'Потяните вниз' : '';
+        }
+        function finishPhoneRefresh(event) {
+            const reload = pull?.ready && !event.touches.length && pull.area.scrollTop <= 0 && !refreshBlocked();
+            cancelPhoneRefresh();
+            if (reload) {
+                if (event.cancelable) event.preventDefault();
+                window.location.reload();
+            }
+        }
+        onUnmounted(cancelPhoneRefresh);
         const sidebarSectionsOpen = ref(false);  // по умолчанию «Разделы» свёрнуты
         const sidebarFilterSection = ref(null);  // null = все разделы
 
@@ -22419,6 +22465,7 @@ const app = createApp({
             isSectionAuditable, auditableSectionGroups, auditableProjects, selectedAuditableCount,
             objectName, projectsBySection, collapsedSections, toggleSection,
             phoneMenu, setPhoneMenu, onPhoneNavigation,
+            pullHint, beginPhoneRefresh, finishPhoneRefresh, cancelPhoneRefresh,
             sidebarSectionsOpen, sidebarFilterSection, toggleSectionsNav,
             allSectionsCollapsed, toggleAllSections,
             showEditSection, editSectionCode, editSectionName, editSectionColor,
