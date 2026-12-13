@@ -599,3 +599,50 @@ def test_progress_rereads_state_only_after_it_changes(tmp_path, monkeypatch):
     os.utime(saved, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
     assert catalog._compact_state(saved)['status'] == 'REVIEW'
     assert len(reads) == 2
+
+
+def test_scoped_summary_reuses_only_unchanged_verified_files(env):
+    _run(env)
+    catalog = env['catalog']
+    first = _build(env, object_id=gf.OBJECT_ID)
+    assert len(first['entries']) == 1
+    assert _build(env, object_id=gf.OBJECT_ID) == first
+    assert catalog._verified_summary.cache_info().hits == 1
+    pdf = Path(env['right']['pdf_path'])
+    stat = pdf.stat()
+    original = pdf.read_bytes()
+    pdf.write_bytes(b'!' + original[1:])
+    os.utime(pdf, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    changed = _build(env, object_id=gf.OBJECT_ID)
+    assert not changed['entries']
+    assert changed['diagnostics'][0]['reason'] == 'SOURCE_PDF_CHANGED_AFTER_RUN'
+
+
+def test_concurrent_catalog_requests_share_build(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from backend.app.services.project_change_catalog import catalog
+    catalog.clear_cache()
+    calls = []
+    ready = threading.Barrier(6)
+    release = threading.Event()
+
+    def build(**kwargs):
+        calls.append(kwargs)
+        assert release.wait(5)
+        return {'entries': ['ok']}
+
+    def load():
+        ready.wait(timeout=5)
+        return catalog.cached_catalog(object_id='test', comparison_version='cv002')
+
+    monkeypatch.setattr(catalog, 'build_catalog', build)
+    try:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            jobs = [pool.submit(load) for _ in range(5)]
+            ready.wait(timeout=5)
+            release.set()
+            assert all(job.result()['entries'] == ['ok'] for job in jobs)
+        assert len(calls) == 1
+    finally:
+        catalog.clear_cache()

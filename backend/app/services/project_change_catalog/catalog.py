@@ -18,6 +18,8 @@ guard rejects any entry that would carry such markers.  Nothing is written.
 """
 from __future__ import annotations
 
+from copy import deepcopy
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -50,7 +52,10 @@ TRUTH_TOKENS = re.compile(r"\b(REAL15|PROVEN10|F13|SUPPORTED|PARTIALLY_SUPPORTED
 TRUTH_KEYS = re.compile(r"source[_-]first|expected[_-]changes|recall|quality[_-]audit|miss[_-]trace", re.IGNORECASE)
 _CACHE_TTL_SECONDS = 15.0
 _cache_lock = threading.Lock()
-_cache: dict[tuple[bool, str | None], tuple[float, dict[str, Any]]] = {}
+_build_locks = tuple(threading.Lock() for _ in range(64))
+_entry_locks = tuple(threading.Lock() for _ in range(128))
+_cache_epoch = 0
+_cache: dict[tuple[bool, str | None, str | None], tuple[float, dict[str, Any]]] = {}
 _snapshot_services: dict[str, Any] = {}
 _region_counts: dict[tuple[str, int, int], int] = {}
 
@@ -585,6 +590,58 @@ def _public(entry: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in entry.items() if not k.startswith("_")}
 
 
+def _identity(path: Path):
+    st = path.stat()
+    return (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _dependencies(sid, pid, rid):
+    """Only immutable runs with their own mapping can reuse a verified summary."""
+    from backend.app.services.project_change_v3 import presentation, run_storage
+    from backend.app.services.stage_comparison import paths
+
+    directory = run_storage.run_dir(sid, pid, rid)
+    manifest_path = directory / 'run_manifest.json'
+    mapping = directory / 'human_mapping' / 'ui_data.json'
+    if not mapping.is_file() or not manifest_path.is_file():
+        return None
+    files = [paths.session_json_path(sid), paths.pair_json_path(sid, pid),
+             run_storage.root(sid, pid) / 'current_run.json', manifest_path, mapping]
+    manifest = run_storage.read(manifest_path)
+    for artifact in manifest['artifacts'].values():
+        ref = artifact['ref']
+        if Path(ref).name != ref:
+            return None
+        files.append(directory / ref)
+    files.extend(directory / name for name in ('state.json', 'project_change_v3_result.json',
+                                              'project_change_v3_semantic_map.json'))
+    resolved = presentation._resolved_paths(sid, pid)
+    files.extend(Path(resolved[side][key]) for side in ('OLD', 'NEW')
+                 for key in ('pdf', 'blocks', 'markdown'))
+    return tuple(_identity(path) for path in files)
+
+
+@lru_cache(maxsize=512)
+def _verified_summary(sid, pid, rid, oid, name, dependencies):
+    entry = _live_entry(sid, pid, {oid: name}, scoped_object_id=oid)
+    if dependencies != _dependencies(sid, pid, rid):
+        raise EntryRejected('DIAGNOSTIC_ONLY', 'FILES_CHANGED_DURING_READ')
+    return entry
+
+
+def _catalog_entry(sid, pid, rid, objects, oid):
+    if oid and rid:
+        with _entry_locks[hash((sid, pid, rid)) % len(_entry_locks)]:
+            try:
+                dependencies = _dependencies(sid, pid, rid)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                dependencies = None
+            if dependencies:
+                # Primary selection mutates entries; never share it across scopes.
+                return deepcopy(_verified_summary(sid, pid, rid, oid, objects.get(oid, oid), dependencies))
+    return _live_entry(sid, pid, objects, scoped_object_id=oid)
+
+
 def build_catalog(*, include_diagnostics: bool = False, registry: Path | None = None,
                   data_root: Path | None = None, object_id: str | None = None,
                   comparison_version: str | None = None) -> dict[str, Any]:
@@ -603,7 +660,7 @@ def build_catalog(*, include_diagnostics: bool = False, registry: Path | None = 
     for session_id, pair_id, rid in candidates:
         try:
             with run_storage.selected(session_id, pair_id, rid) if rid else contextlib.nullcontext():
-                entry = _live_entry(session_id, pair_id, objects, scoped_object_id=object_id)
+                entry = _catalog_entry(session_id, pair_id, rid, objects, object_id)
             if entry is not None:
                 assert_no_truth(_public(entry))
                 entries.append(entry)
@@ -660,23 +717,32 @@ def build_catalog(*, include_diagnostics: bool = False, registry: Path | None = 
 
 def cached_catalog(*, include_diagnostics: bool = False, object_id: str | None = None,
                    comparison_version: str | None = None) -> dict[str, Any]:
-    now = time.monotonic()
     key = (include_diagnostics, object_id, comparison_version)
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and now - hit[0] < _CACHE_TTL_SECONDS:
+        if hit and time.monotonic() - hit[0] < _CACHE_TTL_SECONDS:
             return hit[1]
-    value = build_catalog(include_diagnostics=include_diagnostics, object_id=object_id,
-                          comparison_version=comparison_version)
-    with _cache_lock:
-        # A slow cold build must still get a full cache lifetime.
-        _cache[key] = (time.monotonic(), value)
-    return value
+    # Concurrent page loads should share the first cold build.
+    with _build_locks[hash(key) % len(_build_locks)]:
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit and time.monotonic() - hit[0] < _CACHE_TTL_SECONDS:
+                return hit[1]
+            epoch = _cache_epoch
+        value = build_catalog(include_diagnostics=include_diagnostics, object_id=object_id,
+                              comparison_version=comparison_version)
+        with _cache_lock:
+            if epoch == _cache_epoch:
+                _cache[key] = (time.monotonic(), value)
+        return value
 
 
 def clear_cache() -> None:
+    global _cache_epoch
     with _cache_lock:
+        _cache_epoch += 1
         _cache.clear()
+        _verified_summary.cache_clear()
     _snapshot_services.clear()
     with _progress_lock:
         _progress_cache.clear()
