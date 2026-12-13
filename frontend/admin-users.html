@@ -62,6 +62,16 @@
         .account-details .matrix + button { margin-top:10px; }
         @media (max-width:1100px) { .accounts-layout { grid-template-columns:1fr; } .account-details { position:static; } }
         @media (max-width:600px) { main { padding:16px 10px; } header { padding:14px 10px; flex-wrap:wrap; } }
+        @media (max-width:930px) {
+            .tabs { flex-wrap:wrap; gap:4px; }
+            .tabs button { font-size:12px; padding:8px; }
+            #tab-pending, #tab-events, .account-details { overflow-x:auto; }
+            #tab-pending table, #tab-events table { min-width:650px; }
+            .accounts-layout { grid-template-columns:minmax(0,1fr); }
+            .account-details { padding:10px; }
+            th, td { padding:7px; overflow-wrap:anywhere; }
+            header, select { max-width:100%; overflow-wrap:anywhere; }
+        }
     </style>
 </head>
 <body>
