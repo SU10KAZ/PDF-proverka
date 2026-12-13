@@ -5869,7 +5869,8 @@
             <div v-if="!canOperate && scViewerNotPrepared" class="pc-notice" role="status">{{ scViewerNotPrepared }}</div>
             <div v-else-if="!canOperate && scSessionStale" class="pc-notice" role="status">Есть новые документы — администратор ещё не обновил сравнение</div>
 
-            <project-comparison-catalog v-if="scTab === 'upload'" :active-entry-id="pcCatalogFocus?.entry_id || ''" :object-id="currentObjectId || ''"
+            <p v-if="scTab === 'upload' && scObjectsLoading && !scComparisonVersion" role="status">Загрузка версии сравнения…</p>
+            <project-comparison-catalog v-if="scTab === 'upload' && currentObjectId && (scComparisonVersion || (!scObjectsLoading && !scObjectsError))" :active-entry-id="pcCatalogFocus?.entry_id || ''" :object-id="currentObjectId || ''"
                 :comparison-version="scComparisonVersion || ''"
                 :object-name="objectName" :session-id="scSession?.id || ''" :pair-rows="scVisiblePairRows"
                 :pairs-loading="scSessionLoading || scObjectsLoading" :can-start="scCatalogCanStart" :pair-status="scCatalogPairStatus"
@@ -6132,6 +6133,7 @@
             <div v-if="scTab==='upload'" class="sc-shell">
                 <div v-if="scObjectsError || scSessionError" class="sc-shell-error">
                     {{ scObjectsError || scSessionError }}
+                    <button type="button" class="pc-link" :disabled="scObjectsLoading || scSessionLoading" @click="scLoadObjects()">Повторить загрузку</button>
                 </div>
 
                 <section v-if="scSession" class="sc-shell-card sc-pair-workbench">

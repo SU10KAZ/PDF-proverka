@@ -90,7 +90,38 @@
         return `${row.number}/7 · ${title} · ${row.status === 'RUNNING' ? row.counter || row.label : row.label}`;
     }
 
+    // Retry only interrupted reads, including a disconnect while reading the body.
+    async function readOverview(url, current) {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const response = await fetch(url);
+                const data = response.ok ? await response.json() : await response.json().catch(() => ({}));
+                return {response, data};
+            } catch (error) {
+                if (error.name !== 'TypeError') throw error;
+                if (attempt || !current()) throw new Error('Связь прервалась. Повторите загрузку.');
+                await new Promise(resolve => setTimeout(resolve, 800));
+                if (!current()) throw error;
+            }
+        }
+    }
+
+    // The list and the source board need the same catalog. Share only in-flight reads.
+    const pendingCatalogs = new Map();
+    function readCatalog(url, current) {
+        if (!pendingCatalogs.has(url)) {
+            const readers = new Set([current]);
+            const promise = readOverview(url, () => [...readers].some(fn => fn()))
+                .finally(() => pendingCatalogs.delete(url));
+            pendingCatalogs.set(url, {readers, promise});
+        }
+        const pending = pendingCatalogs.get(url);
+        pending.readers.add(current);
+        return pending.promise;
+    }
+
     root.ProjectComparisonCatalog = {
+        readOverview, readCatalog,
         date, model, effort, pairEntries, isRunning, progressLabel,
         register(app) {
             app.component('project-comparison-catalog', {
@@ -213,8 +244,7 @@
                         loading.value = true; loadError.value = '';
                         try {
                             const url = props.objectId ? versioned(API + '?object_id=' + encodeURIComponent(props.objectId)) : API;
-                            const response = await fetch(url);
-                            const data = await response.json().catch(() => ({}));
+                            const {response, data} = await readCatalog(url, () => requestId === loadId && !disposed);
                             if (requestId !== loadId) return;
                             if (!response.ok) throw new Error(data.detail || ('HTTP ' + response.status));
                             if (data.schema !== 'project-comparison-catalog/1' || !Array.isArray(data.entries))

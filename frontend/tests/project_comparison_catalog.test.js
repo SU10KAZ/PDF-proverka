@@ -37,6 +37,26 @@ function load(fetchImpl) {
 }
 
 describe('All project comparisons — catalog component', () => {
+    it('retries a dropped catalog body once and ignores a superseded read', async () => {
+        let calls = 0;
+        const {sandbox, timers} = load(async () => ({ok: true, json: async () => {
+            if (++calls !== 2) throw new TypeError('Load failed');
+            return {entries: []};
+        }}));
+        const read = sandbox.ProjectComparisonCatalog.readOverview;
+        const pending = read('/catalog', () => true);
+        await new Promise(setImmediate);
+        timers.shift()();
+        expect((await pending).data.entries).toEqual([]);
+        let current = true;
+        const stale = read('/catalog', () => current);
+        await new Promise(setImmediate);
+        current = false;
+        timers.shift()();
+        await expect(stale).rejects.toThrow('Load failed');
+        expect(calls).toBe(3);
+    });
+
     it('filters mobile monitoring rows and reports only valid current stage percentages', () => {
         const {definition} = load();
         const step = {status: 'RUNNING', processed: 419, total: 733};
@@ -202,7 +222,7 @@ describe('All project comparisons — catalog component', () => {
 describe('Catalog wiring in the comparison page', () => {
     it('is an additional navigation layer on step 1', () => {
         expect(html).toContain('/static/js/project-comparison-catalog.js?v={{js_version}}');
-        expect(html).toContain('<project-comparison-catalog v-if="scTab === \'upload\'"');
+        expect(html).toContain('<project-comparison-catalog v-if="scTab === \'upload\' && currentObjectId && (scComparisonVersion || (!scObjectsLoading && !scObjectsError))"');
         expect(html).toContain('@open="pcOpenCatalogEntry"');
         expect(html).toContain(':object-id="currentObjectId || \'\'"');
         expect(html).not.toContain('id="pc-catalog-focus"');  // плашка «Результат каталога» убрана

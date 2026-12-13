@@ -13656,8 +13656,9 @@ const app = createApp({
             try {
                 const objectId = currentObjectId.value;
                 const version = scComparisonVersion.value;
-                const response = await fetch(scVersionUrl('/api/project-comparison/catalog?object_id=' + encodeURIComponent(objectId), version));
-                const data = await response.json().catch(() => ({}));
+                const {response, data} = await ProjectComparisonCatalog.readCatalog(
+                    scVersionUrl('/api/project-comparison/catalog?object_id=' + encodeURIComponent(objectId), version),
+                    () => token === pcCatalogEntriesToken && objectId === currentObjectId.value && version === scComparisonVersion.value);
                 if (token !== pcCatalogEntriesToken || objectId !== currentObjectId.value || version !== scComparisonVersion.value) return;
                 pcCatalogEntries.value = response.ok && Array.isArray(data.entries) ? data.entries : [];
             } catch (_) {
@@ -16265,14 +16266,18 @@ const app = createApp({
                 // viewer сессию не создаёт (POST /sessions пишет на диск) и путей
                 // стадий не получает — читает подготовленную администратором по id объекта.
                 const viewerMode = !(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate());
-                const response = viewerMode
-                    ? await fetch(scViewerSessionUrl(object.id))
-                    : await fetch('/api/stage-comparison/sessions', {
+                let response, data;
+                if (viewerMode) {
+                    ({response, data} = await ProjectComparisonCatalog.readOverview(scViewerSessionUrl(object.id),
+                        () => requestToken === scSessionRequestToken));
+                } else {
+                    response = await fetch('/api/stage-comparison/sessions', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
                         body: JSON.stringify({stage_a_path: left.path, stage_b_path: right.path}),
                     });
-                const data = await response.json().catch(() => ({}));
+                    data = await response.json();
+                }
                 if (requestToken !== scSessionRequestToken) return;
                 if (viewerMode && scIsNotPrepared(response, data)) {
                     scInvalidatePairOpen();
@@ -16316,8 +16321,11 @@ const app = createApp({
                 } else if (!activeId) {
                     const restoredId = scStoredActivePairId(data.id);
                     const restoredPair = scPairs.value.find(pair => pair.id === restoredId);
-                    if (restoredPair) void scOpenPair(restoredPair, {preserveTab: true});
-                    else if (restoredId) scForgetActivePair(data.id);
+                    if (restoredPair) {
+                        // Mobile monitoring only needs the catalog until the user opens a pair.
+                        if (scTab.value !== 'upload' || !window.matchMedia?.('(max-width: 767px), (pointer: coarse) and (max-height: 500px) and (max-width: 930px)').matches)
+                            void scOpenPair(restoredPair, {preserveTab: true});
+                    } else if (restoredId) scForgetActivePair(data.id);
                 }
             } catch (error) {
                 if (requestToken === scSessionRequestToken) {
@@ -16345,17 +16353,17 @@ const app = createApp({
                 return '';
             }
             try {
-                const response = await fetch(`/api/stage-comparison/objects/${encodeURIComponent(objectId)}/comparison-versions`);
-                const data = await response.json().catch(() => ({}));
+                const {response, data} = await ProjectComparisonCatalog.readOverview(
+                    `/api/stage-comparison/objects/${encodeURIComponent(objectId)}/comparison-versions`,
+                    () => objectId === currentObjectId.value && currentView.value === 'stage-comparison');
                 if (!response.ok) throw new Error(scResponseErrorText(data, response));
                 if (objectId !== currentObjectId.value) return scComparisonVersion.value;
                 scComparisonVersions.value = Array.isArray(data.versions) ? data.versions : [];
                 scComparisonVersionsError.value = '';
             } catch (error) {
                 if (objectId !== currentObjectId.value) return scComparisonVersion.value;
-                // Без списка версий раздел работает с Версией 1, как до их появления.
-                scComparisonVersions.value = [];
-                scComparisonVersionsError.value = 'Список версий сравнения недоступен: ' + String(error.message || error);
+                // A failed read must never replace the selected version with the legacy one.
+                throw new Error('Список версий сравнения недоступен: ' + String(error.message || error));
             }
             const chosen = SC_VERSIONS.pickVersion(scComparisonVersions.value,
                 scComparisonVersion.value || scStoredComparisonVersion(objectId));
@@ -16492,8 +16500,9 @@ const app = createApp({
                 const objectId = currentObjectId.value;
                 const version = await scLoadComparisonVersions(objectId);
                 if (epoch !== pcContextEpoch || objectId !== currentObjectId.value) return;
-                const response = await fetch(scVersionUrl('/api/stage-comparison/objects?object_id=' + encodeURIComponent(objectId), version));
-                const data = await response.json().catch(() => ({}));
+                const {response, data} = await ProjectComparisonCatalog.readOverview(
+                    scVersionUrl('/api/stage-comparison/objects?object_id=' + encodeURIComponent(objectId), version),
+                    () => epoch === pcContextEpoch && objectId === currentObjectId.value);
                 if (epoch !== pcContextEpoch) return;
                 if (!response.ok) throw new Error(data.detail || ('HTTP ' + response.status));
                 scObjects.value = data.items || [];

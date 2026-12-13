@@ -348,6 +348,7 @@ describe('сравнение стадий у viewer', () => {
             scInitializeDocumentOrder() {}, scApplyDocumentDefaults() {}, scStoredActivePairId: () => '',
             scForgetActivePair() {}, scOpenPair: async () => {},
         });
+        vm.runInContext(readFileSync(new URL('../static/js/project-comparison-catalog.js', import.meta.url), 'utf8'), ctx);
         vm.runInContext(code.replace('async function scRefreshSession', 'globalThis.scRefreshSession = async function scRefreshSession'), ctx);
         return {ctx, requests};
     }

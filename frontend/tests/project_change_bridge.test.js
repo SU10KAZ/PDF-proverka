@@ -183,7 +183,7 @@ describe('read-only production snapshot',()=>{
 });
 
 const objectsStart=app.indexOf('async function scLoadObjects()');
-const objectsCode=app.slice(objectsStart,app.indexOf('function scBuildStageFolderCandidates',objectsStart));
+const objectsCode=readFileSync(new URL('../static/js/project-comparison-catalog.js', import.meta.url), 'utf8') + '\n' + app.slice(objectsStart,app.indexOf('function scBuildStageFolderCandidates',objectsStart));
 describe('ordinary document loading across object switches',()=>{
     it.each([false,true])('loads cards at startup only for the sealed snapshot viewer: %s',async snapshot=>{
         const calls=[];
