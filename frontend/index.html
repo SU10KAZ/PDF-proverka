@@ -232,6 +232,7 @@
                 </button>
             </div>
 
+            <weekly-limits v-if="canAdminPanels"></weekly-limits>
             <div class="header-right">
                 <!-- Theme toggle -->
                 <button class="theme-toggle-btn" @click="toggleTheme()" :title="theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'">
@@ -8510,6 +8511,7 @@
     <script src="/static/js/project-change-view.js?v={{js_version}}"></script>
     <script src="/static/js/project-change-ui.js?v={{js_version}}"></script>
     <script src="/static/js/project-change-consolidation.js?v={{js_version}}"></script>
+    <script src="/static/js/weekly-limits.js?v={{js_version}}"></script>
     <script src="/static/js/project-comparison-catalog.js?v={{js_version}}"></script>
     <script type="application/json" id="project-assemblies-caps">{{assembly_caps}}</script>
     <script src="/static/js/human-mapping-core.js?v={{js_version}}"></script>

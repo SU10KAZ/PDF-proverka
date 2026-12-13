@@ -14,6 +14,12 @@ from backend.app.services.common.usage_service import (
 router = APIRouter(prefix="/api/usage", tags=["usage"], dependencies=[Depends(require_admin_dep)])
 
 
+@router.get("/weekly-limits")
+def get_weekly_limits():
+    from backend.app.services.common.weekly_limits import weekly_limits
+    return weekly_limits()
+
+
 @router.get("/counters")
 async def get_counters():
     """Получить текущие значения трёх счётчиков (сессия, 5ч окно, неделя).
