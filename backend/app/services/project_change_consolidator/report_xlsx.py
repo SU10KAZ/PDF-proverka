@@ -10,6 +10,9 @@
 from __future__ import annotations
 
 import io
+import multiprocessing
+import threading
+from concurrent.futures import ProcessPoolExecutor
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -20,6 +23,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.cell_range import MultiCellRange
 
 SHEETS = ("Итоговые", "Карточки ИТ", "Краткая сводка")
 BASKET_FULL, BASKET_CHANGE, BASKET_OPT, BASKET_DETAIL = (
@@ -179,6 +183,10 @@ class _Final:
         self.row += 1
         r, ws = self.row, self.ws
         sizing = []
+        # put() always appends a new row. Only ranges on this row can overlap.
+        # Keep openpyxl's normal border handling without scanning all prior rows.
+        previous = ws.merged_cells
+        ws.merged_cells = MultiCellRange()
         for first, last, value, style in cells:
             cell = ws.cell(r, first, value)
             cell.font = Font(bold=style.get("bold", False), size=style.get("size", 10), color=style.get("color", INK))
@@ -194,6 +202,8 @@ class _Final:
             if last > first:
                 ws.merge_cells(start_row=r, start_column=first, end_row=r, end_column=last)
             sizing.append((value, self._width(first, last)))
+        previous.ranges.update(ws.merged_cells.ranges)
+        ws.merged_cells = previous
         ws.row_dimensions[r].height = height or _row_height(sizing, 23.0 if level else 15.0)
         if level:
             ws.row_dimensions[r].outline_level = level
@@ -502,10 +512,28 @@ def _write_summary(ws, rows: list[dict[str, str]], *, document_code: str, n_item
     _landscape(ws)
 
 
+_LARGE_REPORT_ITEMS = 100
+_large_export = threading.Lock()
+
+
 def build_report(view: dict[str, Any], *, document_code: str, object_label: str,
                  analysis: dict[str, Any] | None = None, base_url: str = "",
                  exported_at: datetime | None = None) -> bytes:
     """xlsx: «Итоговые» из портала + «Карточки ИТ» и «Краткая сводка» из разбора (или шаблон)."""
+    options = dict(document_code=document_code, object_label=object_label, analysis=analysis,
+                   base_url=base_url, exported_at=exported_at)
+    if len(view.get("consolidated") or []) < _LARGE_REPORT_ITEMS:
+        return _build_workbook(view, **options)
+    # Keep CPU-heavy spreadsheet formatting out of the web interpreter. A
+    # short-lived worker releases the full workbook even after a failed export.
+    payload = {key: view.get(key) for key in ("original", "consolidated", "source_run_id", "consolidator_run_id")}
+    with _large_export, ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        return pool.submit(_build_workbook, payload, **options).result()
+
+
+def _build_workbook(view: dict[str, Any], *, document_code: str, object_label: str,
+                 analysis: dict[str, Any] | None = None, base_url: str = "",
+                 exported_at: datetime | None = None) -> bytes:
     exported = (exported_at or datetime.now(timezone.utc)).astimezone(MSK).strftime("%d.%m.%Y")
     wb = Workbook()
     final = wb.active

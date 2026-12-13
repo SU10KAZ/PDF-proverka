@@ -233,3 +233,33 @@ def test_report_and_analysis_upload_through_the_api(env):
     assert len(list((base / "history").glob("*.json"))) == 1 and len(list((base / "uploads").glob("*.xlsx"))) == 2
     assert json.loads((base / "it_analysis.json").read_text(encoding="utf-8"))["schema"] == it_analysis.SCHEMA
     assert client.get(url.replace(run_id, "..%2Fx") + "/report.xlsx").status_code == 404
+
+
+def test_report_row_merges_do_not_scan_previous_rows(monkeypatch):
+    from openpyxl.worksheet.cell_range import MultiCellRange
+    scanned = []
+    original = MultiCellRange.add
+
+    def record(self, value):
+        scanned.append(len(self.ranges))
+        return original(self, value)
+
+    monkeypatch.setattr(MultiCellRange, 'add', record)
+    sheet = R.Workbook().active
+    final = R._Final(sheet, '')
+    for n in range(150):
+        final.put([(1, 3, str(n), {'grid': True}), (4, 10, 'detail', {})])
+    assert len(sheet.merged_cells.ranges) == 300
+    assert max(scanned) <= 1
+    assert sheet['C150'].border.right.style == sheet['A150'].border.right.style
+
+
+def test_isolated_export_preserves_sheet_content(monkeypatch):
+    import zipfile
+    inline = _build()
+    monkeypatch.setattr(R, '_LARGE_REPORT_ITEMS', 1)
+    isolated = _build()
+    with zipfile.ZipFile(io.BytesIO(inline)) as a, zipfile.ZipFile(io.BytesIO(isolated)) as b:
+        for name in a.namelist():
+            if name.startswith('xl/'):
+                assert a.read(name) == b.read(name), name
