@@ -100,7 +100,7 @@ describe('ProjectChange run banner (V3 run state above the change list)', () => 
         const running = V.runBanner(done({status: 'RUNNING', live: true, message: 'Модель сводит дубли изменений',
             calls_total: 9, calls_done: 3, started_at: '2026-09-20T20:46:45Z'}), T0 + 4 * 60000);
         expect(running).toMatchObject({tone: 'running', cancellable: true, title: 'Последний этап: сведение дублей'});
-        expect(running.text).toBe('Модель сводит дубли изменений · вызов 4 из 9 · идёт 4 мин');
+        expect(running.text).toBe('Модель сводит дубли изменений · обращений выполнено: 3 из 9 · идёт 4 мин');
         const failed = V.runBanner(done({status: 'INTERRUPTED', reason_code: '', message: 'Сведение дублей прервано перезапуском портала.'}), T0);
         expect(failed).toMatchObject({tone: 'warning', consolidationRetry: true, title: 'Сведение дублей прервано'});
         expect(V.runBanner(done({status: 'SKIPPED', reason_code: 'call_plan_exceeded', message: 'Нужно 50 вызовов'}), T0).text)

@@ -57,12 +57,13 @@ describe('All project comparisons — catalog component', () => {
         expect(calls).toBe(3);
     });
 
-    it('filters mobile monitoring rows and reports only valid current stage percentages', () => {
-        const {definition} = load();
+    it('filters mobile monitoring rows and reports only valid current stage counters', () => {
+        const {definition, sandbox} = load();
+        vm.runInNewContext(readFileSync(new URL('../static/js/project-change-view.js', import.meta.url), 'utf8'), sandbox);
         const step = {status: 'RUNNING', processed: 419, total: 733};
         const pairRows = ['RUNNING', 'FAILED', 'PAUSED', 'DONE'].map((status, index) => ({
             index, left: {document_code: 'Пара-' + index}, right: {}, pair: {id: 'p' + index},
-            comparisonRun: {state: {status, pipeline_current: 'A', pipeline_stages: {A: step}}},
+            comparisonRun: {state: {engine: 'projectchange_v3', status, pipeline_current: 'SOURCE_VERIFICATION', pipeline_stages: {SOURCE_VERIFICATION: step}}},
         }));
         const state = definition.setup({pairRows, sessionId: 's'}, {emit() {}});
         expect(state.activeCount.value).toBe(1);
@@ -70,18 +71,18 @@ describe('All project comparisons — catalog component', () => {
         state.monitor.value = 'active';
         expect(state.visibleEntries.value).toHaveLength(1);
         const active = state.visibleEntries.value[0];
-        expect(state.stagePercent(active)).toBe(57);
+        expect(state.rowProgress(active).meter).toEqual({step: '06/7', done: 419, total: 733});
         Object.assign(step, {processed: 44, total: 58});
-        expect(state.stagePercent(active)).toBe(75);
+        expect(state.rowProgress(active).meter).toEqual({step: '06/7', done: 44, total: 58});
         const run = pairRows[0].comparisonRun.state;
         Object.assign(run, {pipeline_stages: {}, processed: 0, total: 58});
-        expect(state.stagePercent(active)).toBe(0);
-        run.pipeline_stages = {A: step};
+        expect(state.rowProgress(active).meter).toEqual({step: '06/7', done: 0, total: 58});
+        run.pipeline_stages = {SOURCE_VERIFICATION: step};
         state.progressError.value = true;
-        expect(state.stagePercent(active)).toBeNull();
+        expect(state.rowProgress(active).meter).toBeFalsy();
         state.progressError.value = false;
         step.total = 0;
-        expect(state.stagePercent(active)).toBeNull();
+        expect(state.rowProgress(active).meter).toBeFalsy();
         state.monitor.value = 'issue';
         state.search.value = 'пара-2';
         expect(state.visibleEntries.value.map(e => e.title)).toEqual(['Пара-2']);
@@ -617,6 +618,9 @@ it('shows stage and counter and exposes historical errors in the new column', ()
     const progress = sandbox.ProjectComparisonCatalog.progressLabel;
     const state = {engine: 'projectchange_v3', status: 'REVIEW', consolidation:
         {status: 'RUNNING', live: true, calls_done: 4, calls_total: 48}};
+    const ui = definition.setup({}, {emit() {}});
+    const pair = {selection_pair: {comparisonRun: {state}}};
+    expect(ui.rowProgress(pair).meter).toEqual({step: '07/7', done: 4, total: 48});
     expect(progress(state)).toBe('07/7 · Сведение дублей · 4 из 48 обращений');
     expect(progress({...state, consolidation: {status: 'COMPLETED', stats: {calls: {PROVIDER_FAILED: 3}}}}))
         .toContain('Ошибка');
@@ -636,11 +640,11 @@ it('polls progress separately, rejects late object responses and stops on unmoun
     requests[0].resolve({ok: true, json: async () => ({schema: 'project-comparison-progress/1', items: [
         {session_id: 's', pair_id: 'p', state: {message: 'stale'}}]})});
     await first;
-    expect(ui.rowProgress(entry())).toBe('—');
+    expect(ui.rowProgress(entry()).label).toBe('—');
     requests[1].resolve({ok: true, json: async () => ({schema: 'project-comparison-progress/1', items: [
         {session_id: 's', pair_id: 'p', state: {message: 'fresh'}}]})});
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(ui.rowProgress(entry())).toBe('fresh');
+    expect(ui.rowProgress(entry()).label).toBe('fresh');
     expect(timers).toHaveLength(1);
     unmounted[0](); await timers[0]();
     expect(requests).toHaveLength(2);

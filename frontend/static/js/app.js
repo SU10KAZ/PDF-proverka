@@ -13839,6 +13839,7 @@ const app = createApp({
                 const counts = entry.counts || {};
                 pcCatalogFocus.value = {
                     entry_id: entry.catalog_entry_id, pair_id: target.pair_id, source_run_id: target.source_run_id,
+                    pairTitle: entry.title,
                     // A LIVE_RUN provenance id (pcv3res_…) is not a Human Mapping scope: only sealed snapshots carry one (C13).
                     result_source: entry.result_source,
                     result_id: entry.result_source === 'SEALED_SNAPSHOT' ? entry.provenance?.result_id || '' : '',
@@ -13862,27 +13863,44 @@ const app = createApp({
         const pcPipeline = computed(() => scActivePair.value && !pcReadOnlySources.value
             && pcCatalogFocus.value?.result_source !== 'SEALED_SNAPSHOT'
             ? PC.comparisonPipeline(scProductionState.value) : null);
+        const pcPipelinePairTitle = computed(() => {
+            const pair = scActivePair.value;
+            if (!pair) return '';
+            const row = scPairRows.value.find(r => r.pair?.id === pair.id);
+            if (row) return window.ProjectComparisonCatalog.pairTitle(row);
+            if (pcCatalogFocus.value?.pair_id === pair.id && pcCatalogFocus.value.pairTitle)
+                return pcCatalogFocus.value.pairTitle;
+            return window.ProjectComparisonCatalog.pairTitle(pair);
+        });
         const pcPipelineExpanded = ref('');
         const pcPipelineDetail = computed(() => pcPipeline.value?.stages.find(stage => stage.id === pcPipelineExpanded.value));
         watch([() => scActivePair.value?.id, () => scProductionState.value?.run_id], () => { pcPipelineExpanded.value = ''; });
         // Последний этап прогона «Сведение дублей» идёт после завершения V3: обычный опрос
         // к этому времени остановлен, поэтому пока этап жив, состояние пары опрашивается здесь.
         let pcConsolidationPollTimer = 0;
+        let pcConsolidationWaitUntil = 0;
         const pcConsolidationStarting = ref(false);
         function pcPollConsolidation(pairId, delayMs) {
             if (pcConsolidationPollTimer) clearTimeout(pcConsolidationPollTimer);
             pcConsolidationPollTimer = setTimeout(async () => {
                 pcConsolidationPollTimer = 0;
                 if (!scActivePair.value || scActivePair.value.id !== pairId) return;
+                const previous = scProductionState.value;
                 const data = await scProductionRequest('/state', {optional: true}).catch(() => undefined);
-                if (!scActivePair.value || scActivePair.value.id !== pairId) return;
+                if (scActivePair.value?.id !== pairId || scProductionState.value !== previous) return;
                 if (data) scApplyProductionState(data);
                 else pcPollConsolidation(pairId, 10000);
             }, delayMs);
         }
-        watch(() => scProductionState.value && scProductionState.value.consolidation, stage => {
+        watch(scProductionState, (state, previous) => {
+            const stage = state?.consolidation;
             if (pcConsolidationPollTimer) { clearTimeout(pcConsolidationPollTimer); pcConsolidationPollTimer = 0; }
-            if (stage && stage.status === 'RUNNING' && stage.live && scActivePair.value) {
+            const waiting = !stage && state?.consolidation_expected && state.human_mapping_published !== false;
+            // Не опрашивать бесконечно архив, для которого этап так и не стартовал.
+            if (!waiting || state.run_id !== previous?.run_id) pcConsolidationWaitUntil = 0;
+            if (waiting && !pcConsolidationWaitUntil) pcConsolidationWaitUntil = Date.now() + 60000;
+            if (scActivePair.value && ['REVIEW', 'COMPLETED'].includes(state?.status)
+                && ((waiting && Date.now() < pcConsolidationWaitUntil) || (stage?.status === 'RUNNING' && stage.live !== false))) {
                 pcPollConsolidation(scActivePair.value.id, 5000);
             }
         });
@@ -22676,7 +22694,7 @@ const app = createApp({
             // Documentation comparison shell
             pcUiEnabled, pcDebug, pcDemo, pcLoading, pcBridgeActive, pcReadOnlySources, pcSaving, pcHistory, pcDecisionReadOnly, pcLoadBridge, pcLoadHistory,
             pcChanges, pcEnvelopeValid, pcError, pcDecide, pcExpertSaved, pcResetDecisions, pcOpenEvidence, pcRunBanner, pcQualityBanner, pcConsolidationPanel,
-            pcPipeline, pcPipelineExpanded, pcPipelineDetail,
+            pcPipeline, pcPipelinePairTitle, pcPipelineExpanded, pcPipelineDetail,
             pcConsolidationStarting, pcRetryConsolidation,
             pcSheetFilter, pcVisibleSheetRows, pcReviewSheetCount, pcPairCounts,
             scTab, scBindScrollLayout, projectAssembliesEnabled,

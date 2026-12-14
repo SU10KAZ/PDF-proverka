@@ -107,6 +107,16 @@ describe('shared seven-stage comparison pipeline', () => {
         expect(result.label).not.toContain('Проверено всё');
         expect(result.detail).toBe('');
     });
+    it.each(['RUNNING', 'REVIEW', 'COMPLETED'])('shows live consolidation over saved result for %s', status => {
+        const state = running({status, pipeline_current: 'RESULT', pipeline_stages: {RESULT: {status: 'COMPLETED'}},
+            consolidation: {status: 'RUNNING', live: true, calls_done: 3, calls_total: 7}});
+        expect(comparisonPipeline(state).active).toMatchObject({id: 'RESULT', title: 'Сведение дублей',
+            status: 'RUNNING', counter: '3 из 7 обращений', meter: {step: '07/7', done: 3, total: 7}});
+        state.consolidation.calls_total = null;
+        expect(comparisonPipeline(state).active.meter).toBeNull();
+        state.consolidation.live = false;
+        expect(comparisonPipeline(state).active).toBeUndefined();
+    });
     it('does not mark the result ready in the gap before consolidation starts', () => {
         const state = running({status: 'COMPLETED', consolidation_expected: true});
         expect(stage(state, 'RESULT').status).toBe('WAITING');

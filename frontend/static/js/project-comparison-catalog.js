@@ -34,6 +34,17 @@
         const state = entry?.selection_pair?.comparisonRun?.state;
         return state?.status === 'RUNNING' && state.orphaned_run !== true;
     }
+    function pairTitle(row) {
+        const title = row.left?.document_code || row.left?.filename || row.right?.document_code || row.right?.filename || '';
+        const leftCount = row.group ? row.leftMembers?.length || 0 : 0;
+        const rightCount = row.group ? row.members?.length || 0 : 0;
+        // Склеенную левую сторону называет документ справа (или якорь строки при N ↔ M).
+        return leftCount && rightCount
+            ? (row.group.anchor?.document_code || title) + ' · сборки ' + leftCount + ' ↔ ' + rightCount
+            : leftCount
+                ? (row.right?.document_code || row.right?.filename) + ' · сборка слева из ' + leftCount
+                : title + (rightCount ? ' · сборка из ' + rightCount : '');
+    }
     function pairEntries(results, rows, objectId, objectName, sessionId) {
         const catalog = (results || []).filter(e => !objectId || e.object_id === objectId);
         const entries = [];
@@ -44,15 +55,7 @@
                     || (row.left.pdf_path && row.right.pdf_path
                         && e.documents?.old?.pdf_path === row.left.pdf_path
                         && e.documents?.new?.pdf_path === row.right.pdf_path)));
-            const title = row.left?.document_code || row.left?.filename || row.right?.document_code || row.right?.filename;
-            const leftCount = row.group ? row.leftMembers?.length || 0 : 0;
-            const rightCount = row.group ? row.members?.length || 0 : 0;
-            // Склеенную левую сторону называет документ справа (или якорь строки при N ↔ M).
-            const rowTitle = leftCount && rightCount
-                ? row.group.anchor?.document_code + ' · сборки ' + leftCount + ' ↔ ' + rightCount
-                : leftCount
-                    ? (row.right?.document_code || row.right?.filename) + ' · сборка слева из ' + leftCount
-                    : title + (rightCount ? ' · сборка из ' + rightCount : '');
+            const rowTitle = pairTitle(row);
             // Multiple completed runs describe one configured pair, not extra
             // rows. Prefer its current run, then the current/primary result.
             const runId = row.comparisonRun?.state?.run_id;
@@ -77,12 +80,11 @@
         return entries;
     }
 
-    function progressLabel(state) {
+    function progressLabel(state, pipeline = state && root.ProjectChangeView?.comparisonPipeline(state)) {
         if (!state) return '—';
-        const pipeline = root.ProjectChangeView?.comparisonPipeline(state);
         if (!pipeline) return '—';
         const rows = pipeline.stages;
-        const row = rows.find(s => s.status === 'RUNNING')
+        const row = pipeline.active || rows.find(s => s.status === 'RUNNING')
             || rows.find(s => ['FAILED', 'INTERRUPTED', 'CANCELLED', 'PAUSED'].includes(s.status))
             || (state.consolidation ? rows.find(s => s.id === 'RESULT') : null);
         if (!row) return pipeline.title;
@@ -122,8 +124,16 @@
 
     root.ProjectComparisonCatalog = {
         readOverview, readCatalog,
-        date, model, effort, pairEntries, isRunning, progressLabel,
+        date, model, effort, pairEntries, pairTitle, isRunning, progressLabel,
         register(app) {
+            app.component('comparison-progress', {
+                props: {meter: Object, label: String},
+                template: `<span v-if="meter" class="pc-catalog__meter" :title="label">
+                    <span>{{ meter.step }} ·</span>
+                    <progress :value="meter.done" :max="meter.total" :aria-label="label"></progress>
+                    <span>({{ meter.done }}/{{ meter.total }})</span>
+                </span><template v-else>{{ label }}</template>`,
+            });
             app.component('project-comparison-catalog', {
                 props: {activeEntryId: {type: String, default: ''}, opening: Boolean, error: {type: String, default: ''},
                     // The source table owns the row list; results only enrich those rows.
@@ -227,19 +237,11 @@
                     }
                     const activeCount = computed(() => entries.value.filter(e => phase(e) === 'active').length);
                     const issueCount = computed(() => entries.value.filter(e => phase(e) === 'issue').length);
-                    function stagePercent(entry) {
-                        const state = currentState(entry);
-                        if (progressError.value || state?.status !== 'RUNNING' || state.orphaned_run) return null;
-                        const stages = state.pipeline_stages;
-                        const step = stages && Object.keys(stages).length
-                            ? stages[state.pipeline_current || state.current_stage] : state;
-                        if (step?.status !== 'RUNNING' || !Number.isFinite(step.processed) || !Number.isFinite(step.total) || step.total <= 0
-                            || step.processed < 0 || step.processed > step.total) return null;
-                        return Math.floor(100 * step.processed / step.total);
-                    }
                     function rowProgress(entry) {
-                        if (progressError.value) return 'Обновление недоступно';
-                        return progressLabel(currentState(entry));
+                        if (progressError.value) return {label: 'Обновление недоступно'};
+                        const state = currentState(entry);
+                        const pipeline = state && root.ProjectChangeView?.comparisonPipeline(state);
+                        return {label: progressLabel(state, pipeline), meter: pipeline?.active?.meter};
                     }
                     let loadId = 0;
                     async function load() {
@@ -295,7 +297,7 @@
                         return 'Отработано: ' + (mark.by || 'инженер')
                             + (at && !Number.isNaN(at.getTime()) ? ', ' + at.toLocaleString('ru-RU') : '');
                     }
-                    return {rowProgress, catalog, entries, search, visibleEntries, monitor, phase, activeCount, issueCount, stagePercent, progressError, loading, overviewLoading, loadError, load, date, model, effort, isRunning, start, startDisabled, selectPair, selectAll, canOperate, canMarkWorked, workedTitle,
+                    return {rowProgress, catalog, entries, search, visibleEntries, monitor, phase, activeCount, issueCount, progressError, loading, overviewLoading, loadError, load, date, model, effort, isRunning, start, startDisabled, selectPair, selectAll, canOperate, canMarkWorked, workedTitle,
                         sourceLabel: s => SOURCE_LABEL[s] || s,
                         open: (entry, options) => (options ? emit('open', entry, options) : emit('open', entry))};
                 },
@@ -341,12 +343,8 @@
                             <td class="num pc-catalog__count">{{ entry.counts.projectchanges ?? '—' }}</td>
                             <td class="pc-catalog__state"><span class="pc-catalog__state-line"
                                 :title="pairStatus(entry.selection_pair)">{{ pairStatus(entry.selection_pair) }}</span></td>
-                            <td class="pc-catalog__progress" :title="rowProgress(entry)">
-                                <span class="pc-catalog__meter" v-if="stagePercent(entry) !== null">
-                                    <progress :value="stagePercent(entry)" max="100" :aria-label="rowProgress(entry)"></progress>
-                                    {{ stagePercent(entry) }}%
-                                </span>
-                                <template v-else>{{ rowProgress(entry) }}</template>
+                            <td class="pc-catalog__progress">
+                                <comparison-progress v-bind="rowProgress(entry)"></comparison-progress>
                             </td>
                             <td class="pc-catalog__actions">
                                 <span v-if="isRunning(entry) && !queuePauseLabel(entry.selection_pair)" class="pc-catalog__running" role="status"

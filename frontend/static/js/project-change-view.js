@@ -256,7 +256,7 @@
         const status = str(stage.status).toUpperCase();
         if (status === 'RUNNING') {
             const parts = [str(stage.message) || 'Модель сводит дубли изменений'];
-            if (Number(stage.calls_total) > 0) parts.push(`вызов ${Math.min(Number(stage.calls_done || 0) + 1, Number(stage.calls_total))} из ${Number(stage.calls_total)}`);
+            if (Number(stage.calls_total) > 0) parts.push(`обращений выполнено: ${Number(stage.calls_done || 0)} из ${Number(stage.calls_total)}`);
             const started = Date.parse(str(stage.started_at));
             if (Number.isFinite(started) && Number.isFinite(nowMs) && nowMs >= started) {
                 parts.push(`идёт ${Math.floor((nowMs - started) / 60000)} мин`);
@@ -327,6 +327,8 @@
         const current = state.pipeline_current || ({PERSISTING: 'RESULT', HUMAN_MAPPING: 'RESULT'}[state.current_stage])
             || state.current_stage || (state.pipeline_pending ? 'SOURCE_PREPARATION' : '');
         const consolidation = normalizedConsolidation(state.consolidation);
+        const consolidating = consolidation?.status === 'RUNNING' && consolidation.live !== false
+            && (terminal || state.status === 'RUNNING') && !interrupted;
         const stages = COMPARISON_STAGES.map(([id, title, description], index) => {
             const row = {...(saved[id] || {})};
             let status = row.status || ((hasHistory && !restored) || state.pipeline_pending ? 'WAITING' : 'UNKNOWN');
@@ -339,7 +341,7 @@
                 status = state.reason_code === 'v3_cancelled' ? 'CANCELLED' : 'FAILED';
                 row.message = state.message;
             }
-            if (id === 'RESULT' && terminal) {
+            if (id === 'RESULT' && (terminal || consolidating)) {
                 if (state.human_mapping_published === false) {
                     status = 'PARTIAL';
                     row.message = 'Изменения сохранены, но сопоставления для просмотра не подготовлены.';
@@ -373,7 +375,13 @@
             const stageDescription = id === 'MAPPING' && subjectMode
                 ? 'Составляем каталог страниц, ищем связи и подробно сопоставляем группы предметов. Счётчик показывает текущий подэтап.'
                 : description;
-            return {id, title, description: stageDescription, number: String(index + 1).padStart(2, '0'), status,
+            const number = String(index + 1).padStart(2, '0');
+            const meter = status === 'RUNNING' && !interrupted && (consolidating ? id === 'RESULT' : state.status === 'RUNNING')
+                && Number.isInteger(row.processed) && Number.isInteger(row.total)
+                && processed >= 0 && total > 0 && processed <= total
+                ? {step: number + '/' + COMPARISON_STAGES.length, done: processed, total} : null;
+            return {id, title: id === 'RESULT' && consolidating ? 'Сведение дублей' : title,
+                description: stageDescription, number, meter, status,
                 label: verification.label || PIPELINE_LABELS[status] || PIPELINE_LABELS.UNKNOWN,
                 counter, duration, message, attention: verification.attention || '', detail: verification.detail || '',
                 css: ({COMPLETED: 'step-done', REUSED: 'step-done', RUNNING: 'step-running', FAILED: 'step-error',
@@ -391,8 +399,10 @@
                 : state.status === 'REVIEW' || stages.some(s => s.status === 'PARTIAL')
                     ? 'Анализ завершён · требуется проверка' : 'Анализ завершён';
         }
-        return {stages, title, runId: str(state.run_id), historical: !hasHistory && !state.pipeline_pending, restored,
-            current: stages.find(s => s.status === 'RUNNING')?.id || current};
+        const active = consolidating ? stages[6] : stages.find(s => s.status === 'RUNNING' && s.id === current)
+            || stages.find(s => s.status === 'RUNNING');
+        return {stages, title, active, runId: str(state.run_id), historical: !hasHistory && !state.pipeline_pending, restored,
+            current: active?.id || current};
     }
     function qualityBanner(run) {
         if (!run || !run.coverage || typeof run.coverage !== 'object') return null;

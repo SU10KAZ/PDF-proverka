@@ -212,7 +212,9 @@
 .pc-catalog__worked { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; font-size: 12px; font-weight: 600; color: var(--teal); }
 .pc-catalog__state-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-catalog__table td.pc-catalog__state small { display: inline; margin-left: 6px; }
-.pc-catalog__meter { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.pc-comparison-pipeline__head > strong { overflow-wrap: anywhere; }
+.pc-comparison-pipeline__head > .pc-catalog__meter { flex: 1 1 210px; max-width: 320px; margin-right: auto; }
+.pc-catalog__meter { display: flex; white-space: nowrap; font-variant-numeric: tabular-nums; align-items: center; gap: 6px; font-size: 11px; }
 .pc-catalog__meter progress { appearance: none; height: 5px; flex: 1; min-width: 0; width: 0; overflow: hidden; border-radius: 4px; accent-color: var(--teal); }
 .pc-catalog__meter progress::-webkit-progress-bar { background: var(--border2); }
 .pc-catalog__meter progress::-webkit-progress-value { background: var(--teal); }

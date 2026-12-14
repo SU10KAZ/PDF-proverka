@@ -5806,7 +5806,9 @@
             </div>
             <section v-if="pcUiEnabled && pcPipeline && (scTab === 'links' || scTab === 'diffs')" class="pc-comparison-pipeline" aria-label="Этапы сравнения документации">
                 <div class="pc-comparison-pipeline__head">
-                    <strong role="status">{{ pcPipeline.title }}</strong>
+                    <strong role="status">{{ pcPipeline.title }}<template v-if="pcPipelinePairTitle"> · {{ pcPipelinePairTitle }}</template></strong>
+                    <comparison-progress v-if="pcPipeline.active?.meter" :meter="pcPipeline.active.meter"
+                        :label="pcPipeline.active.title + ' · ' + pcPipeline.active.counter"></comparison-progress>
                     <div class="pc-actions" v-if="canOperate && (pcRunBanner)">
                         <button v-if="pcRunBanner.cancellable" type="button" class="btn btn-sm btn-secondary"
                                 :disabled="scProductionCancelling" @click="scCancelProductionRun()">
