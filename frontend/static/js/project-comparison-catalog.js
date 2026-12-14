@@ -224,13 +224,17 @@
                         return own || liveByPair.value.get(entry.open?.session_id + '/' + entry.open?.pair_id)
                             || row?.comparisonRun?.state;
                     }
+                    function rowStatus(entry) {
+                        return props.pairStatus(entry.selection_pair, currentState(entry), !entry.pending_pair);
+                    }
                     function phase(entry) {
                         const state = currentState(entry);
                         if (!state) return '';
                         if (state.orphaned_run) return 'issue';
                         const status = state.status;
+                        if (state.consolidation?.status === 'RUNNING' && state.consolidation.live === false) return 'issue';
                         if (ACTIVE.has(status)) return 'active';
-                        const stopped = ['FAILED', 'INTERRUPTED', 'PAUSED'];
+                        const stopped = ['FAILED', 'INTERRUPTED', 'PAUSED', 'CANCELLED', 'STOPPED', 'PARTIAL'];
                         if (stopped.includes(status)) return 'issue';
                         if (ACTIVE.has(state.consolidation?.status)) return 'active';
                         return stopped.includes(state.consolidation?.status) ? 'issue' : '';
@@ -297,7 +301,7 @@
                         return 'Отработано: ' + (mark.by || 'инженер')
                             + (at && !Number.isNaN(at.getTime()) ? ', ' + at.toLocaleString('ru-RU') : '');
                     }
-                    return {rowProgress, catalog, entries, search, visibleEntries, monitor, phase, activeCount, issueCount, progressError, loading, overviewLoading, loadError, load, date, model, effort, isRunning, start, startDisabled, selectPair, selectAll, canOperate, canMarkWorked, workedTitle,
+                    return {rowStatus, rowProgress, catalog, entries, search, visibleEntries, monitor, phase, activeCount, issueCount, progressError, loading, overviewLoading, loadError, load, date, model, effort, isRunning, start, startDisabled, selectPair, selectAll, canOperate, canMarkWorked, workedTitle,
                         sourceLabel: s => SOURCE_LABEL[s] || s,
                         open: (entry, options) => (options ? emit('open', entry, options) : emit('open', entry))};
                 },
@@ -342,12 +346,12 @@
                             <td :title="entry.frozen_at_source">{{ date(entry.frozen_at) }}</td>
                             <td class="num pc-catalog__count">{{ entry.counts.projectchanges ?? '—' }}</td>
                             <td class="pc-catalog__state"><span class="pc-catalog__state-line"
-                                :title="pairStatus(entry.selection_pair)">{{ pairStatus(entry.selection_pair) }}</span></td>
+                                :title="rowStatus(entry)">{{ rowStatus(entry) }}</span></td>
                             <td class="pc-catalog__progress">
                                 <comparison-progress v-bind="rowProgress(entry)"></comparison-progress>
                             </td>
                             <td class="pc-catalog__actions">
-                                <span v-if="isRunning(entry) && !queuePauseLabel(entry.selection_pair)" class="pc-catalog__running" role="status"
+                                <span v-if="phase(entry) === 'active' && !queuePauseLabel(entry.selection_pair)" class="pc-catalog__running" role="status"
                                     aria-label="Сравнение выполняется" title="По этой паре выполняется сравнение">
                                     <span class="pc-catalog__running-spinner" aria-hidden="true"></span>
                                 </span>

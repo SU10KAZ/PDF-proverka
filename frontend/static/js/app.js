@@ -19409,12 +19409,38 @@ const app = createApp({
             return queued?.status === 'RUNNING' ? queued.pauseLabel : '';
         }
 
-        function scCatalogPairStatus(row) {
+        // Каталог показывает состояние анализа. Открытие пары и построение карты
+        // листов относятся к доске документов и не меняют результат проверки.
+        function scCatalogPairStatus(row, state = row?.comparisonRun?.state, hasResult = false) {
             const pause = scQueuePauseLabel(row);
             if (pause) return pause;
-            if (row.comparisonRun) return scPairRowStatus(row).label;
-            return scGroupStatus(row.group)?.label || scBatchBadge(row)?.label
-                || (!row.left || !row.right ? 'Нужен документ с обеих сторон' : 'Не запускалось');
+            const item = SC_BATCH.itemFor(scBatch.value, row);
+            if (item?.status === 'QUEUED' && scBatchRowBusy(row)) return SC_BATCH.badge(item).label;
+            if (state?.orphaned_run || state?.status === 'INTERRUPTED') return 'Анализ прерван';
+            if (state?.reason_code === 'v3_cancelled' || ['CANCELLED', 'STOPPED'].includes(state?.status))
+                return 'Анализ остановлен';
+            if (state?.status === 'FAILED') return 'Ошибка анализа';
+            if (state?.status === 'PAUSED') return 'Анализ на паузе';
+            const stage = state?.consolidation;
+            if (stage?.status === 'RUNNING') return stage.live === false ? 'Сведение дублей прервано' : 'Сведение дублей';
+            if (state?.status === 'RUNNING') return 'Анализ выполняется';
+            if (['QUEUED', 'PENDING', 'STARTING'].includes(state?.status)) return 'В очереди';
+            if (['REVIEW', 'COMPLETED'].includes(state?.status)) {
+                if (state.human_mapping_published === false) return 'Результат подготовлен частично';
+                if (stage?.status === 'FAILED') return 'Ошибка сведения дублей';
+                if (stage?.status === 'CANCELLED') return 'Сведение дублей остановлено';
+                if (stage?.status === 'INTERRUPTED') return 'Сведение дублей прервано';
+                if (stage?.status === 'SKIPPED') return 'Сведение дублей пропущено';
+                if (stage?.status === 'PARTIAL' || stage?.stats?.calls?.PROVIDER_FAILED > 0)
+                    return 'Дубли сведены частично';
+                if (!stage && state.consolidation_expected) return 'Ожидает сведения дублей';
+                return 'Анализ завершён';
+            }
+            if (item?.status === 'RUNNING' && scBatchRowBusy(row)) return 'Анализ выполняется';
+            if (hasResult) return 'Анализ завершён';
+            return scGroupStatus(row?.group)?.label || SC_BATCH.badge(item)?.label
+                || (!row?.left || !row?.right ? 'Нужен документ с обеих сторон'
+                    : state?.run_id ? 'Статус недоступен' : 'Не запускалось');
         }
 
         function scStartCatalogPair(row) {

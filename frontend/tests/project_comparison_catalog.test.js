@@ -327,7 +327,7 @@ describe('all pair rows alongside saved results', () => {
             expect(entries[2].pending_pair).toBe(rows[2]);
             expect(entries.every(e => e.title === 'ИОС1.1 · сборка из 5')).toBe(true);
         }
-        expect(definition.template).toContain('pairStatus(entry.selection_pair)');
+        expect(definition.template).toContain('rowStatus(entry)');
         expect(definition.template).not.toContain('Заморожен');
     });
     it('keeps additional assemblies beside their source in the catalog and launch queue', () => {
@@ -632,8 +632,9 @@ it('polls progress separately, rejects late object responses and stops on unmoun
     const requests = [];
     const {definition, mounted, watched, timers, unmounted, sandbox} = load(url => new Promise(resolve => requests.push({url, resolve})));
     sandbox.ProjectChangeView = {comparisonPipeline: state => ({title: state.message, stages: []})};
-    const props = {objectId: '272', sessionId: 's'};
+    const props = {objectId: '272', sessionId: 's', pairStatus: (row, state, saved) => state?.message || (saved ? 'saved' : 'new')};
     const ui = definition.setup(props, {emit: () => {}});
+    expect(ui.rowStatus(entry())).toBe('saved');
     const first = mounted[1]();
     expect(requests[0].url).toBe('/api/project-comparison/catalog/progress?object_id=272');
     props.objectId = 'other'; watched[1].fn();
@@ -645,6 +646,7 @@ it('polls progress separately, rejects late object responses and stops on unmoun
         {session_id: 's', pair_id: 'p', state: {message: 'fresh'}}]})});
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(ui.rowProgress(entry()).label).toBe('fresh');
+    expect(ui.rowStatus(entry({selection_pair: {comparisonRun: {state: {message: 'old'}}}}))).toBe('fresh');
     expect(timers).toHaveLength(1);
     unmounted[0](); await timers[0]();
     expect(requests).toHaveLength(2);
