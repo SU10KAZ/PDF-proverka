@@ -31,7 +31,7 @@ function savesHarness() {
     const ref = value => ({value});
     const h = vm.createContext({window: {portalCan: {operate: () => true}},
         scSession: ref({id: 'session', document_pairing: {revision: 4}}),
-        scPairingMatching: ref(false), scPairingSaving: ref(false), scPairingDirty: ref(true),
+        scPairingSaving: ref(false), scPairingDirty: ref(true),
         scPairingSaveError: ref(''), scPairingSaveMessage: ref(''), scPairingSaveTimer: 0,
         order: ['A'], scPersistDocumentOrder() {}, clearTimeout,
         fetch: async (url, options) => { requests.push(JSON.parse(options.body)); return new Promise(resolve => pending.push(resolve)); },
@@ -82,7 +82,7 @@ for (const side of ['left', 'right', 'both', 'group']) {
             scInitializeDocumentOrder: saved => calls.push(['initialize', saved]),
             scPersistDocumentOrder: dirty => calls.push(['persist', dirty]),
         });
-        vm.runInContext(extract('        const scBoardRemoving =', '        async function scAutoMatchDocumentProjects('), h);
+        vm.runInContext(extract('        const scBoardRemoving =', '        function scStartDocumentDrag('), h);
         const row = {left: doc('A'), right: doc('B'), ...(side === 'group' ? {group: {group_id: 'group1'}} : {})};
         await h.scDeleteBoardRow(row, side === 'group' ? 'both' : side);
         const expected = {expected_revision: 7};

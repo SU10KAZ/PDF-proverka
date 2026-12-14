@@ -178,9 +178,7 @@ def test_pdf_list_pair_and_raster_page(tmp_path, monkeypatch):
     suggested_pairing = client.post(
         f"/api/stage-comparison/sessions/{session['id']}/document-pairing/suggest"
     )
-    assert suggested_pairing.status_code == 200
-    assert suggested_pairing.json()["matched_count"] == 0
-    assert suggested_pairing.json()["confirmed_pairs"] == []
+    assert suggested_pairing.status_code == 404
     pairing_response = client.put(
         f"/api/stage-comparison/sessions/{session['id']}/document-pairing",
         json={

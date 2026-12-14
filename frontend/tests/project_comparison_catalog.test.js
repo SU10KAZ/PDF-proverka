@@ -400,7 +400,7 @@ describe('all pair rows alongside saved results', () => {
         const c = {scGroupStatus: () => null, scPairRowBusy: () => false, scBatchRowBusy: () => queued,
             scOpenComparisonLaunchDialog: r => launches.push(r)};
         const flags = ['pcReadOnlySources', 'pcCatalogOpening', 'scSessionLoading', 'scObjectsLoading',
-            'scPairingSaving', 'scPairingMatching', 'scDocumentGroupsBusy', 'scBatchBusy', 'scComparisonLaunchBusy'];
+            'scPairingSaving', 'scDocumentGroupsBusy', 'scBatchBusy', 'scComparisonLaunchBusy'];
         flags.forEach(k => { c[k] = {value: false}; });
         // Идущие очереди и анализ открытой пары запуску из строки не мешают: пара встанет в очередь.
         c.scBatchRunning = {value: true};

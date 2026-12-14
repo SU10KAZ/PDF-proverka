@@ -308,9 +308,11 @@ async function newContext(id){
             assert.deepEqual((await p.locator('.sc-steps-bar .project-tab').allTextContents()).map(s=>s.trim()),
                 ['1. Загрузка документации','2. Сопоставление листов','3. Изменения проекта','4. Отчёт']);
         });await otherShot('ordinary-canonical-page1');
-        await check('H: ordinary auto-matching saves through the real backend',async()=>{
+        await check('H: manual pairing saves through the real backend',async()=>{
             const saved=p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/document-pairing'));
-            await p.getByRole('button',{name:'Сопоставить автоматически',exact:true}).click();
+            const documents=p.locator('.sc-pair-board__row').first().locator('.sc-pair-document');
+            await documents.first().click();
+            await documents.last().click();
             assert.equal((await saved).status(),200);
             assert((await p.locator('.pc-upload-save').innerText()).includes('Сопоставление сохраняется автоматически'));
         });

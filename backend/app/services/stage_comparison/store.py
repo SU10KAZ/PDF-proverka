@@ -18,7 +18,6 @@ from . import paths as paths_mod
 from . import board_state
 from . import comparison_versions
 from . import scanner as scanner_mod
-from . import document_matching
 from . import sheet_matching
 from . import sheet_link_repair
 from . import text_comparison
@@ -658,40 +657,6 @@ def mark_pair_worked(session_id: str, left_pdf: str, right_pdf: str, *, by: str,
         if meta is None:
             raise KeyError("session_not_found")
         return {"worked_pairs": board_state.mark_worked(meta, left_pdf, right_pdf, by=by, by_id=by_id)}
-
-
-def suggest_document_pairing(session_id: str) -> dict:
-    """Build a disposable approximate filename pairing without saving it."""
-    with _lock:
-        meta = _load_session_meta(session_id)
-        if meta is None:
-            raise KeyError("session_not_found")
-        documents = meta.get("documents") or {}
-        board = board_state.load(meta)
-        from . import document_groups
-
-        def free(side: str, stage: str, path_key: str) -> list[dict]:
-            # Документ группы (и якорь строки, и сборка) уже сопоставлен своей группе.
-            items = list(documents.get(stage) or [])
-            hidden = document_groups.hidden_documents(meta.get(path_key), side, items)
-            hidden |= {d["pdf_path"] for d in items if board_state.path_key(d.get("pdf_path")) in board.get("removed_documents", {}).get(side, [])}
-            # Кроме якорей групп, напротив которых пусто: им подбираем пару по их
-            # имени, хотя они склеены в сборку своей стороны (иначе вес пары — ноль).
-            open_anchors = document_groups.open_anchor_codes(meta.get(path_key), side)
-            grouped = document_groups.grouped_codes(meta.get(path_key), side) - open_anchors
-            result = []
-            for item in items:
-                if str(item.get("pdf_path")) in hidden or item.get("document_code") in grouped:
-                    continue
-                if item.get("document_code") in open_anchors and not item.get("assembly_ref"):
-                    item = {**item, "included_in_assemblies": False}
-                result.append(item)
-            return result
-
-        return document_matching.suggest_document_pairing(
-            free("left", "stage_1", "stage_a_path"),
-            free("right", "stage_2", "stage_b_path"),
-        )
 
 
 def _import_fitz():
@@ -2757,7 +2722,6 @@ __all__ = [
     "get_session",
     "create_pair",
     "save_document_pairing",
-    "suggest_document_pairing",
     "get_pair_view",
     "get_sheet_matching_state",
     "get_sheet_link_repairs_state",

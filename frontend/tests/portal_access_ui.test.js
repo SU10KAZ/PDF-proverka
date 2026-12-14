@@ -341,7 +341,7 @@ describe('сравнение стадий у viewer', () => {
             scViewerNotPrepared: ref(''), scSessionStale: ref(false),
             scActivePair: ref(null), scPairData: ref(null), scMatchState: ref(null), pcCatalogSourceSessionId: ref(''),
             scPairs: ref([]), scPairRowStates: {}, scDocumentOrder: {left: [], right: []},
-            scPendingPairSelection: ref(null), scPairingDirty: ref(false), scPairingMatching: ref(false),
+            scPendingPairSelection: ref(null), scPairingDirty: ref(false),
             scPairingSaveError: ref(''), scPairingSaveMessage: ref(''),
             scInvalidatePairOpen() {}, scResetProductionReview() {}, scClearConfirmedDocumentPairs() {},
             scFinishDocumentDrag() {}, scFinishPairRowDrag() {}, scLoadDocumentGroups: async () => false,

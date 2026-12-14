@@ -13399,7 +13399,6 @@ const app = createApp({
         const scPendingPairSelection = ref(null);
         const scConfirmedDocumentPairs = reactive({});
         const scPairingSaving = ref(false);
-        const scPairingMatching = ref(false);
         const scPairingDirty = ref(false);
         const scPairingSaveError = ref('');
         const scPairingSaveMessage = ref('');
@@ -15197,7 +15196,7 @@ const app = createApp({
             if (scPairingSaveTimer) clearTimeout(scPairingSaveTimer);
             scPairingSaveTimer = setTimeout(() => {
                 scPairingSaveTimer = 0;
-                if (scPairingSaving.value || scPairingMatching.value) {
+                if (scPairingSaving.value) {
                     scSchedulePairingSave();   // занято — вернёмся позже
                     return;
                 }
@@ -15762,7 +15761,7 @@ const app = createApp({
         async function scSaveDocumentPairing() {
             if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return false;
             if (scPairingSavePending) return scPairingSavePending;
-            if (!scSession.value || scPairingMatching.value) return false;
+            if (!scSession.value) return false;
             const sessionId = scSession.value.id;
             const payload = scDocumentPairingPayload();
             const snapshot = JSON.stringify(payload);
@@ -15839,65 +15838,6 @@ const app = createApp({
             } catch (error) {
                 scDocumentGroupsError.value = String(error.message || error);
             } finally { scBoardRemoving.value = false; }
-        }
-
-        // Автосопоставление поставило документ напротив якоря группы, у которой эта
-        // сторона пуста (проекты объединили до загрузки другой стадии): он уходит в группу.
-        function scOneSidedGroupJoins(leftOrder, rightOrder) {
-            const byPath = side => new Map(scSideDocuments(side).map(item => [item.pdf_path, item]));
-            const documents = {left: byPath('left'), right: byPath('right')};
-            const joins = [];
-            leftOrder.forEach((leftPath, index) => {
-                const pair = {left: documents.left.get(leftPath), right: documents.right.get(rightOrder[index])};
-                if (!pair.left || !pair.right) return;
-                for (const side of SC_SIDES) {
-                    const other = SC_OTHER_SIDE[side];
-                    const group = scGroupsByAnchor.value.get(side + ':' + pair[side].document_code);
-                    if (group && !(group[other]?.members || []).length
-                            && pair[other].document_code && !pair[other].assembly_ref) {
-                        joins.push({side: other, anchor: pair[side].document_code,
-                            code: pair[other].document_code, groupId: group.group_id});
-                    }
-                }
-            });
-            return joins;
-        }
-
-        async function scAutoMatchDocumentProjects() {
-            if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;
-            if (!scSession.value || scPairingMatching.value || scPairingSaving.value || scBoardRemoving.value) return;
-            scPairingMatching.value = true;
-            scPairingSaveError.value = '';
-            scPairingSaveMessage.value = '';
-            try {
-                const response = await fetch(
-                    `/api/stage-comparison/sessions/${encodeURIComponent(scSession.value.id)}/document-pairing/suggest`,
-                    {method: 'POST'},
-                );
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.detail || ('HTTP ' + response.status));
-                // Считаем до перестановки: потом строка группы уберёт документ из своего слота.
-                const joins = scOneSidedGroupJoins(data.left_order || [], data.right_order || []);
-                scDocumentOrder.left = [...(data.left_order || [])];
-                scDocumentOrder.right = [...(data.right_order || [])];
-                scCompactDocumentOrder();
-                scPendingPairSelection.value = null;
-                scRestoreConfirmedDocumentPairs(data.confirmed_pairs || []);
-                scFinishDocumentDrag();
-                scFinishPairRowDrag();
-                scPersistDocumentOrder();
-                for (const join of joins) {
-                    const error = await scAssignDocuments(join.side, join.anchor, [join.code], join.groupId);
-                    if (error) throw new Error(error);
-                }
-                scPairingSaveMessage.value = `Сопоставлено автоматически: ${Number(data.matched_count) || 0}. `
-                    + `Остались внизу: П — ${Number(data.unmatched_left_count) || 0}, `
-                    + `РД — ${Number(data.unmatched_right_count) || 0}`;
-            } catch (error) {
-                scPairingSaveError.value = String(error.message || error);
-            } finally {
-                scPairingMatching.value = false;
-            }
         }
 
         function scStartDocumentDrag(event, side, index) {
@@ -16299,7 +16239,6 @@ const app = createApp({
                 scPairData.value = null;
                 scMatchState.value = null;
                 scPairingDirty.value = false;
-                scPairingMatching.value = false;
                 scPairingSaveError.value = '';
                 scPairingSaveMessage.value = '';
                 scSessionLoading.value = false;
@@ -19432,7 +19371,7 @@ const app = createApp({
             return Boolean(row?.left && row?.right && row.comparisonRun?.state?.status !== 'RUNNING' && !scGroupStatus(row.group)
                 && !pcReadOnlySources.value && !pcCatalogOpening.value && !scPairRowBusy(row) && !scBatchRowBusy(row)
                 && !scSessionLoading.value && !scObjectsLoading.value && !scPairingSaving.value
-                && !scPairingMatching.value && !scDocumentGroupsBusy.value
+                && !scDocumentGroupsBusy.value
                 && !scBatchBusy.value && !scComparisonLaunchBusy.value);
         }
 
@@ -22721,7 +22660,7 @@ const app = createApp({
             scDragDocumentOnto, scLeaveDocumentMerge, scDropDocumentOnto,
             scDraggingPairRow, scPairRowDragOver,
             scPendingPairSelection, scConfirmedDocumentPairs,
-            scPairingSaving, scPairingMatching, scPairingDirty, scPairingSaved,
+            scPairingSaving, scPairingDirty, scPairingSaved,
             scPairingSaveError, scPairingSaveMessage,
             scPairs, scSelectedPdf,
             scActivePair, scPairData, scPairLoading, scCompositionCompleteness, scSaveCompositionCompleteness,
@@ -22857,7 +22796,7 @@ const app = createApp({
             scFinishPairRowDrag, scIsDraggingPairRow,
             scSelectPairDocument, scIsPairDocumentPending, scIsPairRowConfirmed,
             scPairRowStatus, scPairRowBusy, scPairRowError,
-            scAutoMatchDocumentProjects, scSaveDocumentPairing, scDeleteBoardRow, scBoardRemoving,
+            scSaveDocumentPairing, scDeleteBoardRow, scBoardRemoving,
             scSheetIndexEntryFor, scSheetIndexTitle, scReasonLabel,
             // Панель миниатюр листов (только отображение и переход)
             scThumbsOpen, scToggleThumbs, scThumbRows, scThumbUrl,

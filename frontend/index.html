@@ -6145,8 +6145,7 @@
                         <div class="pc-summary"><span>Сопоставлено: <b>{{ pcPairCounts.matched }}</b></span>
                             <span>Требует проверки: <b>{{ pcPairCounts.review }}</b></span>
                             <span>Только OLD: <b>{{ pcPairCounts.old }}</b></span><span>Только NEW: <b>{{ pcPairCounts.new }}</b></span></div>
-                        <div v-if="canOperate" class="pc-actions"><button class="btn btn-sm btn-secondary" :disabled="pcReadOnlySources || scPairingMatching || scPairingSaving || !scPairRows.length"
-                            @click="scAutoMatchDocumentProjects()">Сопоставить автоматически</button>
+                        <div v-if="canOperate" class="pc-actions">
                             <button v-for="lane in scBatchRunningLanes" :key="'stop-' + lane" class="btn btn-sm btn-secondary" :disabled="scBatchBusy"
                                 @click="scStopBatch(lane)">Остановить очередь {{ scLaneLabel(lane) }}</button>
                             <button class="btn btn-sm btn-primary"
@@ -6199,15 +6198,10 @@
                             {{ scPairingSaveMessage }}
                         </span>
                         <span v-else-if="scPairingDirty">Есть несохранённые изменения</span>
-                        <span v-else>Сопоставьте проекты автоматически или сохраните текущую раскладку</span>
+                        <span v-else>Выберите документы слева и справа и сохраните сопоставление</span>
                         <div v-if="!scPairingSaved" v-show="canOperate" class="sc-pair-savebar__actions">
-                            <button class="btn btn-secondary"
-                                    :disabled="scPairingMatching || scPairingSaving || !scPairRows.length"
-                                    @click="scAutoMatchDocumentProjects()">
-                                {{ scPairingMatching ? 'Сопоставление…' : 'Сопоставить проекты' }}
-                            </button>
                             <button class="btn btn-primary"
-                                    :disabled="scPairingSaving || scPairingMatching || !scPairRows.length"
+                                    :disabled="scPairingSaving || !scPairRows.length"
                                     @click="scSaveDocumentPairing()">
                                 {{ scPairingSaving ? 'Сохранение…' : 'Сохранить сопоставленные проекты' }}
                             </button>
@@ -8493,8 +8487,7 @@
                         Загрузить новый комплект
                     </label>
                 </fieldset>
-                <p class="sc-version-dialog__note">Раскладка пар и группы в новую версию не переносятся:
-                    после загрузки нажмите «Сопоставить автоматически».</p>
+                <p class="sc-version-dialog__note">В новой версии после загрузки заново составьте пары и группы документов.</p>
                 <p v-if="scVersionDialogError" class="sc-version-dialog__error" role="alert">{{ scVersionDialogError }}</p>
                 <footer class="sc-version-dialog__footer">
                     <button type="button" class="btn btn-outline" :disabled="scVersionDialogBusy"

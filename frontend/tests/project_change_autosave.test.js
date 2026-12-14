@@ -2,13 +2,13 @@ import {describe, expect, it} from 'vitest';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const app = readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
-const start = app.indexOf('async function scSaveDocumentPairing()');
-const source = app.slice(start, app.indexOf('async function scAutoMatchDocumentProjects()', start));
+const start = app.indexOf('let scPairingSavePending = null;');
+const source = app.slice(start, app.indexOf('async function scFlushDocumentPairing()', start));
 function harness() {
     let resolve;
     const calls = [];
     const context = {
-        scSession: {value: {id:'old-session'}}, scPairingSaving: {value:false}, scPairingMatching:{value:false},
+        scSession: {value: {id:'old-session'}}, scPairingSaving: {value:false},
         scPairingSaveError:{value:''}, scPairingSaveMessage:{value:''}, scPairingDirty:{value:true},
         payload:{left_order:['a'],right_order:['b']},
         scPersistDocumentOrder:()=>{},

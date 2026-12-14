@@ -45,7 +45,6 @@ def portal(tmp_path, monkeypatch):
         return {"worked_pairs": [{"left_pdf": left, "right_pdf": right, "by": by, "by_id": by_id}]}
 
     monkeypatch.setattr(sc_store, "mark_pair_worked", mark)
-    monkeypatch.setattr(sc_store, "suggest_document_pairing", lambda session_id: {"ok": True})
     from backend.app.main import app
 
     def client(login):
@@ -79,7 +78,7 @@ def test_viewer_without_section_is_refused(portal):
 
 def test_mark_worked_does_not_open_other_writes(portal):
     client, _ = portal
-    response = client("engineer").post("/api/stage-comparison/sessions/sess-1/document-pairing/suggest")
+    response = client("engineer").put("/api/stage-comparison/sessions/sess-1/document-pairing", json={})
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "admin_only"
 

@@ -967,19 +967,6 @@ def grouped_codes(stage_path: str | Path | None, side: str) -> set[str]:
     return {code for g in _groups_for_stage_path(stage_path) for code in g[side]["members"]}
 
 
-def open_anchor_codes(stage_path: str | Path | None, side: str) -> set[str]:
-    """Якоря групп стороны ``side``, напротив которых пока пусто.
-
-    Автосопоставление подбирает им документ другой стороны как обычным
-    документам; портал добавляет найденный документ в группу.
-    """
-    side = _check_side(side)
-    return {
-        g["anchor"]["document_code"] for g in _groups_for_stage_path(stage_path)
-        if g["anchor"]["side"] == side and not g.get("independent") and not g[OTHER_SIDE[side]]["members"]
-    }
-
-
 __all__ = [
     "DocumentGroupError",
     "add_members",
@@ -989,7 +976,6 @@ __all__ = [
     "grouped_codes",
     "hidden_documents",
     "list_groups",
-    "open_anchor_codes",
     "rebuild",
     "remove_member",
     "reorder_members",
