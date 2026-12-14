@@ -355,6 +355,25 @@ def test_drawing_pass_hint_citing_whole_sheet_is_bound_to_all_its_drawings():
     assert hs.check_graphic(answer, group, records) == []
 
 
+def test_drawing_pass_card_citing_whole_sheet_is_bound_to_all_its_drawings():
+    """14.12.2026: карточка чертёжного прохода сослалась на лист NEW с двумя рисунками (block_id '')."""
+    records = {("OLD", 42): {"blocks": [{"block_id": "o1", "modality": "GRAPHIC"}]},
+               ("NEW", 101): {"blocks": [{"block_id": "n1", "modality": "GRAPHIC"},
+                                         {"block_id": "n2", "modality": "GRAPHIC"}]}}
+    group = hgp.Group("p", 35, new_pages=[101], old_pages=[42])
+    card = {"projectchange_id": "G-G035-C002", "evidence_items": [
+        {"side": "OLD", "physical_page": 42, "block_id": "o1", "relevant_fragment": "a"},
+        {"side": "NEW", "physical_page": 101, "block_id": "", "relevant_fragment": "b"}]}
+    answer = {"projectchanges": [deepcopy(card)], "unresolved_hints": [], "confirmations": []}
+    assert hs.repair_page_references(deepcopy(answer), records, ("projectchanges",)) == []
+    repairs = hs.repair_page_references(answer, records, ("projectchanges",), spread_hints=True)
+    assert repairs == [{"owner": "G-G035-C002", "side": "NEW", "physical_page": 101,
+                        "action": "BOUND_TO_ALL_DRAWINGS", "block_ids": ["n1", "n2"]}]
+    assert [(e["block_id"], e["relevant_fragment"]) for e in answer["projectchanges"][0]["evidence_items"]] == [
+        ("o1", "a"), ("n1", "b"), ("n2", "b")]
+    assert hs.check_graphic(answer, group, records) == []
+
+
 def test_resume_identity_ignores_tile_paths_and_accepts_checkpoints_saved_before_the_fix(monkeypatch, tmp_path):
     """10.12.2026: «Досчитать» обеих гибридных пар объекта 256 отказал — путь тайла (поле ``ref``)
     содержит id прогона, и отпечаток источников у каждого прогона был свой."""

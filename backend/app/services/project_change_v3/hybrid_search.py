@@ -186,9 +186,10 @@ def repair_page_references(answer: dict[str, Any], records: dict[tuple[str, int]
     on it belongs to the sheet's drawing when there is exactly one; with several drawings the
     reference is dropped only when the item cites the same side otherwise. Mutates ``answer``.
 
-    ``spread_hints`` (drawing pass): an unresolved hint whose only reference to that side is the whole
-    sheet is bound to every drawing of the sheet — a hint only says where to look, and its refs must
-    name real blocks downstream.  10.12.2026: six such hints on group sheets failed an АР pair.
+    ``spread_hints`` (drawing/residual pass): a card or unresolved hint whose only reference to that
+    side is the whole sheet is bound to every drawing of the sheet (or all its blocks when there are
+    no GRAPHIC blocks) so its refs name real blocks downstream.  10.12.2026: six hints failed an АР
+    pair; 14.12.2026: card G-G035-C002 on NEW p101 failed D771520_19-АR_v16 for the same reason.
     """
     repairs: list[dict[str, Any]] = []
     for field in fields:
@@ -208,9 +209,15 @@ def repair_page_references(answer: dict[str, Any], records: dict[tuple[str, int]
                 elif any(other is not ev and other.get("side") == ev.get("side") and other.get("block_id")
                          for other in evidence):
                     repairs.append({**row, "action": "DROPPED_PAGE_REFERENCE"})
-                elif spread_hints and field == "unresolved_hints" and drawings:
-                    kept.extend({**ev, "block_id": block} for block in drawings)
-                    repairs.append({**row, "action": "BOUND_TO_ALL_DRAWINGS", "block_ids": drawings})
+                elif spread_hints and field in ("projectchanges", "unresolved_hints"):
+                    targets = drawings or [
+                        b["block_id"] for b in (records.get(key) or {}).get("blocks") or [] if b.get("block_id")
+                    ]
+                    if targets:
+                        kept.extend({**ev, "block_id": block} for block in targets)
+                        repairs.append({**row, "action": "BOUND_TO_ALL_DRAWINGS", "block_ids": targets})
+                    else:
+                        kept.append(ev)
                 else:
                     kept.append(ev)
             item["evidence_items"] = kept
@@ -465,7 +472,8 @@ class HybridSearch:
 
         def prepare(job):
             def run(answer):
-                repairs = repair_page_references(answer, self.records, ("projectchanges", "unresolved_hints"))
+                repairs = repair_page_references(answer, self.records, ("projectchanges", "unresolved_hints"),
+                                                 spread_hints=True)
                 old, new = set(job.old.page_numbers), set(job.new.page_numbers)
                 links = []
                 for link in answer["page_links"]:
@@ -697,7 +705,8 @@ class HybridSearch:
             sweep = set(group.sweep)
 
             def run(answer):
-                repairs = repair_page_references(answer, self.records, ("projectchanges", "unresolved_hints"))
+                repairs = repair_page_references(answer, self.records, ("projectchanges", "unresolved_hints"),
+                                                 spread_hints=True)
                 new_ids = {c["projectchange_id"] for c in answer["projectchanges"]}
                 hint_ids = {h["hint_id"] for h in answer["unresolved_hints"]}
                 seen, decisions = set(), []
