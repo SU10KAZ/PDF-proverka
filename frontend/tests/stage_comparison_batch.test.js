@@ -83,3 +83,16 @@ it('очередь, ждущая отдельного анализа той же
     const running = {...batch, items: [{status: 'RUNNING', label: 'A → B'}]};
     expect(B.summary(running).text).toBe('Очередь анализа Claude: 0 из 1 готово · сейчас: A → B');
 });
+
+it('показывает состав очереди по порядку и разрешает убрать только ожидающие пары', () => {
+    const batch = {status: 'RUNNING', items: [
+        {status: 'REVIEW', label: 'А'},
+        {status: 'RUNNING', label: 'Б'},
+        {status: 'QUEUED', left_pdf: '/old/В.pdf', right_pdf: '/new/Г.pdf'},
+    ]};
+    const {rows} = B.summary(batch);
+    expect(rows.map(row => row.name)).toEqual(['А', 'Б', 'В.pdf → Г.pdf']);
+    expect(rows.map(row => row.removable)).toEqual([false, false, true]);
+    expect(rows[2].badge.label).toContain('№3');
+    expect(B.summary({...batch, stop_requested: true}).rows[2].removable).toBe(false);
+});

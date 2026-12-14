@@ -19458,7 +19458,9 @@ const app = createApp({
             if (scBatchRunning.value) scBatchTimer = setTimeout(() => { void scLoadBatch(); }, 10000);
         }
 
+        let scBatchRead = 0;
         async function scLoadBatch() {
+            const read = ++scBatchRead;
             // viewer: очередь анализа пар — служебная (только admin).
             if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;
             const url = scBatchUrl();
@@ -19466,7 +19468,7 @@ const app = createApp({
             try {
                 const response = await fetch(url);
                 const data = await response.json().catch(() => ({}));
-                if (response.ok && url === scBatchUrl()) scBatch.value = scBatchList(data);
+                if (response.ok && read === scBatchRead && url === scBatchUrl()) scBatch.value = scBatchList(data);
             } catch (_) { /* следующий опрос повторит */ }
             scScheduleBatchPoll();
         }
@@ -19524,6 +19526,41 @@ const app = createApp({
                 scBatchError.value = 'Пары не поставлены в очередь: ' + String(error.message || error);
             } finally {
                 scBatchBusy.value = false;
+            }
+        }
+
+        async function scRemoveBatch(summary, index = null) {
+            const {batch, rows} = summary;
+            const url = scBatchUrl('/remove');
+            if (!url || scBatchBusy.value || pcReadOnlySources.value || !batch.batch_id
+                || (window.portalCan && !window.portalCan.operate())) return;
+            const question = index === null
+                ? 'Удалить очередь' + (batch.lane_label ? ' ' + batch.lane_label : '') + '?'
+                    + (summary.running ? '\nТекущий анализ завершится. Ожидающие проекты не запустятся.' : '')
+                    + '\nДокументы и результаты сохранятся.'
+                : 'Убрать из очереди «' + rows[index].name + '»?';
+            if (!window.confirm(question)) return;
+            scBatchBusy.value = true;
+            scBatchError.value = '';
+            ++scBatchRead;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({batch_id: batch.batch_id, revision: batch.revision || 0, index, lane: batch.lane}),
+                });
+                const data = await response.json();
+                if (url !== scBatchUrl('/remove')) return;
+                if (!response.ok) throw new Error(data.detail || ('HTTP ' + response.status));
+                ++scBatchRead;
+                scBatch.value = scBatchList(data);
+            } catch (error) {
+                if (url === scBatchUrl('/remove')) {
+                    scBatchError.value = 'Не удалось изменить очередь. ' + String(error.message || error);
+                    await scLoadBatch();
+                }
+            } finally {
+                scBatchBusy.value = false;
+                scScheduleBatchPoll();
             }
         }
 
@@ -22707,7 +22744,7 @@ const app = createApp({
             scBatch, scBatchBusy, scBatchError, scBatchRunning, scBatchSummaries, scBatchSelectableRows,
             scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy, scLaneLabel,
             scBatchSelectedRows, scBatchAllChecked, scBatchRowChecked, scToggleBatchRow, scToggleBatchAll,
-            scBatchBadge, scOpenBatchLaunchDialog, scStopBatch, scComparisonLaunchBatch,
+            scBatchBadge, scOpenBatchLaunchDialog, scStopBatch, scRemoveBatch, scComparisonLaunchBatch,
             scCatalogCanStart, scCatalogPairStatus, scStartCatalogPair,
             scOpenSheetMapAnalysis, scSheetMapDecisionsComplete,
             scCloseComparisonLaunchDialog, scStartComparisonLaunch,

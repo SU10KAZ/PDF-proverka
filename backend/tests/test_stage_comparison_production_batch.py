@@ -155,6 +155,11 @@ def test_endpoints_start_report_and_refuse_bad_input(tmp_path, monkeypatch):
     assert client.post(base + "/stop?lane=codex").status_code == 200
     assert client.post(base + "/stop?lane=gemini").status_code == 200
     assert client.post(base + "/stop?lane=openai").status_code == 422
+    removal = {"batch_id": state["batch_id"], "revision": 0, "lane": "claude"}
+    assert client.post(base + "/remove", json=removal).status_code == 422
+    assert client.post(base + "/remove", json={**removal, "index": 0}).status_code == 409
+    assert client.post(base + "/remove", json={**removal, "index": None}).json()["batch"] is None
+    assert client.get(base).json()["batch"] is None
     assert client.get("/api/stage-comparison/sessions/..%2F/production/batch").status_code in (404, 405)
 
 
@@ -405,7 +410,7 @@ def test_items_of_older_queues_use_the_queue_settings(env):
     B._write(sid, {"kind": B.KIND, "status": "RUNNING", "batch_id": "old", "lane": "claude",
                    "ai_mode": "DEEP", "model_profile": "opus55", "comparison_mode": "hybrid", "parallelism": 20,
                    "items": [{"left_pdf": "a", "right_pdf": "b", "status": "QUEUED"}]})
-    index, item = B._next(sid, "claude", "old", threading.Event())
+    index, item, revision = B._next(sid, "claude", "old", threading.Event())
     assert index == 0
     assert {k: item[k] for k in B.SETTINGS} == {"ai_mode": "DEEP", "model_profile": "opus55",
                                                "comparison_mode": "hybrid", "parallelism": 20}
@@ -444,3 +449,67 @@ def test_only_model_runs_of_the_session_are_reported(monkeypatch):
     assert [(c.pair_id, c.model_profile) for c in O.active_model_runs("s1")] == [("p1", "opus55")]
     O._release_run(run)
     assert O.active_model_runs("s1") == []
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_remove_while_running(env, monkeypatch, clear):
+    built, B = env
+    sid = built["session_id"]
+    started, gate = threading.Event(), threading.Event()
+    calls = []
+    monkeypatch.setattr(B.store, "create_pair", lambda sid, left, right: {"id": left})
+    monkeypatch.setattr(B.production_store, "load_artifact", lambda *args: None)
+
+    def runner(sid, pair_id, **kwargs):
+        calls.append(pair_id)
+        started.set()
+        gate.wait(5)
+        return {"status": "REVIEW"}
+
+    pairs = [{"left_pdf": name, "right_pdf": "r"} for name in ["a", "b", "c"]]
+    batch = B.start(sid, pairs, ai_mode=None, model_profile=None, runner=runner)
+    args = {"batch_id": batch["batch_id"], "revision": 0}
+    try:
+        assert started.wait(5)
+        with pytest.raises(B.BatchConflictError):
+            B.remove(sid, batch["lane"], index=0, **args)
+        with pytest.raises(B.BatchConflictError):
+            B.remove(sid, batch["lane"], index=None, batch_id="old", revision=0)
+        B.remove(sid, batch["lane"], index=None if clear else 1, **args)
+        with pytest.raises(B.BatchConflictError):
+            B.remove(sid, batch["lane"], index=1, **args)
+        assert [i["left_pdf"] for i in B.status(sid)["items"]] == (["a"] if clear else ["a", "c"])
+    finally:
+        gate.set()
+    done = _wait(B, sid)
+    assert calls == (["a"] if clear else ["a", "c"])
+    if not clear:
+        assert done["status"] == "DONE"
+        B.remove(sid, batch["lane"], index=None, batch_id=batch["batch_id"], revision=1)
+    assert B.status(sid) is None
+
+
+def test_remove_before_claim_and_keep_other_lane(env, monkeypatch):
+    built, B = env
+    sid = built["session_id"]
+    gate, picked = threading.Event(), threading.Event()
+    calls = []
+
+    def foreign(*args):
+        picked.set()
+        gate.wait(5)
+
+    monkeypatch.setattr(B, "_foreign_run", foreign)
+    monkeypatch.setattr(B.store, "create_pair", lambda sid, left, right: {"id": left})
+    monkeypatch.setattr(B.production_store, "load_artifact", lambda *args: None)
+    B._write(sid, {"kind": B.KIND, "lane": "claude", "batch_id": "other", "status": "DONE", "items": []})
+    batch = B.start(sid, [{"left_pdf": name, "right_pdf": "r"} for name in ["a", "b"]],
+                    ai_mode=None, model_profile="sol62", runner=lambda sid, pair_id, **kw: calls.append(pair_id))
+    try:
+        assert picked.wait(5)
+        B.remove(sid, "codex", batch_id=batch["batch_id"], revision=0, index=0)
+    finally:
+        gate.set()
+    _wait(B, sid)
+    assert calls == ["b"]
+    assert B.status(sid, "claude")["batch_id"] == "other"

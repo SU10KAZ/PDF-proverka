@@ -64,6 +64,29 @@ class BatchConflictError(RuntimeError):
     pass
 
 
+_editing = threading.local()
+
+
+@contextmanager
+def _edit(session_id: str) -> Iterator[None]:
+    """Serialize short file transactions with the external runner, including nested status reads."""
+    with _lock:
+        if _fcntl is None or getattr(_editing, "session", None) == session_id:
+            yield
+            return
+        directory = paths_mod.session_dir(session_id)
+        if not directory.exists():
+            yield
+            return
+        with (directory / ".production_batch.edit.lock").open("a+") as stream:
+            _fcntl.flock(stream.fileno(), _fcntl.LOCK_EX)
+            _editing.session = session_id
+            try:
+                yield
+            finally:
+                _editing.session = None
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -102,6 +125,12 @@ def _write(session_id: str, batch: dict[str, Any]) -> None:
     lane = _recorded_lane(batch)
     batch["lane"] = lane
     path = _path(session_id, lane)
+    if batch.get("delete_after_current") and batch.get("status") != ACTIVE:
+        legacy = _load(_legacy_path(session_id))
+        if legacy and _recorded_lane(legacy) == lane:
+            _legacy_path(session_id).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -224,7 +253,7 @@ def status(session_id: str, lane: str | None = None, *, repair: bool = True) -> 
         pool = running or batches
         return max(pool, key=lambda b: str(b.get("created_at") or "")) if pool else None
     _check_lane(lane)
-    with _lock:
+    with _edit(session_id):
         batch = _read(session_id, lane)
         if repair and batch and batch.get("status") == ACTIVE and not _alive(session_id, lane):
             for item in batch.get("items") or []:
@@ -233,6 +262,8 @@ def status(session_id: str, lane: str | None = None, *, repair: bool = True) -> 
                                 message="Очередь прервана перезапуском сервера; пара не анализировалась.")
             batch.update(status="INTERRUPTED", finished_at=_now())
             _write(session_id, batch)
+            if batch.get("delete_after_current"):
+                return None
         if batch:
             _refresh_pair_statuses(session_id, batch)
             batch["lane_label"] = LANE_LABELS[lane]
@@ -298,7 +329,7 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
     if len(items) > MAX_ITEMS:
         raise ValueError(f"За один раз можно поставить не больше {MAX_ITEMS} пар.")
     lane = lane_for(model_profile)
-    with _lock:
+    with _edit(session_id):
         taken = _active_keys(session_id, except_lane=lane)
         busy = [item["label"] or item["left_pdf"] for item in items
                 if (item["left_pdf"], item["right_pdf"]) in taken]
@@ -343,8 +374,29 @@ def _append(session_id: str, lane: str, items: list[dict[str, Any]]) -> dict[str
     if waiting + len(fresh) > MAX_ITEMS:
         raise ValueError(f"В очереди {label} может ждать не больше {MAX_ITEMS} пар.")
     batch.setdefault("items", []).extend(fresh)
+    batch["revision"] = batch.get("revision", 0) + 1
     _write(session_id, batch)
     return {**batch, "lane_label": label, "added": len(fresh)}
+
+
+def remove(session_id: str, lane: str, *, batch_id: str, revision: int, index: int | None) -> None:
+    """Remove one waiting pair or the queue record. Never touch project artifacts."""
+    with _edit(session_id):
+        batch = _read(session_id, lane)
+        if not batch or batch.get("batch_id") != batch_id or batch.get("revision", 0) != revision:
+            raise BatchConflictError("Состав очереди изменился. Проверьте обновлённый список.")
+        items = batch["items"]
+        if index is not None:
+            if not 0 <= index < len(items) or items[index]["status"] != "QUEUED":
+                raise BatchConflictError("Проект уже не ожидает запуска.")
+            del items[index]
+        if index is None or not items:
+            batch.update(delete_after_current=True, stop_requested=True)
+            batch["items"] = [item for item in items if item["status"] != "QUEUED"]
+            if not any(item["status"] == "RUNNING" for item in batch["items"]):
+                batch["status"] = "STOPPED"
+        batch["revision"] = revision + 1
+        _write(session_id, batch)
 
 
 def stop(session_id: str, lane: str | None = None, *, cancel_current: bool = False,
@@ -359,7 +411,7 @@ def stop(session_id: str, lane: str | None = None, *, cancel_current: bool = Fal
 
 
 def _stop_lane(session_id: str, lane: str, *, cancel_current: bool, requested_by: str | None) -> None:
-    with _lock:
+    with _edit(session_id):
         batch = _read(session_id, lane)
         if not batch or batch.get("status") != ACTIVE:
             return
@@ -380,7 +432,7 @@ def _stop_lane(session_id: str, lane: str, *, cancel_current: bool, requested_by
 
 def _update(session_id: str, lane: str, batch_id: str, index: int | None = None,
             **fields: Any) -> dict[str, Any] | None:
-    with _lock:
+    with _edit(session_id):
         batch = _read(session_id, lane)
         if not batch or batch.get("batch_id") != batch_id:
             return None
@@ -445,10 +497,10 @@ def _pair_id(session_id: str, item: dict[str, Any]) -> str:
 
 
 def _next(session_id: str, lane: str, batch_id: str,
-          stop_event: threading.Event) -> tuple[int, dict[str, Any]] | None:
+          stop_event: threading.Event) -> tuple[int, dict[str, Any], int] | None:
     """Следующая пара очереди; пар нет — очередь закрывается (всё под ``_lock``,
     чтобы дописывание из ``start`` не попало в уже закрытую очередь)."""
-    with _lock:
+    with _edit(session_id):
         batch = _read(session_id, lane)
         if not batch or batch.get("batch_id") != batch_id:
             return None
@@ -473,7 +525,7 @@ def _next(session_id: str, lane: str, batch_id: str,
         for key in SETTINGS:  # пункты прежних очередей своих настроек не хранят
             if key not in item:
                 item[key] = batch.get(key)
-        return index, item
+        return index, item, batch.get("revision", 0)
 
 
 def run_lane(session_id: str, lane: str, batch_id: str) -> None:
@@ -501,18 +553,26 @@ def _work_locked(session_id: str, lane: str, batch_id: str, stop_event: threadin
 
     try:
         while (picked := _next(session_id, lane, batch_id, stop_event)) is not None:
-            index, item = picked
+            index, item, revision = picked
             foreign = _foreign_run(session_id, lane)
-            if foreign and foreign == _pair_id(session_id, item):
-                update(index, status="SKIPPED", finished_at=_now(),
-                       message="По этой паре уже идёт анализ, запущенный отдельно.")
-                continue
-            if foreign:
+            if foreign and foreign != _pair_id(session_id, item):
                 update(waiting=f"ждёт: подписка {LANE_LABELS[lane]} занята анализом, запущенным отдельно")
                 stop_event.wait(WAIT_SECONDS)
                 continue
-            update(waiting=None)
-            update(index, status="RUNNING", started_at=_now(), message="Идёт анализ…")
+            # A removal or append during the subscription check invalidates the index.
+            with _edit(session_id):
+                current = _read(session_id, lane)
+                if not current or current["batch_id"] != batch_id:
+                    return
+                if current.get("revision", 0) != revision or current.get("stop_requested"):
+                    continue
+                if foreign:
+                    update(index, status="SKIPPED", finished_at=_now(),
+                           message="По этой паре уже идёт анализ, запущенный отдельно.")
+                    continue
+                current["waiting"] = None
+                current["items"][index].update(status="RUNNING", started_at=_now(), message="Идёт анализ…")
+                _write(session_id, current)
             try:
                 view = store.create_pair(session_id, item["left_pdf"], item["right_pdf"])
                 pair_id = str((view.get("pair") or view).get("id") or "")

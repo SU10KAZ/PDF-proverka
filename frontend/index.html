@@ -6157,13 +6157,33 @@
                                         : 'Выбрать режим и модель; пары будут проанализированы по очереди.') : 'Отметьте галочками пары слева.')"
                                 @click="scOpenBatchLaunchDialog()">{{ scBatchRunning ? 'Добавить в очередь' : 'Запустить анализ выбранных' }}<template v-if="scBatchSelectedRows.length"> ({{ scBatchSelectedRows.length }})</template></button></div>
                     </div>
-                    <div v-if="scBatchError" class="sc-batch-status is-error" role="status">{{ scBatchError }}</div>
-                    <div v-for="summary in scBatchSummaries" :key="'batch-' + summary.lane" class="sc-batch-status"
-                         :class="{'is-running': summary.running}" role="status">
-                        <span v-if="summary.running" class="sc-batch-status__spinner" aria-hidden="true"></span>
-                        {{ summary.text }}
-                        <small v-if="summary.running"> · анализ идёт на сервере, вкладку можно закрыть</small>
-                    </div>
+                    <div v-if="scBatchError" class="sc-batch-status is-error" role="alert">{{ scBatchError }}</div>
+                    <details v-for="summary in scBatchSummaries" :key="summary.batch.batch_id || summary.lane"
+                             class="sc-batch-status sc-queue" :class="{'is-running': summary.running}">
+                        <summary>
+                            <span v-if="summary.running" class="sc-batch-status__spinner" aria-hidden="true"></span>
+                            <span>{{ summary.text }}
+                                <small v-if="summary.running"> · анализ идёт на сервере, вкладку можно закрыть</small>
+                            </span>
+                        </summary>
+                        <ol class="sc-queue__items">
+                            <li v-for="(row, index) in summary.rows" :key="index">
+                                <span>{{ row.name }}</span>
+                                <span class="sc-batch-badge" :class="'sc-batch-badge--' + row.badge.tone"
+                                      :title="row.badge.title">{{ row.badge.label }}</span>
+                                <button v-if="canOperate && !pcReadOnlySources && row.removable" type="button"
+                                        class="btn btn-sm btn-secondary" :disabled="scBatchBusy"
+                                        :aria-label="'Убрать из очереди ' + row.name"
+                                        @click="scRemoveBatch(summary, index)">Убрать</button>
+                            </li>
+                        </ol>
+                        <div class="sc-queue__footer">
+                            <span v-if="summary.batch.delete_after_current">Очередь удалится после текущего анализа</span>
+                            <button v-else-if="canOperate && !pcReadOnlySources && summary.batch.batch_id" type="button"
+                                    class="btn btn-sm btn-secondary" :disabled="scBatchBusy"
+                                    @click="scRemoveBatch(summary)">Удалить очередь</button>
+                        </div>
+                    </details>
                     <div v-if="scDocumentGroupsError" class="sc-shell-error sc-document-groups-error">{{ scDocumentGroupsError }}</div>
                     <div v-if="!pcReadOnlySources" class="pc-upload-save" role="status">{{ scPairingSaveError || (scPairingSaving || scPairingDirty ? 'Сохраняем сопоставление…' : 'Сопоставление сохраняется автоматически') }}
                         <button v-if="scPairingSaveError" class="pc-link" @click="scSaveDocumentPairing()">Повторить сохранение</button>

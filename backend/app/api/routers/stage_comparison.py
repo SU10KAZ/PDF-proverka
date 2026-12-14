@@ -971,6 +971,27 @@ def _production_batch_view(session_id: str) -> dict[str, Any]:
     return {"batch": production_batch.status(session_id, repair=False), "batches": batches}
 
 
+class ProductionBatchRemoval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_id: str = Field(min_length=1, max_length=64)
+    revision: int = Field(ge=0)
+    index: int | None = Field(..., ge=0)
+    lane: Literal["codex", "claude", "gemini"]
+
+
+@router.post("/sessions/{session_id}/production/batch/remove")
+async def remove_production_batch(session_id: str, request: ProductionBatchRemoval):
+    from backend.app.services.stage_comparison import production_batch
+    try:
+        await run_in_threadpool(production_batch.remove, session_id, **request.model_dump())
+        return await run_in_threadpool(_production_batch_view, session_id)
+    except production_batch.BatchConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(404, "Сессия не найдена") from exc
+
+
 @router.post("/sessions/{session_id}/production/batch/stop")
 async def stop_production_batch(session_id: str, http_request: Request, cancel_current: bool = False,
                                 lane: Literal["codex", "claude", "gemini"] | None = None):

@@ -131,7 +131,13 @@
             text = name + ' ' + how + ': ' + done + ' из ' + total;
         }
         if (failed) text += ' · с ошибкой: ' + failed;
-        return {text, running: isRunning(batch), done, total, failed, lane: batch.lane || ''};
+        const rows = batch.items.map((item, index) => ({
+            name: item.label || [item.left_pdf, item.right_pdf].filter(Boolean)
+                .map(path => path.split(/[\\/]/).pop()).join(' → ') || 'Пара ' + (index + 1),
+            badge: badge({...item, position: index + 1}),
+            removable: batch.status === 'RUNNING' && item.status === 'QUEUED' && !batch.stop_requested,
+        }));
+        return {batch, rows, text, running: isRunning(batch), done, total, failed, lane: batch.lane || ''};
     }
 
     // Сводки всех очередей: идущие первыми.
