@@ -203,6 +203,13 @@ def completeness(toc: dict[str, Any], attached: dict[str, int]) -> dict[str, Any
     return {"complete": not reasons, "reasons": reasons}
 
 
+def _sheet_sort_key(sheet_no: str) -> tuple[int, tuple[int, ...], str]:
+    """Natural sort key for numeric and multi-dot sheet numbers (e.g. 2.3.02)."""
+    if re.fullmatch(r"\d+(?:\.\d+)*", sheet_no):
+        return (0, tuple(int(part) for part in sheet_no.split(".")), sheet_no)
+    return (1, (), sheet_no)
+
+
 def build_register(markdown: str, *, only_pages: set[int] | None = None) -> dict[str, Any]:
     """Register of one side: every listed or attached sheet with its status."""
     groups = toc_page_groups(markdown)
@@ -213,7 +220,7 @@ def build_register(markdown: str, *, only_pages: set[int] | None = None) -> dict
     state = completeness(toc, attached)
     titles = {row["sheet_no"]: row for row in toc["rows"]}
     sheets = []
-    for sheet_no in sorted(set(titles) | set(attached), key=lambda s: (float(s) if re.fullmatch(r"[\d.]+", s) else 1e9, s)):
+    for sheet_no in sorted(set(titles) | set(attached), key=_sheet_sort_key):
         row = titles.get(sheet_no)
         if sheet_no in attached:
             status = "ATTACHED"

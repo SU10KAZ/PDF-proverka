@@ -143,3 +143,23 @@ def test_a_contents_inside_a_text_part_and_the_next_document_do_not_extend_the_v
         "## Page 4", stamp.format(sheet=2, name=""), "| ГЧ лист 6 | Изменён кабель | изменено |"])
     register = tr.build_register(md)
     assert register["toc_page_groups"] == [[1]] and register["sheets"] == [] and not register["complete"]
+
+
+def test_multi_dot_sheet_numbers_sort_naturally_without_float_error():
+    samples = ["10", "2.3.10", "2.3.02", "2", "1", ".", "А-1"]
+    assert sorted(samples, key=tr._sheet_sort_key) == ["1", "2", "2.3.02", "2.3.10", "10", ".", "А-1"]
+
+    md = "\n".join([
+        "## Page 1 — Sheet 1 — Содержание тома",
+        STAMP.format(code="КР2", sheet="1", title="Содержание тома"),
+        "| Обозначение | Наименование | Примечание |",
+        "|---|---|---|",
+        "| КР2 лист 1 | Содержание | |",
+        "## Page 2 — Sheet 2.3.02 — Схема колонн",
+        "Схема колонн",
+        "## Page 3 — Sheet 2.3.10 — Узел опирания",
+        "Узел опирания",
+    ])
+    register = tr.build_register(md)
+    assert [s["sheet_no"] for s in register["sheets"]] == ["1", "2.3.02", "2.3.10"]
+    assert [s["status"] for s in register["sheets"]] == ["LISTED_NOT_ATTACHED", "ATTACHED", "ATTACHED"]
