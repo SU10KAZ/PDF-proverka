@@ -132,6 +132,7 @@
                     comparisonVersion: {type: String, default: ''},
                     sessionId: {type: String, default: ''}, pairRows: {type: Array, default: () => []},
                     pairsLoading: Boolean, canStart: {type: Function, default: () => false},
+                    queuePauseLabel: {type: Function, default: () => ''},
                     pairStatus: {type: Function, default: () => 'Не запускалось'},
                     rowChecked: {type: Function, default: () => false},
                     selectionDisabled: Boolean, allChecked: Boolean,
@@ -329,7 +330,7 @@
                             <th class="num">Изменения</th><th>Статус</th><th>Ход выполнения</th><th></th></tr></thead>
                         <tbody>
                         <tr v-for="entry in visibleEntries" :key="entry.catalog_entry_id" :data-entry-id="entry.catalog_entry_id"
-                            :data-phase="phase(entry)" :class="{'phone-no-result': !!entry.pending_pair, 'phone-pending': entry.pending_pair && !entry.pending_pair.comparisonRun, 'is-active': entry.catalog_entry_id === activeEntryId}">
+                            :data-paused="queuePauseLabel(entry.selection_pair) ? true : null" :data-phase="phase(entry)" :class="{'phone-no-result': !!entry.pending_pair, 'phone-pending': entry.pending_pair && !entry.pending_pair.comparisonRun, 'is-active': entry.catalog_entry_id === activeEntryId}">
                             <td><input v-if="canOperate && entry.selection_pair" type="checkbox"
                                 :aria-label="'Выбрать для анализа: ' + entry.title"
                                 :checked="rowChecked(entry.selection_pair)" :disabled="selectionDisabled"
@@ -348,7 +349,7 @@
                                 <template v-else>{{ rowProgress(entry) }}</template>
                             </td>
                             <td class="pc-catalog__actions">
-                                <span v-if="isRunning(entry)" class="pc-catalog__running" role="status"
+                                <span v-if="isRunning(entry) && !queuePauseLabel(entry.selection_pair)" class="pc-catalog__running" role="status"
                                     aria-label="Сравнение выполняется" title="По этой паре выполняется сравнение">
                                     <span class="pc-catalog__running-spinner" aria-hidden="true"></span>
                                 </span>

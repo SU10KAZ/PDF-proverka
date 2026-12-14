@@ -5876,7 +5876,7 @@
             <project-comparison-catalog v-if="scTab === 'upload' && currentObjectId && (scComparisonVersion || (!scObjectsLoading && !scObjectsError))" :active-entry-id="pcCatalogFocus?.entry_id || ''" :object-id="currentObjectId || ''"
                 :comparison-version="scComparisonVersion || ''"
                 :object-name="objectName" :session-id="scSession?.id || ''" :pair-rows="scVisiblePairRows"
-                :pairs-loading="scSessionLoading || scObjectsLoading" :can-start="scCatalogCanStart" :pair-status="scCatalogPairStatus"
+                :pairs-loading="scSessionLoading || scObjectsLoading" :can-start="scCatalogCanStart" :pair-status="scCatalogPairStatus" :queue-pause-label="scQueuePauseLabel"
                 :row-checked="scBatchRowChecked" :all-checked="scBatchAllChecked"
                 :selection-disabled="pcReadOnlySources || scSessionLoading || scObjectsLoading"
                 @select-pair="scToggleBatchRow" @select-all="scToggleBatchAll"
@@ -6146,6 +6146,10 @@
                             <span>Требует проверки: <b>{{ pcPairCounts.review }}</b></span>
                             <span>Только OLD: <b>{{ pcPairCounts.old }}</b></span><span>Только NEW: <b>{{ pcPairCounts.new }}</b></span></div>
                         <div v-if="canOperate" class="pc-actions">
+                            <button v-if="scPausableQueues.length" class="btn btn-sm btn-secondary"
+                                    :disabled="scBatchBusy || pcReadOnlySources"
+                                    :title="scBatchPaused ? 'Продолжить все очереди этой сессии' : 'Приостановить все очереди этой сессии и дождаться отправленных запросов'"
+                                    @click="scToggleBatchPause()">{{ scBatchPaused ? 'Продолжить очередь' : 'Очередь на паузу' }}</button>
                             <button v-for="lane in scBatchRunningLanes" :key="'stop-' + lane" class="btn btn-sm btn-secondary" :disabled="scBatchBusy"
                                 @click="scStopBatch(lane)">Остановить очередь {{ scLaneLabel(lane) }}</button>
                             <button class="btn btn-sm btn-primary"
@@ -6158,11 +6162,11 @@
                     </div>
                     <div v-if="scBatchError" class="sc-batch-status is-error" role="alert">{{ scBatchError }}</div>
                     <details v-for="summary in scBatchSummaries" :key="summary.batch.batch_id || summary.lane"
-                             class="sc-batch-status sc-queue" :class="{'is-running': summary.running}">
+                             class="sc-batch-status sc-queue" :class="{'is-running': summary.running && !summary.paused}">
                         <summary>
-                            <span v-if="summary.running" class="sc-batch-status__spinner" aria-hidden="true"></span>
+                            <span v-if="summary.running && !summary.paused" class="sc-batch-status__spinner" aria-hidden="true"></span>
                             <span>{{ summary.text }}
-                                <small v-if="summary.running"> · анализ идёт на сервере, вкладку можно закрыть</small>
+                                <small v-if="summary.running && !summary.paused && !summary.pausing"> · анализ идёт на сервере, вкладку можно закрыть</small>
                             </span>
                         </summary>
                         <ol class="sc-queue__items">
@@ -6406,7 +6410,7 @@
 
                             <div class="sc-pair-row-actions">
                                 <span class="sc-batch-status-cell">
-                                    <span v-if="scPairRowStatus(row).label && scPairRowStatus(row).tone !== 'review'"
+                                    <span v-if="!scQueuePauseLabel(row) && scPairRowStatus(row).label && scPairRowStatus(row).tone !== 'review'"
                                           class="sc-pair-row-status" :class="'sc-pair-row-status--' + scPairRowStatus(row).tone">
                                         {{ scPairRowStatus(row).label }}
                                     </span>

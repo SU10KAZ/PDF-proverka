@@ -206,6 +206,7 @@ def execute(prepared: PreparedRun, provider: Any, *, max_calls: int,
             reused: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """One generation per READY call, 0 retries; every record reaches ``on_record`` before validation."""
     from backend.app.services.project_change_v3.provider import ProviderError
+    from backend.app.services.project_change_v3.parallel_calls import model_call
 
     ready = prepared.ready_calls
     if len(ready) > max_calls:
@@ -229,9 +230,10 @@ def execute(prepared: PreparedRun, provider: Any, *, max_calls: int,
         else:
             t0 = time.monotonic()
             try:
-                response = provider.complete(stage=STAGE, call_id=call.call_id, pair_id=prepared.bundle.pair_id,
-                                             prompt=prepared.prompt, data=call.payload, schema=DECISION_SCHEMA,
-                                             images=[])
+                with model_call(should_stop):
+                    response = provider.complete(stage=STAGE, call_id=call.call_id, pair_id=prepared.bundle.pair_id,
+                                                 prompt=prepared.prompt, data=call.payload, schema=DECISION_SCHEMA,
+                                                 images=[])
                 record.update(status="RESPONDED", error_code="", raw_response=response)
             except ProviderError as exc:
                 record.update(status="PROVIDER_ERROR", error_code=exc.code, error=exc.message,

@@ -96,3 +96,15 @@ it('показывает состав очереди по порядку и ра
     expect(rows[2].badge.label).toContain('№3');
     expect(B.summary({...batch, stop_requested: true}).rows[2].removable).toBe(false);
 });
+
+it('показывает ожидание ответов и паузу, сохраняя место проектов', () => {
+    const batch = {status: 'RUNNING', pause_requested: true, in_flight: 2, items: [
+        {left_pdf: '/o/A', right_pdf: '/n/B', status: 'RUNNING'}, {status: 'QUEUED'}]};
+    expect(B.summary(batch).text).toContain('Ждём ответы · осталось 2');
+    batch.in_flight = 0;
+    expect(B.summary(batch)).toMatchObject({running: true, paused: true, done: 0, total: 2});
+    expect(B.badge(B.itemFor(batch, row('A', 'B'))).label).toBe('Анализ на паузе');
+    expect(B.summary(batch).rows[1].removable).toBe(true);
+    batch.pause_requested = false;
+    expect(B.summary(batch).text).not.toContain('на паузе');
+});

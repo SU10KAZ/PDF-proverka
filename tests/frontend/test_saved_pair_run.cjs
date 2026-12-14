@@ -19,12 +19,15 @@ test('opening saved work installs its original session and never creates a fresh
     assert.deepEqual(calls, [['session', 'previous', 'object'], ['open', 'original']]);
 });
 test('catalog and board show mining progress without saved portions', () => {
-    const h = vm.createContext({scGroupStatus: () => null});
+    const h = vm.createContext({scGroupStatus: () => null, scQueuePauseLabel: () => ''});
     vm.runInContext(extract('        function scPairRowStatus(row)', '        function scPairRowBusy('), h);
     vm.runInContext(extract('        function scCatalogPairStatus(row)', '        function scStartCatalogPair('), h);
     const row = {comparisonRun: {state: {status: 'RUNNING', saved_mapping_portions: 110,
         current_stage: 'MINING', processed: 7, total: 155}}};
     assert.equal(h.scCatalogPairStatus(row), 'Поиск изменений 7/155');
+    h.scQueuePauseLabel = () => 'Анализ на паузе';
+    assert.equal(h.scCatalogPairStatus(row), 'Анализ на паузе');
+    h.scQueuePauseLabel = () => '';
     row.comparisonRun.state.status = 'REVIEW';
     assert.equal(h.scCatalogPairStatus(row), '');
 });

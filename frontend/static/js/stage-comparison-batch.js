@@ -91,12 +91,20 @@
         for (const batch of ordered) {
             if (!Array.isArray(batch.items)) continue;
             const index = batch.items.findIndex(item => item.left_pdf + '\n' + item.right_pdf === k);
-            if (index >= 0) return {...batch.items[index], position: index + 1, lane: batch.lane};
+            if (index >= 0) return {...batch.items[index], pauseLabel: pauseLabel(batch), position: index + 1, lane: batch.lane};
         }
         return null;
     }
 
+    function pauseLabel(batch) {
+        if (batch.status !== 'RUNNING' || !batch.pause_requested) return '';
+        return batch.in_flight > 0 ? 'Ждём ответы · осталось ' + batch.in_flight : 'Анализ на паузе';
+    }
+
     function badge(item) {
+        if (item?.status === 'RUNNING' && item.pauseLabel) {
+            return {label: item.pauseLabel, tone: 'muted', title: item.pauseLabel};
+        }
         if (!item) return null;
         const known = ITEM[item.status] || {label: String(item.status || ''), tone: 'muted'};
         const lane = item.lane ? ' ' + laneLabel(item.lane) : '';
@@ -119,11 +127,13 @@
         const failed = batch.items.filter(item => ['FAILED', 'INTERRUPTED'].includes(item.status)).length;
         const current = batch.items.find(item => item.status === 'RUNNING');
         const name = 'Очередь анализа' + (batch.lane ? ' ' + laneLabel(batch.lane) : '');
+        const pause = pauseLabel(batch);
         let text;
         if (isRunning(batch)) {
             text = name + ': ' + done + ' из ' + total + ' готово'
+                + (pause ? ' · ' + pause : '')
                 + (current ? ' · сейчас: ' + (current.label || 'пара') : '')
-                + (!current && batch.waiting ? ' · ' + batch.waiting : '')
+                + (!pause && !current && batch.waiting ? ' · ' + batch.waiting : '')
                 + (batch.stop_requested ? ' · остановится после текущей пары' : '');
         } else {
             const how = {DONE: 'выполнена', STOPPED: 'остановлена', INTERRUPTED: 'прервана перезапуском сервера'}[batch.status]
@@ -134,10 +144,10 @@
         const rows = batch.items.map((item, index) => ({
             name: item.label || [item.left_pdf, item.right_pdf].filter(Boolean)
                 .map(path => path.split(/[\\/]/).pop()).join(' → ') || 'Пара ' + (index + 1),
-            badge: badge({...item, position: index + 1}),
+            badge: badge({...item, pauseLabel: pauseLabel(batch), position: index + 1}),
             removable: batch.status === 'RUNNING' && item.status === 'QUEUED' && !batch.stop_requested,
         }));
-        return {batch, rows, text, running: isRunning(batch), done, total, failed, lane: batch.lane || ''};
+        return {batch, rows, text, paused: !!pause && !batch.in_flight, pausing: !!pause && !!batch.in_flight, running: isRunning(batch), done, total, failed, lane: batch.lane || ''};
     }
 
     // Сводки всех очередей: идущие первыми.

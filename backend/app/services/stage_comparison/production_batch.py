@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -36,6 +37,8 @@ try:  # pragma: no cover - Linux production path
     import fcntl as _fcntl
 except Exception:  # pragma: no cover
     _fcntl = None
+
+from backend.app.services.project_change_v3.parallel_calls import queue_calls
 
 from . import paths as paths_mod
 from . import production_store
@@ -344,10 +347,13 @@ def start(session_id: str, pairs: list[dict[str, str]], *, ai_mode: str | None,
         current = status(session_id, lane)  # потерянная перезапуском очередь здесь становится «прервано»
         if current and current.get("status") == ACTIVE:
             return _append(session_id, lane, items)
+        if any(b.get("pause_requested") and b["status"] == ACTIVE for b in statuses(session_id)):
+            raise BatchConflictError("Сначала продолжите приостановленную очередь.")
         batch = {"kind": KIND, "schema_version": 2, "batch_id": uuid.uuid4().hex, "status": ACTIVE, "lane": lane,
                  "ai_mode": ai_mode, "model_profile": model_profile, "parallelism": parallelism, "requested_by": requested_by,
                  "comparison_mode": comparison_mode,
-                 "created_at": _now(), "finished_at": None, "stop_requested": False, "items": items}
+                 "created_at": _now(), "finished_at": None, "stop_requested": False, "items": items,
+                 "pause_requested": False, "in_flight": 0}
         _write(session_id, batch)
         from . import v3_runner
         if runner is None and v3_runner.use_runner():
@@ -384,6 +390,48 @@ def _append(session_id: str, lane: str, items: list[dict[str, Any]]) -> dict[str
     return {**batch, "lane_label": label, "added": len(fresh)}
 
 
+def set_paused(session_id: str, *, paused: bool, batch_ids: list[str]) -> None:
+    """Change all active queues together, never a replacement queue from a stale tab."""
+    with _edit(session_id):
+        active = [batch for lane in LANES if (batch := _read(session_id, lane))
+                  and batch.get("status") == ACTIVE and not batch.get("stop_requested")]
+        if not active or {b["batch_id"] for b in active} != set(batch_ids):
+            raise BatchConflictError("Очередь изменилась. Проверьте обновлённый список.")
+        if any("in_flight" not in batch for batch in active):
+            raise BatchConflictError("Пауза доступна для очередей, запущенных после обновления.")
+        for batch in active:
+            batch["pause_requested"] = paused
+            _write(session_id, batch)
+
+
+@contextmanager
+def _model_call(session_id, lane, batch_id, cancelled):
+    # Admission and pause use the same short transaction. Never hold it over I/O
+    # with a provider, or while waiting for resume.
+    while True:
+        if cancelled():
+            raise RuntimeError("Анализ остановлен")
+        with _edit(session_id):
+            batch = _read(session_id, lane)
+            if not batch or batch["batch_id"] != batch_id or batch["status"] != ACTIVE:
+                raise RuntimeError("Очередь завершена")
+            if batch.get("cancel_pending"):
+                raise RuntimeError("Анализ остановлен")
+            if not batch.get("pause_requested"):
+                batch["in_flight"] = batch.get("in_flight", 0) + 1
+                _write(session_id, batch)
+                break
+        time.sleep(0.5)
+    try:
+        yield
+    finally:
+        with _edit(session_id):
+            batch = _read(session_id, lane)
+            if batch and batch["batch_id"] == batch_id:
+                batch["in_flight"] -= 1
+                _write(session_id, batch)
+
+
 def remove(session_id: str, lane: str, *, batch_id: str, revision: int, index: int | None) -> None:
     """Remove one waiting pair or the queue record. Never touch project artifacts."""
     with _edit(session_id):
@@ -396,7 +444,8 @@ def remove(session_id: str, lane: str, *, batch_id: str, revision: int, index: i
                 raise BatchConflictError("Проект уже не ожидает запуска.")
             del items[index]
         if index is None or not items:
-            batch.update(delete_after_current=True, stop_requested=True)
+            batch.update(delete_after_current=True, stop_requested=True, pause_requested=False,
+                         cancel_pending=batch.get("pause_requested") or batch.get("cancel_pending", False))
             batch["items"] = [item for item in items if item["status"] != "QUEUED"]
             if not any(item["status"] == "RUNNING" for item in batch["items"]):
                 batch["status"] = "STOPPED"
@@ -423,7 +472,8 @@ def _stop_lane(session_id: str, lane: str, *, cancel_current: bool, requested_by
         event = _stop.get((session_id, lane))
         if event:
             event.set()
-        batch["stop_requested"] = True
+        batch.update(stop_requested=True, pause_requested=False,
+                     cancel_pending=cancel_current or batch.get("cancel_pending", False))
         _write(session_id, batch)
         running = next((i for i in batch["items"] if i.get("status") == "RUNNING"), None)
     if cancel_current and running and running.get("pair_id"):
@@ -502,7 +552,7 @@ def _pair_id(session_id: str, item: dict[str, Any]) -> str:
 
 
 def _next(session_id: str, lane: str, batch_id: str,
-          stop_event: threading.Event) -> tuple[int, dict[str, Any], int] | None:
+          stop_event: threading.Event) -> tuple[int, dict[str, Any] | None, int] | None:
     """Следующая пара очереди; пар нет — очередь закрывается (всё под ``_lock``,
     чтобы дописывание из ``start`` не попало в уже закрытую очередь)."""
     with _edit(session_id):
@@ -526,6 +576,8 @@ def _next(session_id: str, lane: str, batch_id: str,
                 _threads.pop((session_id, lane), None)
                 _stop.pop((session_id, lane), None)
             return None
+        if batch.get("pause_requested"):
+            return index, None, batch.get("revision", 0)
         item = dict(items[index])
         for key in SETTINGS:  # пункты прежних очередей своих настроек не хранят
             if key not in item:
@@ -559,6 +611,9 @@ def _work_locked(session_id: str, lane: str, batch_id: str, stop_event: threadin
     try:
         while (picked := _next(session_id, lane, batch_id, stop_event)) is not None:
             index, item, revision = picked
+            if item is None:  # очередь на паузе
+                stop_event.wait(0.5)
+                continue
             foreign = _foreign_run(session_id, lane)
             if foreign and foreign != _pair_id(session_id, item):
                 update(waiting=f"ждёт: подписка {LANE_LABELS[lane]} занята анализом, запущенным отдельно")
@@ -569,7 +624,8 @@ def _work_locked(session_id: str, lane: str, batch_id: str, stop_event: threadin
                 current = _read(session_id, lane)
                 if not current or current["batch_id"] != batch_id:
                     return
-                if current.get("revision", 0) != revision or current.get("stop_requested"):
+                if (current.get("revision", 0) != revision or current.get("stop_requested")
+                        or current.get("pause_requested")):
                     continue
                 if foreign:
                     update(index, status="SKIPPED", finished_at=_now(),
@@ -584,10 +640,11 @@ def _work_locked(session_id: str, lane: str, batch_id: str, stop_event: threadin
                 if not pair_id:
                     raise ValueError("пара не создана")
                 update(index, pair_id=pair_id)
-                state = runner(session_id, pair_id, input_mode="DOCUMENT",
-                               ai_mode=item.get("ai_mode"), model_profile=item.get("model_profile"),
-                               comparison_mode=item.get("comparison_mode") or "standard",
-                               parallelism=item.get("parallelism") or 5) or {}
+                with queue_calls(lambda cancelled: _model_call(session_id, lane, batch_id, cancelled)):
+                    state = runner(session_id, pair_id, input_mode="DOCUMENT",
+                                   ai_mode=item.get("ai_mode"), model_profile=item.get("model_profile"),
+                                   comparison_mode=item.get("comparison_mode") or "standard",
+                                   parallelism=item.get("parallelism") or 5) or {}
                 result = str(state.get("status") or "FAILED").upper()
                 if state.get("reason_code") == "v3_cancelled":
                     result = "CANCELLED"

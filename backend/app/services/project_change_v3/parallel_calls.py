@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
@@ -111,6 +111,24 @@ def _wait(delay_s: float, cancelled: Callable[[], bool]) -> bool:
     return not cancelled()
 
 
+# copy_context() carries this per-queue gate into each worker, including retries.
+_queue_gate = ContextVar("comparison_queue_gate", default=None)
+
+
+@contextmanager
+def queue_calls(gate):
+    token = _queue_gate.set(gate)
+    try:
+        yield
+    finally:
+        _queue_gate.reset(token)
+
+
+def model_call(cancelled):
+    gate = _queue_gate.get()
+    return gate(cancelled) if gate else nullcontext()
+
+
 def _complete(provider: Any, request: dict[str, Any],
               cancelled: Callable[[], bool] = lambda: False) -> CallOutcome:
     # A failed call must never inherit a preceding call's receipt/answer.
@@ -125,7 +143,8 @@ def _complete(provider: Any, request: dict[str, Any],
         outcome.error = ProviderError("CANCELLED", "run cancelled before the delayed retry")
         return outcome
     try:
-        outcome.response = provider.complete(**request)
+        with model_call(cancelled):
+            outcome.response = provider.complete(**request)
     except Exception as exc:
         outcome.error = exc
     outcome.receipt = deepcopy(getattr(provider, "last_transport", None) or {})

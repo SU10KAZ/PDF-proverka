@@ -987,6 +987,25 @@ async def remove_production_batch(session_id: str, request: ProductionBatchRemov
         raise HTTPException(404, "Сессия не найдена") from exc
 
 
+class ProductionBatchPause(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_ids: list[str] = Field(min_length=1, max_length=3)
+    paused: bool
+
+
+@router.post("/sessions/{session_id}/production/batch/pause")
+async def pause_production_batch(session_id: str, request: ProductionBatchPause):
+    from backend.app.services.stage_comparison import production_batch
+    try:
+        await run_in_threadpool(production_batch.set_paused, session_id, **request.model_dump())
+        return await run_in_threadpool(_production_batch_view, session_id)
+    except production_batch.BatchConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(404, "Сессия не найдена") from exc
+
+
 @router.post("/sessions/{session_id}/production/batch/stop")
 async def stop_production_batch(session_id: str, http_request: Request, cancel_current: bool = False,
                                 lane: Literal["codex", "claude", "gemini"] | None = None):

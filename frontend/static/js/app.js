@@ -19330,6 +19330,8 @@ const app = createApp({
         // ---- Очередь анализа выбранных пар -------------------------------------
         const scBatchRunning = computed(() => SC_BATCH.running(scBatch.value));
         const scBatchSummaries = computed(() => SC_BATCH.summaries(scBatch.value));
+        const scPausableQueues = computed(() => scBatchSummaries.value.filter(s => s.running && !s.batch.stop_requested));
+        const scBatchPaused = computed(() => scPausableQueues.value.some(s => s.paused || s.pausing));
         const scBatchBusyLanes = computed(() => SC_BATCH.busyLanes(scBatch.value));
         const scBatchBusyKeys = computed(() => SC_BATCH.busyKeys(scBatch.value));
         const scBatchRunningLanes = computed(() => SC_BATCH.list(scBatch.value)
@@ -19383,7 +19385,15 @@ const app = createApp({
                 && !scBatchBusy.value && !scComparisonLaunchBusy.value);
         }
 
+        function scQueuePauseLabel(row) {
+            if (!scBatchPaused.value) return '';
+            const queued = SC_BATCH.itemFor(scBatch.value, row);
+            return queued?.status === 'RUNNING' ? queued.pauseLabel : '';
+        }
+
         function scCatalogPairStatus(row) {
+            const pause = scQueuePauseLabel(row);
+            if (pause) return pause;
             if (row.comparisonRun) return scPairRowStatus(row).label;
             return scGroupStatus(row.group)?.label || scBatchBadge(row)?.label
                 || (!row.left || !row.right ? 'Нужен документ с обеих сторон' : 'Не запускалось');
@@ -19402,7 +19412,8 @@ const app = createApp({
         function scScheduleBatchPoll() {
             if (scBatchTimer) clearTimeout(scBatchTimer);
             scBatchTimer = 0;
-            if (scBatchRunning.value) scBatchTimer = setTimeout(() => { void scLoadBatch(); }, 10000);
+            if (scBatchRunning.value) scBatchTimer = setTimeout(() => { void scLoadBatch(); },
+                scBatchSummaries.value.some(s => s.pausing) ? 1500 : 10000);
         }
 
         let scBatchRead = 0;
@@ -19483,7 +19494,8 @@ const app = createApp({
                 || (window.portalCan && !window.portalCan.operate())) return;
             const question = index === null
                 ? 'Удалить очередь' + (batch.lane_label ? ' ' + batch.lane_label : '') + '?'
-                    + (summary.running ? '\nТекущий анализ завершится. Ожидающие проекты не запустятся.' : '')
+                    + (summary.paused || summary.pausing ? '\nАнализ не возобновится. Новые запросы не отправятся.'
+                        : summary.running ? '\nТекущий анализ завершится. Ожидающие проекты не запустятся.' : '')
                     + '\nДокументы и результаты сохранятся.'
                 : 'Убрать из очереди «' + rows[index].name + '»?';
             if (!window.confirm(question)) return;
@@ -19503,6 +19515,35 @@ const app = createApp({
             } catch (error) {
                 if (url === scBatchUrl('/remove')) {
                     scBatchError.value = 'Не удалось изменить очередь. ' + String(error.message || error);
+                    await scLoadBatch();
+                }
+            } finally {
+                scBatchBusy.value = false;
+                scScheduleBatchPoll();
+            }
+        }
+
+        async function scToggleBatchPause() {
+            const url = scBatchUrl('/pause');
+            const ids = scPausableQueues.value.map(s => s.batch.batch_id);
+            if (!url || !ids.length || scBatchBusy.value || pcReadOnlySources.value
+                || (window.portalCan && !window.portalCan.operate())) return;
+            scBatchBusy.value = true;
+            scBatchError.value = '';
+            ++scBatchRead;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({batch_ids: ids, paused: !scBatchPaused.value}),
+                });
+                const data = await response.json();
+                if (url !== scBatchUrl('/pause')) return;
+                if (!response.ok) throw new Error(data.detail || ('HTTP ' + response.status));
+                ++scBatchRead;
+                scBatch.value = scBatchList(data);
+            } catch (error) {
+                if (url === scBatchUrl('/pause')) {
+                    scBatchError.value = 'Не удалось изменить состояние очереди. ' + String(error.message || error);
                     await scLoadBatch();
                 }
             } finally {
@@ -22691,7 +22732,7 @@ const app = createApp({
             scBatch, scBatchBusy, scBatchError, scBatchRunning, scBatchSummaries, scBatchSelectableRows,
             scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy, scLaneLabel,
             scBatchSelectedRows, scBatchAllChecked, scBatchRowChecked, scToggleBatchRow, scToggleBatchAll,
-            scBatchBadge, scPairLaunchLabel, scOpenBatchLaunchDialog, scStopBatch, scRemoveBatch, scComparisonLaunchBatch,
+            scBatchBadge, scPairLaunchLabel, scOpenBatchLaunchDialog, scStopBatch, scQueuePauseLabel, scPausableQueues, scBatchPaused, scToggleBatchPause, scRemoveBatch, scComparisonLaunchBatch,
             scCatalogCanStart, scCatalogPairStatus, scStartCatalogPair,
             scOpenSheetMapAnalysis, scSheetMapDecisionsComplete,
             scCloseComparisonLaunchDialog, scStartComparisonLaunch,

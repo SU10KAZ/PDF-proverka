@@ -525,3 +525,107 @@ def test_old_runner_finishes_after_queue_deletion(env):
     assert path.exists()
     assert B.status(sid) is None
     assert not path.exists()
+
+
+def test_pause_drains_parallel_calls_then_resumes_same_pair(env, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.app.api.routers import stage_comparison
+    from backend.app.services.project_change_v3 import parallel_calls as calls
+
+    built, B = env
+    sid = built["session_id"]
+    app = FastAPI()
+    app.include_router(stage_comparison.router)
+    client = TestClient(app)
+    url = f"/api/stage-comparison/sessions/{sid}/production/batch/pause"
+    monkeypatch.setattr(B.store, "create_pair", lambda sid, left, right: {"id": left})
+    monkeypatch.setattr(B.production_store, "load_artifact", lambda *args: None)
+    sent, saved, projects = [], [], []
+    ready = threading.Barrier(3, timeout=5)
+    release, drained, last = threading.Event(), threading.Event(), threading.Event()
+
+    class Provider:
+        def complete(self, index):
+            sent.append(index)
+            if index < 2:
+                ready.wait()
+                assert release.wait(5)
+            else:
+                last.set()
+            return index
+
+    def task(index, _):
+        result = yield {"index": index}
+        assert result.error is None
+        saved.append(result.response)
+        if len(saved) == 2:
+            drained.set()
+
+    def run(sid, pair_id, **kwargs):
+        projects.append(pair_id)
+        if pair_id == "a":
+            calls.run_items(enumerate(range(3)), start_item=task, provider=Provider(), workers=2,
+                            control=calls.CallControl(), cancelled=lambda: False,
+                            on_completed=lambda: None, thread_name="fake-pause")
+        return {"status": "COMPLETED"}
+
+    batch = B.start(sid, [{"left_pdf": name, "right_pdf": "r"} for name in ("a", "b")],
+                    ai_mode=None, model_profile=None, runner=run)
+    body = {"batch_ids": [batch["batch_id"]], "paused": True}
+    try:
+        ready.wait()
+        assert client.post(url, json={**body, "batch_ids": ["stale"]}).status_code == 409
+        state = client.post(url, json=body).json()["batch"]
+        assert state["pause_requested"] and state["in_flight"] == 2
+        release.set()
+        assert drained.wait(5)
+        assert not last.wait(0.15)
+        state = B.status(sid)
+        assert state["pause_requested"] and state["in_flight"] == 0
+        assert sorted(saved) == [0, 1] and projects == ["a"]
+        assert state["items"][1]["status"] == "QUEUED"
+    finally:
+        release.set()
+        assert client.post(url, json={**body, "paused": False}).status_code == 200
+    assert _wait(B, sid)["status"] == "DONE"
+    assert sorted(saved) == sorted(sent) == [0, 1, 2]
+    assert projects == ["a", "b"]
+
+
+def test_pause_all_lanes_between_projects(env, monkeypatch):
+    built, B = env
+    _fake_pairs(B, monkeypatch)
+    sid = built["session_id"]
+    entered = threading.Barrier(3, timeout=5)
+    release, second = threading.Event(), threading.Event()
+    seen = []
+
+    def run(sid, pair_id, **kwargs):
+        seen.append(kwargs["model_profile"])
+        if seen.count(kwargs["model_profile"]) == 1:
+            entered.wait()
+            release.wait(5)
+        else:
+            second.set()
+        return {"status": "COMPLETED"}
+
+    batches = [B.start(sid, _other(built, model) + _other(built, model + "2"),
+                       ai_mode=None, model_profile=model, runner=run) for model in ("sol62", "opus55")]
+    ids = [b["batch_id"] for b in batches]
+    try:
+        entered.wait()
+        with pytest.raises(B.BatchConflictError):
+            B.set_paused(sid, paused=True, batch_ids=ids[:1])
+        B.set_paused(sid, paused=True, batch_ids=ids)
+        release.set()
+        assert not second.wait(0.65)
+        for batch in B.statuses(sid):
+            assert batch["pause_requested"]
+            assert [item["status"] for item in batch["items"]] == ["COMPLETED", "QUEUED"]
+    finally:
+        release.set()
+        B.set_paused(sid, paused=False, batch_ids=ids)
+    for batch in batches:
+        assert _wait(B, sid, batch["lane"])["status"] == "DONE"
+    assert sorted(seen) == ["opus55", "opus55", "sol62", "sol62"]
