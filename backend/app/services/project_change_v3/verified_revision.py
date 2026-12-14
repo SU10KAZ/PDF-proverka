@@ -28,8 +28,6 @@ import os
 import re
 from typing import Any
 
-from .dedupe import parameters_equivalent
-
 REVISION_SCHEMA = "projectchange_v3_verified_revision/1"
 APPLY_VERIFICATION_ENV = "PROJECT_COMPARISON_V3_APPLY_VERIFICATION"
 # Every parameter is read independently (a literal match with Markdown is not a verification), and a
@@ -174,21 +172,11 @@ def _join_bounded(prefix: str, items: list[str], limit: int) -> str:
 
 
 def _render_confirmed(card: dict[str, Any], confirmed: list[int]) -> dict[str, str]:
-    """Prose built only from confirmed parameters (deterministic, deduplicated, bounded)."""
-    deduped: list[dict[str, Any]] = []
-    seen_exact: set[str] = set()
+    """Prose built 1-to-1 from confirmed parameters (deterministic, bounded)."""
+    compact_places = len(confirmed) > 3
+    rows = []
     for ordinal in confirmed:
         p = card["changed_parameters"][ordinal - 1]
-        key = repr(sorted(p.items())) if isinstance(p, dict) else repr(p)
-        if key in seen_exact:
-            continue
-        if isinstance(p, dict) and any(parameters_equivalent(kp, p) for kp in deduped):
-            continue
-        seen_exact.add(key)
-        deduped.append(p)
-    compact_places = len(deduped) > 3
-    rows = []
-    for ordinal, p in enumerate(deduped, start=1):
         place = str(p.get("location") or "").strip()
         name = str(p.get("name") or f"параметр {ordinal}").strip()
         label = name if (not place or (compact_places and len(place) > 40)) else f"{name} ({place})"

@@ -15,7 +15,16 @@ from typing import Any
 DEDUPE_LOSSLESS_ENV = "PROJECT_COMPARISON_V3_DEDUPE_LOSSLESS"
 TEXT_FIELDS = ("engineering_subject", "scope", "change_summary", "old_state", "new_state")
 _TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁёØø][0-9A-Za-zА-Яа-яЁёØø.,/×\-]*")
-_PARAM_STOPWORDS = {"для", "при", "над", "под", "или", "всех", "без", "проезд", "участ", "части", "данн"}
+_PARAM_STOPWORDS = {
+    "для", "при", "над", "под", "или", "всех", "без", "проезд", "участ", "части", "данн",
+    "колич", "число", "помещ", "этаж", "систе", "разво", "услов", "допус", "миним", "общий",
+    "общая", "основ", "корпу", "парам", "значе", "требо", "нормы",
+}
+_LOC_ZONES = (
+    "насос", "подзем", "кровл", "сануз", "мойк", "корид", "лестн", "техн",
+    "газон", "фасад", "подвал", "чердак", "паркинг", "вестиб", "лифт", "вент", "щитов", "иту", "итп",
+)
+_BOILERPLATE_TOKENS = {"old", "new", "тэп", "пз", "0", "0.0"}
 _ABSENT_RE = re.compile(
     r"(?:^0(?:\.0+)?(?:\s*\(|$)|^[-—–]$|не указан|не показан|не предусмотрен|отсутству|нет в old)",
     re.IGNORECASE,
@@ -222,6 +231,33 @@ def _name_codes(text: Any) -> set[str]:
     return {re.sub(r"\s+", " ", c) for c in _CODE_RE.findall(s)}
 
 
+def _loc_zones(text: Any) -> set[str]:
+    s = _norm_val(text)
+    return {z for z in _LOC_ZONES if z in s}
+
+
+def _norm_salient(text: Any) -> set[str]:
+    s = _norm_dates(str(text or ""))
+    out: set[str] = set()
+    for t in salient_tokens(s):
+        if t in _BOILERPLATE_TOKENS:
+            continue
+        if re.fullmatch(r"\d+\.\d+", t):
+            try:
+                f = float(t)
+                t = str(int(f)) if f.is_integer() else f"{f:g}"
+            except ValueError:
+                pass
+        out.add(t)
+    return out
+
+
+def _param_tokens(p: dict[str, Any]) -> set[str]:
+    return _norm_salient(
+        f"{p.get('name', '')} {p.get('location', '')} {p.get('old_value', '')} {p.get('new_value', '')}"
+    )
+
+
 def _side_compatible(a: Any, b: Any) -> int:
     na, nb = _norm_dates(_norm_val(a)), _norm_dates(_norm_val(b))
     if na == nb:
@@ -234,38 +270,50 @@ def _side_compatible(a: Any, b: Any) -> int:
         if not inter:
             return 0
         if ta == tb:
+            if len(na) > 35 and len(nb) > 35:
+                sa, sb = _name_stems(a), _name_stems(b)
+                if sa and sb and len(sa & sb) / min(len(sa), len(sb)) < 0.35:
+                    return 0
             return 2 if len(ta) >= 2 else 1
-        small, big = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-        if len(small) == 1 and len(big) == 1:
-            return 0
-        if len(inter) / len(small) >= 0.75:
+        if len(inter) / max(len(ta), len(tb)) >= 0.75:
             return 2 if len(inter) >= 2 else 1
     return 0
 
 
-def parameters_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Whether two parameter records from merged members describe the same numeric/factual change."""
-    ua, ub = _norm_units(a.get("unit")), _norm_units(b.get("unit"))
+def parameter_subsumes(keeper: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    """True iff keeper covers candidate strictly/equally without losing any salient token or location zone."""
+    ua, ub = _norm_units(keeper.get("unit")), _norm_units(candidate.get("unit"))
     if ua and ub and not (ua & ub):
         return False
-    ca, cb = _name_codes(a.get("name")), _name_codes(b.get("name"))
+    ca, cb = _name_codes(keeper.get("name")), _name_codes(candidate.get("name"))
     if ca and cb and not (ca & cb):
         return False
-    so = _side_compatible(a.get("old_value"), b.get("old_value"))
-    sn = _side_compatible(a.get("new_value"), b.get("new_value"))
+    so = _side_compatible(keeper.get("old_value"), candidate.get("old_value"))
+    sn = _side_compatible(keeper.get("new_value"), candidate.get("new_value"))
     if not so or not sn:
         return False
-    wa, wb = _name_stems(a.get("name")), _name_stems(b.get("name"))
+    kz = _loc_zones(f"{keeper.get('location', '')} {keeper.get('name', '')}")
+    cz = _loc_zones(f"{candidate.get('location', '')} {candidate.get('name', '')}")
+    if cz - kz:
+        return False
+    if _param_tokens(candidate) - _param_tokens(keeper):
+        return False
+    wa, wb = _name_stems(keeper.get("name")), _name_stems(candidate.get("name"))
     if not wa or not wb:
         return False
     inter = wa & wb
     if so >= 2 and sn >= 2 and len(inter) >= 1:
         return True
-    return len(inter) >= 2 and len(inter) / min(len(wa), len(wb)) >= 0.4
+    return len(inter) >= 2 and len(inter) / min(len(wa), len(wb)) >= 0.5
+
+
+def parameters_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether one parameter record strictly/equally subsumes the other."""
+    return parameter_subsumes(a, b) or parameter_subsumes(b, a)
 
 
 def dedupe_merged_parameters(member_params: list[tuple[int, dict[str, Any]]]) -> list[dict[str, Any]]:
-    """Collapse exact and cross-member equivalent parameters while keeping distinct ones within any member."""
+    """Collapse exact and strictly subsumed cross-member parameters while keeping distinct ones."""
     seen_exact: set[str] = set()
     kept: list[tuple[int, dict[str, Any]]] = []
     for mi, p in member_params:
@@ -273,20 +321,21 @@ def dedupe_merged_parameters(member_params: list[tuple[int, dict[str, Any]]]) ->
         if key in seen_exact:
             continue
         seen_exact.add(key)
-        matched_idx = None
+        action: tuple[int, bool] | None = None
         if isinstance(p, dict):
             for idx, (kmi, kp) in enumerate(kept):
-                if kmi != mi and isinstance(kp, dict) and parameters_equivalent(kp, p):
-                    matched_idx = idx
+                if kmi == mi or not isinstance(kp, dict):
+                    continue
+                if parameter_subsumes(kp, p):
+                    action = (idx, False)
                     break
-        if matched_idx is None:
+                if parameter_subsumes(p, kp):
+                    action = (idx, True)
+                    break
+        if action is None:
             kept.append((mi, p))
-        else:
-            _, kp = kept[matched_idx]
-            kt = salient_tokens(f"{kp.get('old_value')} {kp.get('new_value')}")
-            pt = salient_tokens(f"{p.get('old_value')} {p.get('new_value')}")
-            if kt < pt:
-                kept[matched_idx] = (mi, p)
+        elif action[1]:
+            kept[action[0]] = (mi, p)
     return [p for _, p in kept]
 
 

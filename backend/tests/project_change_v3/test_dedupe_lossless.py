@@ -134,19 +134,19 @@ def test_lossless_deduplicates_semantic_duplicate_parameters_across_members():
         ],
         [EV],
     )
-    # A third member brings a strictly richer value reading for plates (7 шт. + 25.20 м2 + ГОСТ).
+    # A third member strictly subsumes m1's plates row (carries dimensions 3000x1200x140 too).
     m3 = _card(
         "M3",
         "Плиты ПД 30-12-14",
         "Плиты 7 шт.",
         "7 шт.",
         [
-            {"name": "Дорожные разгрузочные плиты ПД 30-12-14", "old_value": "не предусмотрены (0)", "new_value": "7 шт. (25,20 м²)", "unit": "шт."},
+            {"name": "Дорожные разгрузочные плиты Тип 6 ПД 30-12-14 (3000×1200×140 мм)", "old_value": "не предусмотрены (0)", "new_value": "7", "unit": "шт."},
         ],
         [EV],
     )
     m1["changed_parameters"].append(
-        {"name": "Разгрузочные дорожные плиты в конструкции Тип 6 ПД 30-12-14", "old_value": "не указаны", "new_value": "7 шт.", "unit": "шт. / м²"}
+        {"name": "Разгрузочные дорожные плиты Тип 6 ПД 30-12-14", "old_value": "не указаны", "new_value": "7", "unit": "шт. / м²"}
     )
     raw = {"pair": "p", "decisions": [
         {"decision": "MERGE_DUPLICATES", "projectchange_ids": ["M1", "M2", "M3"], "reason": "одно событие"}
@@ -158,4 +158,37 @@ def test_lossless_deduplicates_semantic_duplicate_parameters_across_members():
     assert sum("Тип 1" in n for n in names) == 1
     assert sum("Тип 6" in n and "Площадь" in n for n in names) == 1
     plate_param = [p for p in card["changed_parameters"] if "плит" in p["name"].lower()][0]
-    assert "25,20" in plate_param["new_value"]
+    assert "3000" in plate_param["name"]
+
+
+def test_lossless_never_collapses_distinct_locations_zones_or_objects():
+    m1 = _card(
+        "M1",
+        "ХВС/ГВС",
+        "Уклоны и приборы",
+        "0,001 и 2 шт.",
+        [
+            {"name": "Допустимый уклон трубопроводов при стесненных условиях", "location": "Корпус 14.2, К14.Д", "old_value": "0", "new_value": "0,001", "unit": "—"},
+            {"name": "Количество раковин / умывальников с подключением В1.1 и Т3.1", "location": "Корпус 14.1, 1 этаж, Санузел", "old_value": "1 (Р — в помещении Санузел)", "new_value": "2 (Ум. — напольный и настенный)", "unit": "шт."},
+            {"name": "Топология циркуляции ГВС", "location": "Корпус 14.1, 2–11 этажи", "old_value": "Две ветви", "new_value": "1 кольцо", "unit": "схема"},
+        ],
+        [EV],
+    )
+    m2 = _card(
+        "M2",
+        "ХВС/ГВС",
+        "Уклоны и приборы",
+        "0,001 и 2 шт.",
+        [
+            {"name": "Минимально допустимый уклон трубопроводов при стесненных условиях", "location": "Корпус 14.7", "old_value": "0 (без уклона)", "new_value": "0,001", "unit": "б/р"},
+            {"name": "Минимально допустимый уклон трубопроводов при стесненных условиях", "location": "Помещение насосной станции", "old_value": "0", "new_value": "0,001", "unit": "-"},
+            {"name": "Количество зон водоразбора ХВС/ГВС в помещении мойки лап/ПУИ 1 этажа", "location": "Корпус 14.1, 1 этаж, пом. 1.МОП.107", "old_value": "1 (Дл — смеситель)", "new_value": "2 (у левой стены и у 1.МОП.108, В1.1 Ø20)", "unit": "шт."},
+            {"name": "Топология циркуляции ГВС", "location": "Корпус 14.1, 18 этаж", "old_value": "Две ветви", "new_value": "1 кольцо", "unit": "схема"},
+        ],
+        [EV],
+    )
+    raw = {"pair": "p", "decisions": [
+        {"decision": "MERGE_DUPLICATES", "projectchange_ids": ["M1", "M2"], "reason": "одна система"}
+    ]}
+    [card] = apply_dedupe("p", [m1, m2], raw, lossless=True)
+    assert len(card["changed_parameters"]) == 7

@@ -288,7 +288,9 @@ def test_quality_claims_and_summary_follow_the_revisions():
     assert summary["cards_with_text_for_manual_review"] == 1
 
 
-def test_rebuilt_confirmed_prose_is_bounded_and_deduplicated_while_keeping_all_parameters():
+def test_rebuilt_confirmed_prose_is_bounded_and_matches_confirmed_count():
+    import re as _re
+
     params = []
     works = []
     long_loc = "Участки дополнительного благоустройства примыканий зу1–зу2 (к.н. 77:08:0015001:18114)"
@@ -301,9 +303,9 @@ def test_rebuilt_confirmed_prose_is_bounded_and_deduplicated_while_keeping_all_p
             "location": long_loc,
         })
         works.append(work(i, "CONFIRMED"))
-    # Include a duplicate confirmed parameter and an unconfirmed parameter to trigger REBUILT_FROM_CONFIRMED_PARAMETERS.
+    # Include an equivalent-looking parameter with different wording and an unconfirmed parameter to trigger REBUILT_FROM_CONFIRMED_PARAMETERS.
     params.append({
-        "name": "Инженерный параметр №01 конструкции дорожного покрытия",
+        "name": "Инженерный параметр №21 конструкции дорожного покрытия",
         "old_value": params[0]["old_value"],
         "new_value": params[0]["new_value"],
         "unit": "м²",
@@ -324,6 +326,8 @@ def test_rebuilt_confirmed_prose_is_bounded_and_deduplicated_while_keeping_all_p
     assert len(result["changed_parameters"]) == 22
     for field in ("change_summary", "old_state", "new_state"):
         assert len(result[field]) <= 1300
-    assert "и ещё" in result["change_summary"]
-    assert "см. таблицу параметров" in result["change_summary"]
+    m = _re.search(r"и ещё (\d+) подтвержд\. парам\. \(см\. таблицу параметров\)", result["change_summary"])
+    assert m is not None
+    shown_in_summary = result["change_summary"].count("Инженерный параметр №")
+    assert shown_in_summary + int(m.group(1)) == 21
     assert check_application(result, source) == []
