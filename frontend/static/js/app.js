@@ -13479,6 +13479,46 @@ const app = createApp({
         // Модель ProjectChange V3 для запуска: список и значение по умолчанию даёт установка.
         const scV3ModelOptions = ref([]);
         const scV3Model = ref('');
+        const scV3GroupSelection = ref({});
+        // Модели одной группы (например, уровни мышления Neon) в списке «Модель анализа» идут одной строкой.
+        const scV3ModelChoices = computed(() => {
+            const options = scV3ModelOptions.value || [];
+            const groups = new Map();
+            for (const item of options) {
+                if (!item.group) continue;
+                if (!groups.has(item.group)) groups.set(item.group, []);
+                groups.get(item.group).push(item);
+            }
+            const emitted = new Set();
+            const result = [];
+            for (const item of options) {
+                if (!item.group || groups.get(item.group).length <= 1) {
+                    result.push(item);
+                    continue;
+                }
+                if (emitted.has(item.group)) continue;
+                emitted.add(item.group);
+                const variants = groups.get(item.group);
+                const remembered = scV3GroupSelection.value[item.group];
+                const active = variants.find(entry => entry.code === scV3Model.value)
+                    || variants.find(entry => entry.code === remembered)
+                    || variants[0];
+                result.push({
+                    ...active,
+                    code: active.code,
+                    label: variants[0].group_label || variants[0].label,
+                    lane: variants[0].lane,
+                    group: item.group,
+                });
+            }
+            return result;
+        });
+        const scV3ThinkingOptions = computed(() => {
+            const options = scV3ModelOptions.value || [];
+            const current = options.find(item => item.code === scV3Model.value);
+            if (!current || !current.group) return [];
+            return options.filter(item => item.group === current.group && item.thinking_level);
+        });
         const scResumeDialog = ref(null);
         const scV3Parallelism = ref(5);
         const scComparisonMode = ref('standard');
@@ -18002,8 +18042,12 @@ const app = createApp({
         }
 
         function scSelectV3Model(code) {
-            if (!scV3ModelOptions.value.some(item => item.code === code)) return;
+            const picked = scV3ModelOptions.value.find(item => item.code === code);
+            if (!picked) return;
             scV3Model.value = code;
+            if (picked.group) {
+                scV3GroupSelection.value = {...scV3GroupSelection.value, [picked.group]: code};
+            }
             try { localStorage.setItem(SC_V3_MODEL_STORAGE_KEY, code); } catch (_) {}
         }
 
@@ -18036,6 +18080,10 @@ const app = createApp({
                 try { remembered = localStorage.getItem(SC_V3_MODEL_STORAGE_KEY) || ''; } catch (_) {}
                 scV3Model.value = models.some(item => item.code === remembered)
                     ? remembered : String(payload.models && payload.models.default || '');
+            }
+            const picked = models.find(item => item.code === scV3Model.value);
+            if (picked && picked.group) {
+                scV3GroupSelection.value = {...scV3GroupSelection.value, [picked.group]: picked.code};
             }
         }
 
@@ -22724,7 +22772,7 @@ const app = createApp({
             pcConsolidationStarting, pcRetryConsolidation,
             pcSheetFilter, pcVisibleSheetRows, pcReviewSheetCount, pcPairCounts,
             scTab, scBindScrollLayout, projectAssembliesEnabled,
-            scV3ModelOptions, scV3Model, scV3Parallelism, scSelectV3Model, scResumeDialog, scConfirmResumeProductionRun,
+            scV3ModelOptions, scV3ModelChoices, scV3ThinkingOptions, scV3Model, scV3Parallelism, scSelectV3Model, scResumeDialog, scConfirmResumeProductionRun,
             scComparisonMode,
             scObjects, scObjectsLoading, scObjectsError, scSelectedObject,
             scStageInfo, scStageUploadBusy, scStageUploadIsBusy, scStageUploadError,

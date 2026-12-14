@@ -1074,9 +1074,16 @@ def _v3_model_choices() -> dict[str, Any]:
     except ValueError:
         logger.exception("PROJECT_COMPARISON_V3_MODEL_CHOICES is invalid")
         choices = [v3_contracts.MODEL_PROFILES[v3_contracts.DEFAULT_PROFILE_KEY]]
+    items = []
+    for p in choices:
+        item = {"code": p.key, "label": p.label, "model": p.model, "lane": p.lane}
+        meta = v3_contracts.PROFILE_THINKING_GROUPS.get(p.key)
+        if meta:
+            item["group"], item["group_label"], item["thinking_level"] = meta
+        items.append(item)
     return {
         "default": v3_contracts.DEFAULT_PROFILE_KEY,
-        "items": [{"code": p.key, "label": p.label, "model": p.model, "lane": p.lane} for p in choices],
+        "items": items,
     }
 
 

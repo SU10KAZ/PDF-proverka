@@ -173,9 +173,13 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
     # Antigravity stand of 09.12.2026 (antigravity_provider.py): Gemini 4 through ``agy -p`` of a Google AI
     # subscription, the highest effort of each model.  Requests are planned with the Claude limits
     # (selection "claude"); the provider field picks the transport and the queue lane ("gemini").
-    # 10.12.2026: agy_neon may be listed in the production menu (PROJECT_COMPARISON_V3_MODEL_CHOICES).
+    # 10.12.2026: agy_neon and agy_neon_m may be listed in the production menu (PROJECT_COMPARISON_V3_MODEL_CHOICES).
     "agy_neon": ModelProfile("agy_neon", "Gemini 4 Neon XHigh (Antigravity)", "claude",
                              "antigravity_cli_subscription", "gemini-4-neon-xhigh", "ProjectChange V3 / Gemini 4 Neon"),
+    # 10.12.2026: the same Neon on Medium effort — comparable quality at ~4x lower quota/time.
+    "agy_neon_m": ModelProfile("agy_neon_m", "Gemini 4 Neon Medium (Antigravity)", "claude",
+                               "antigravity_cli_subscription", "gemini-4-neon-medium",
+                               "ProjectChange V3 / Gemini 4 Neon Medium"),
     "agy_carbon": ModelProfile("agy_carbon", "Gemini 4 Carbon High (Antigravity)", "claude",
                                "antigravity_cli_subscription", "gemini-4-carbon-high",
                                "ProjectChange V3 / Gemini 4 Carbon"),
@@ -185,6 +189,13 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
     # The pre-3.9 Claude default; kept so PROVIDER=claude behaves exactly as before.
     "opus5": ModelProfile("opus5", "Opus 5 (claude-opus-5)", "claude", "claude_code_cli_subscription",
                           "claude-opus-5", "ProjectChange V3 / Opus"),
+}
+
+# UI grouping for profiles that share one model and differ only by thinking level.
+# Kept outside ModelProfile so asdict(profile) stays byte-for-byte compatible with checkpoints.
+PROFILE_THINKING_GROUPS: dict[str, tuple[str, str, str]] = {
+    "agy_neon": ("agy_neon", "Gemini 4 Neon (Antigravity)", "XHigh"),
+    "agy_neon_m": ("agy_neon", "Gemini 4 Neon (Antigravity)", "Medium"),
 }
 def _startup_default_key() -> str:
     """The installation default: ``PROJECT_COMPARISON_V3_DEFAULT_PROFILE`` or the provider's legacy default.

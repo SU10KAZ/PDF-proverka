@@ -229,15 +229,46 @@ def test_hybrid_mode_is_claude_and_gemini_only_by_default(monkeypatch):
     with pytest.raises(ValueError, match="недоступен"):
         production_batch.start("no-session", [{"left_pdf": "x", "right_pdf": "y"}], ai_mode="STANDARD",
                                model_profile="sol62", comparison_mode="hybrid")
-    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55,agy_neon")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55,agy_neon,agy_neon_m")
     api._require_comparison_mode_enabled("hybrid", "agy_neon")
+    api._require_comparison_mode_enabled("hybrid", "agy_neon_m")
     monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_LANES", "claude,codex")
     assert hs.lanes() == ("claude", "codex")
     with pytest.raises(HTTPException):
         api._require_comparison_mode_enabled("hybrid", "agy_neon")
+    with pytest.raises(HTTPException):
+        api._require_comparison_mode_enabled("hybrid", "agy_neon_m")
     api._require_comparison_mode_enabled("hybrid", "sol62")
     monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "0")
     assert hs.lanes() == ()
+
+
+def test_neon_thinking_level_choices_and_source_restore(monkeypatch):
+    from dataclasses import asdict
+    from backend.app.api.routers import stage_comparison as api
+    from backend.app.services.project_change_v3 import contracts, source_model
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55,agy_neon,agy_neon_m")
+    choices = api._v3_model_choices()
+    by_code = {item["code"]: item for item in choices["items"]}
+    assert by_code["agy_neon"]["group"] == "agy_neon"
+    assert by_code["agy_neon"]["group_label"] == "Gemini 4 Neon (Antigravity)"
+    assert by_code["agy_neon"]["thinking_level"] == "XHigh"
+    assert by_code["agy_neon_m"]["group"] == "agy_neon"
+    assert by_code["agy_neon_m"]["group_label"] == "Gemini 4 Neon (Antigravity)"
+    assert by_code["agy_neon_m"]["thinking_level"] == "Medium"
+    assert by_code["agy_neon_m"]["lane"] == "gemini"
+    assert "group" not in by_code["sol62"] and "group" not in by_code["opus55"]
+    restored = source_model.from_state({
+        "provenance": {
+            "provider": "antigravity_cli_subscription",
+            "model": "gemini-4-neon-medium",
+            "model_profile": "agy_neon_m",
+        }
+    })
+    assert restored == contracts.MODEL_PROFILES["agy_neon_m"]
+    assert set(asdict(contracts.MODEL_PROFILES["agy_neon"]).keys()) == {
+        "key", "label", "selection", "provider", "model", "engine_variant",
+    }
 
 
 def test_api_and_batch_accept_hybrid_mode():
