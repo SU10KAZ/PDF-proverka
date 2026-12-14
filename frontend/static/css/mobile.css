@@ -72,7 +72,7 @@
   }
   #pc-catalog tbody tr {
     grid-template-columns: minmax(0,1fr) auto auto;
-    grid-template-areas: "title title pick" "model date date" "status count review" "step step step" "actions actions actions";
+    grid-template-areas: "title title pick" "model date date" "status count count" "step step step" "actions actions actions";
     padding: 6px 8px; gap: 3px 6px; margin: 0; border-radius: 8px;
     font-variant-numeric: tabular-nums;
   }
@@ -89,9 +89,7 @@
   #pc-catalog tbody td:nth-child(3) { grid-area: model; }
   #pc-catalog tbody td:nth-child(4) { grid-area: date; justify-self: end; }
   #pc-catalog tbody td:nth-child(5) { grid-area: count; }
-  #pc-catalog tbody td:nth-child(6) { grid-area: review; }
   #pc-catalog tbody td:nth-child(5)::before { content: 'Изм. '; }
-  #pc-catalog tbody td:nth-child(6)::before { content: 'Пров. '; }
   #pc-catalog tbody td.num { color: var(--text); font-weight: 650; }
   #pc-catalog td.num::before { color: var(--text2); font-weight: 500; }
   #pc-catalog tbody td.pc-catalog__state { grid-area: status; }
@@ -190,7 +188,7 @@
   .phone-queue-link, .sc-steps-bar .sc-steps-bar__upload { flex: 0 1 auto; }
   #pc-catalog tbody tr {
     grid-template-columns: 17px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.6fr) 60px 202px;
-    grid-template-areas: "pick title model step count actions" "pick title date status review actions";
+    grid-template-areas: "pick title model step count actions" "pick title date status count actions";
 
     padding: 4px 6px; gap: 2px 6px;
   }

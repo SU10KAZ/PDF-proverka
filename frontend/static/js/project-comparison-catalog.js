@@ -320,11 +320,11 @@
                     <table class="pc-catalog__table" :class="{'phone-filtered': monitor !== 'all' || search.trim()}">
                         <colgroup><col class="pc-catalog__col-select"><col class="pc-catalog__col-project">
                             <col class="pc-catalog__col-model"><col class="pc-catalog__col-date">
-                            <col class="pc-catalog__col-count"><col class="pc-catalog__col-review"><col class="pc-catalog__col-status"><col class="pc-catalog__col-progress"><col class="pc-catalog__col-actions"></colgroup>
+                            <col class="pc-catalog__col-count"><col class="pc-catalog__col-status"><col class="pc-catalog__col-progress"><col class="pc-catalog__col-actions"></colgroup>
                         <thead><tr><th><input v-if="canOperate" type="checkbox" aria-label="Выбрать все пары для анализа"
                             :checked="allChecked" :disabled="selectionDisabled || !entries.some(e => e.selection_pair)"
                             @change="selectAll($event.target.checked)"></th><th>Проект / раздел</th><th>Метод и модель</th><th>Дата</th>
-                            <th class="num">Изменения</th><th class="num">Требуют проверки</th><th>Статус</th><th>Ход выполнения</th><th></th></tr></thead>
+                            <th class="num">Изменения</th><th>Статус</th><th>Ход выполнения</th><th></th></tr></thead>
                         <tbody>
                         <tr v-for="entry in visibleEntries" :key="entry.catalog_entry_id" :data-entry-id="entry.catalog_entry_id"
                             :data-phase="phase(entry)" :class="{'phone-no-result': !!entry.pending_pair, 'phone-pending': entry.pending_pair && !entry.pending_pair.comparisonRun, 'is-active': entry.catalog_entry_id === activeEntryId}">
@@ -336,7 +336,6 @@
                             <td class="pc-catalog__model" :title="model(entry)">{{ entry.pending_pair ? '—' : model(entry) }}</td>
                             <td :title="entry.frozen_at_source">{{ date(entry.frozen_at) }}</td>
                             <td class="num pc-catalog__count">{{ entry.counts.projectchanges ?? '—' }}</td>
-                            <td class="num">{{ entry.counts.unresolved_hints ?? '—' }}</td>
                             <td class="pc-catalog__state"><span class="pc-catalog__state-line"
                                 :title="pairStatus(entry.selection_pair)">{{ pairStatus(entry.selection_pair) }}</span></td>
                             <td class="pc-catalog__progress" :title="rowProgress(entry)">{{ rowProgress(entry) }}

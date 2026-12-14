@@ -206,7 +206,6 @@
 .pc-catalog__col-model { width: 300px; }
 .pc-catalog__col-date { width: 90px; }
 .pc-catalog__col-count { width: 100px; }
-.pc-catalog__col-review { width: 150px; }
 .pc-catalog__col-status { width: auto; }
 .pc-catalog__col-actions { width: 300px; }
 .pc-catalog__project b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

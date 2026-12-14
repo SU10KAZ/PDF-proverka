@@ -148,8 +148,9 @@ describe('All project comparisons — catalog component', () => {
         expect(definition.template).toContain('Отработано · {{ workedMark(entry.selection_pair).by }}');
         expect(definition.template).toContain("@click=\"$emit('mark-worked', entry.selection_pair)\">Отработано</button>");
         for (const column of ['Проект / раздел', 'Метод и модель', 'Дата', 'Изменения',
-            'Требуют проверки', 'Статус', 'Запустить сравнение'])
+            'Статус', 'Ход выполнения', 'Запустить сравнение'])
             expect(definition.template).toContain(column);
+        expect(definition.template).not.toMatch(/Требуют проверки|pc-catalog__col-review|entry.counts.unresolved_hints/);
         expect(definition.template).not.toContain('OLD → NEW');
         expect(definition.template).not.toContain('pc-catalog__docs');
         expect(definition.template).toContain('<th>Метод и модель</th>');
