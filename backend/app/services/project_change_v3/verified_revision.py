@@ -28,12 +28,16 @@ import os
 import re
 from typing import Any
 
+from .dedupe import parameters_equivalent
+
 REVISION_SCHEMA = "projectchange_v3_verified_revision/1"
 APPLY_VERIFICATION_ENV = "PROJECT_COMPARISON_V3_APPLY_VERIFICATION"
 # Every parameter is read independently (a literal match with Markdown is not a verification), and a
 # card without parameters gets one work item for its statement.
 VERIFY_ALL_ENV = "PROJECT_COMPARISON_V3_VERIFY_ALL"
 STATEMENT_ORDINAL = 0
+RENDER_MAX_VALUE_CHARS = 180
+RENDER_MAX_PROSE_CHARS = 1100
 
 CONFIRMED_STATES = ("CONFIRMED", "CORRECTED")
 LIMITED_STATES = ("CONFLICT", "UNREADABLE", "PENDING", "FAILED", "NOT_VERIFIED")
@@ -141,19 +145,64 @@ def _value_text(value: Any, unit: Any) -> str:
     return f"{text} {unit}" if unit and text != "—" and unit.casefold() not in text.casefold() else text
 
 
+def _short_text(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[: max(1, limit - 1)]
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def _join_bounded(prefix: str, items: list[str], limit: int) -> str:
+    if not items:
+        return f"{prefix}." if prefix else ""
+    taken = [items[0]]
+    length = len(prefix) + len(items[0]) + 1
+    for item in items[1:]:
+        candidate = length + 2 + len(item)
+        if candidate > limit:
+            break
+        taken.append(item)
+        length = candidate
+    omitted = len(items) - len(taken)
+    joined = "; ".join(taken)
+    if omitted > 0:
+        joined += f"; и ещё {omitted} подтвержд. парам. (см. таблицу параметров)"
+    return f"{prefix}{joined}."
+
+
 def _render_confirmed(card: dict[str, Any], confirmed: list[int]) -> dict[str, str]:
-    """Prose built only from confirmed parameters (deterministic, nothing is added)."""
-    rows = []
+    """Prose built only from confirmed parameters (deterministic, deduplicated, bounded)."""
+    deduped: list[dict[str, Any]] = []
+    seen_exact: set[str] = set()
     for ordinal in confirmed:
         p = card["changed_parameters"][ordinal - 1]
+        key = repr(sorted(p.items())) if isinstance(p, dict) else repr(p)
+        if key in seen_exact:
+            continue
+        if isinstance(p, dict) and any(parameters_equivalent(kp, p) for kp in deduped):
+            continue
+        seen_exact.add(key)
+        deduped.append(p)
+    compact_places = len(deduped) > 3
+    rows = []
+    for ordinal, p in enumerate(deduped, start=1):
         place = str(p.get("location") or "").strip()
-        label = str(p.get("name") or f"параметр {ordinal}").strip() + (f" ({place})" if place else "")
-        rows.append((label, _value_text(p.get("old_value"), p.get("unit")), _value_text(p.get("new_value"), p.get("unit"))))
+        name = str(p.get("name") or f"параметр {ordinal}").strip()
+        label = name if (not place or (compact_places and len(place) > 40)) else f"{name} ({place})"
+        old_txt = _short_text(_value_text(p.get("old_value"), p.get("unit")), RENDER_MAX_VALUE_CHARS)
+        new_txt = _short_text(_value_text(p.get("new_value"), p.get("unit")), RENDER_MAX_VALUE_CHARS)
+        rows.append((label, old_txt, new_txt))
     return {
-        "change_summary": "Подтверждено проверкой по источникам: "
-                          + "; ".join(f"{label}: {old} → {new}" for label, old, new in rows) + ".",
-        "old_state": "; ".join(f"{label}: {old}" for label, old, _new in rows) + ".",
-        "new_state": "; ".join(f"{label}: {new}" for label, _old, new in rows) + ".",
+        "change_summary": _join_bounded(
+            "Подтверждено проверкой по источникам: ",
+            [f"{label}: {old} → {new}" for label, old, new in rows],
+            RENDER_MAX_PROSE_CHARS,
+        ),
+        "old_state": _join_bounded("", [f"{label}: {old}" for label, old, _new in rows], RENDER_MAX_PROSE_CHARS),
+        "new_state": _join_bounded("", [f"{label}: {new}" for label, _old, new in rows], RENDER_MAX_PROSE_CHARS),
     }
 
 

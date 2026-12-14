@@ -15,6 +15,13 @@ from typing import Any
 DEDUPE_LOSSLESS_ENV = "PROJECT_COMPARISON_V3_DEDUPE_LOSSLESS"
 TEXT_FIELDS = ("engineering_subject", "scope", "change_summary", "old_state", "new_state")
 _TOKEN = re.compile(r"[0-9A-Za-zА-Яа-яЁёØø][0-9A-Za-zА-Яа-яЁёØø.,/×\-]*")
+_PARAM_STOPWORDS = {"для", "при", "над", "под", "или", "всех", "без", "проезд", "участ", "части", "данн"}
+_ABSENT_RE = re.compile(
+    r"(?:^0(?:\.0+)?(?:\s*\(|$)|^[-—–]$|не указан|не показан|не предусмотрен|отсутству|нет в old)",
+    re.IGNORECASE,
+)
+_NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_CODE_RE = re.compile(r"тип\s*\d+|профиль\s*\d+-\d+|разрез\s*\d+-\d+|узел\s*\d+|[a-z]+\d+|\b\d+-\d+\b")
 
 
 def dedupe_lossless_enabled() -> bool:
@@ -151,6 +158,138 @@ def _unique(rows: list[Any]) -> list[Any]:
     return out
 
 
+def _norm_units(unit: Any) -> set[str]:
+    s = re.sub(r"\s+", " ", str(unit or "")).strip().casefold()
+    if s in ("", "-", "—", "–", "конструктив"):
+        return set()
+    s = s.replace("м2", "м²").replace("м3", "м³").replace("кв.м", "м²").replace("куб.м", "м³")
+    return {p.strip() for p in s.split("/") if p.strip() and p.strip() not in ("-", "—", "–")}
+
+
+def _norm_val(value: Any) -> str:
+    return (
+        re.sub(r"\s+", " ", str(value or ""))
+        .strip()
+        .casefold()
+        .replace(",", ".")
+        .replace("×", "x")
+        .replace("х", "x")
+        .replace("ё", "е")
+    )
+
+
+def _norm_dates(text: str) -> str:
+    text = re.sub(r"(\b\d{2}\.\d{2}\.)20(\d{2})г?\.?", r"\1\2", text)
+    return re.sub(r"(\b\d{2}\.\d{2}\.\d{2})г\.?", r"\1", text)
+
+
+def _is_absent(value: Any) -> bool:
+    s = _norm_val(value)
+    if not s:
+        return True
+    if re.match(r"^0(?:\.0+)?(?:\s*\(|$)", s):
+        return True
+    if _ABSENT_RE.search(s):
+        nums = [float(x.replace(",", ".")) for x in _NUM_RE.findall(s)]
+        return all(n == 0.0 for n in nums)
+    return False
+
+
+def _val_tokens(value: Any) -> set[str]:
+    s = _norm_dates(_norm_val(value))
+    out: set[str] = set()
+    for raw in _NUM_RE.findall(s):
+        try:
+            f = float(raw)
+            out.add(str(int(f)) if f.is_integer() else f"{f:g}")
+        except ValueError:
+            out.add(raw)
+    return out
+
+
+def _name_stems(text: Any) -> set[str]:
+    s = _norm_val(text)
+    out: set[str] = set()
+    for w in re.findall(r"[a-zа-я0-9]{3,}", s):
+        st = w[:5] if len(w) >= 6 and re.match(r"[а-я]+$", w) else w
+        if st not in _PARAM_STOPWORDS:
+            out.add(st)
+    return out
+
+
+def _name_codes(text: Any) -> set[str]:
+    s = _norm_val(text)
+    return {re.sub(r"\s+", " ", c) for c in _CODE_RE.findall(s)}
+
+
+def _side_compatible(a: Any, b: Any) -> int:
+    na, nb = _norm_dates(_norm_val(a)), _norm_dates(_norm_val(b))
+    if na == nb:
+        return 2
+    if _is_absent(a) and _is_absent(b):
+        return 1
+    ta, tb = _val_tokens(a), _val_tokens(b)
+    if ta and tb:
+        inter = ta & tb
+        if not inter:
+            return 0
+        if ta == tb:
+            return 2 if len(ta) >= 2 else 1
+        small, big = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+        if len(small) == 1 and len(big) == 1:
+            return 0
+        if len(inter) / len(small) >= 0.75:
+            return 2 if len(inter) >= 2 else 1
+    return 0
+
+
+def parameters_equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two parameter records from merged members describe the same numeric/factual change."""
+    ua, ub = _norm_units(a.get("unit")), _norm_units(b.get("unit"))
+    if ua and ub and not (ua & ub):
+        return False
+    ca, cb = _name_codes(a.get("name")), _name_codes(b.get("name"))
+    if ca and cb and not (ca & cb):
+        return False
+    so = _side_compatible(a.get("old_value"), b.get("old_value"))
+    sn = _side_compatible(a.get("new_value"), b.get("new_value"))
+    if not so or not sn:
+        return False
+    wa, wb = _name_stems(a.get("name")), _name_stems(b.get("name"))
+    if not wa or not wb:
+        return False
+    inter = wa & wb
+    if so >= 2 and sn >= 2 and len(inter) >= 1:
+        return True
+    return len(inter) >= 2 and len(inter) / min(len(wa), len(wb)) >= 0.4
+
+
+def dedupe_merged_parameters(member_params: list[tuple[int, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Collapse exact and cross-member equivalent parameters while keeping distinct ones within any member."""
+    seen_exact: set[str] = set()
+    kept: list[tuple[int, dict[str, Any]]] = []
+    for mi, p in member_params:
+        key = repr(sorted(p.items())) if isinstance(p, dict) else repr(p)
+        if key in seen_exact:
+            continue
+        seen_exact.add(key)
+        matched_idx = None
+        if isinstance(p, dict):
+            for idx, (kmi, kp) in enumerate(kept):
+                if kmi != mi and isinstance(kp, dict) and parameters_equivalent(kp, p):
+                    matched_idx = idx
+                    break
+        if matched_idx is None:
+            kept.append((mi, p))
+        else:
+            _, kp = kept[matched_idx]
+            kt = salient_tokens(f"{kp.get('old_value')} {kp.get('new_value')}")
+            pt = salient_tokens(f"{p.get('old_value')} {p.get('new_value')}")
+            if kt < pt:
+                kept[matched_idx] = (mi, p)
+    return [p for _, p in kept]
+
+
 def _lossless_merge(members: list[dict[str, Any]], ids: list[str], reason: str) -> dict[str, Any]:
     tokens = [salient_tokens(_card_text(m)) for m in members]
     best = max(range(len(members)), key=lambda i: (len(tokens[i]), -i))  # ties keep the model order
@@ -169,8 +308,10 @@ def _lossless_merge(members: list[dict[str, Any]], ids: list[str], reason: str) 
         canonical[field] = list(dict.fromkeys(x for i in order for x in members[i][field]))
     for field in ("old_pages", "new_pages"):
         canonical[field] = sorted({x for m in members for x in m[field]})
-    for field in ("evidence_items", "changed_parameters"):
-        canonical[field] = _unique([x for i in order for x in members[i][field]])
+    canonical["evidence_items"] = _unique([x for i in order for x in members[i]["evidence_items"]])
+    canonical["changed_parameters"] = dedupe_merged_parameters(
+        [(i, p) for i in order for p in members[i]["changed_parameters"]]
+    )
     return canonical
 
 

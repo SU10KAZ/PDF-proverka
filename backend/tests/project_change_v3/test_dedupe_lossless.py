@@ -105,3 +105,57 @@ def test_flag_reads_exactly_one(monkeypatch):
     assert dedupe_lossless_enabled() is True
     monkeypatch.setenv(DEDUPE_LOSSLESS_ENV, "true")
     assert dedupe_lossless_enabled() is False
+
+
+def test_lossless_deduplicates_semantic_duplicate_parameters_across_members():
+    # Two members report the same area changes with varied Russian phrasing and zero-notation,
+    # while distinct parameters (Тип 1 vs Тип 6, QF1 vs QF2) and same-member items stay separate.
+    m1 = _card(
+        "M1",
+        "Покрытие Тип 1 и Тип 6 с плитами ПД 30-12-14",
+        "Площадь Тип 1 уменьшена с 235 до 213 м², Тип 6 — 22 м²; плиты ПД 30-12-14 7 шт.",
+        "Тип 1: 213 м², Тип 6: 22 м²",
+        [
+            {"name": "Площадь покрытия проездов Тип 1", "old_value": "235", "new_value": "213", "unit": "м²"},
+            {"name": "Площадь покрытия проездов Тип 6", "old_value": "0 (в таблицах ТЭП OLD не указано)", "new_value": "22", "unit": "м²"},
+            {"name": "Номинал QF1", "old_value": "400", "new_value": "250", "unit": "А"},
+            {"name": "Номинал QF2", "old_value": "400", "new_value": "250", "unit": "А"},
+        ],
+        [EV],
+    )
+    m2 = _card(
+        "M2",
+        "Площадь покрытий Тип 1 / Тип 6",
+        "Уменьшение Тип 1 до 213 м², Тип 6 — 22 м².",
+        "213 м² и 22 м²",
+        [
+            {"name": "Площадь покрытия проезда из асфальтобетона Тип 1", "old_value": "235", "new_value": "213", "unit": "м2"},
+            {"name": "Площадь покрытия проезда Тип 6", "old_value": "на листах OLD не показан (0)", "new_value": "22", "unit": "м²"},
+        ],
+        [EV],
+    )
+    # A third member brings a strictly richer value reading for plates (7 шт. + 25.20 м2 + ГОСТ).
+    m3 = _card(
+        "M3",
+        "Плиты ПД 30-12-14",
+        "Плиты 7 шт.",
+        "7 шт.",
+        [
+            {"name": "Дорожные разгрузочные плиты ПД 30-12-14", "old_value": "не предусмотрены (0)", "new_value": "7 шт. (25,20 м²)", "unit": "шт."},
+        ],
+        [EV],
+    )
+    m1["changed_parameters"].append(
+        {"name": "Разгрузочные дорожные плиты в конструкции Тип 6 ПД 30-12-14", "old_value": "не указаны", "new_value": "7 шт.", "unit": "шт. / м²"}
+    )
+    raw = {"pair": "p", "decisions": [
+        {"decision": "MERGE_DUPLICATES", "projectchange_ids": ["M1", "M2", "M3"], "reason": "одно событие"}
+    ]}
+    [card] = apply_dedupe("p", [m1, m2, m3], raw, lossless=True)
+    names = [p["name"] for p in card["changed_parameters"]]
+    assert len(card["changed_parameters"]) == 5
+    assert "Номинал QF1" in names and "Номинал QF2" in names
+    assert sum("Тип 1" in n for n in names) == 1
+    assert sum("Тип 6" in n and "Площадь" in n for n in names) == 1
+    plate_param = [p for p in card["changed_parameters"] if "плит" in p["name"].lower()][0]
+    assert "25,20" in plate_param["new_value"]

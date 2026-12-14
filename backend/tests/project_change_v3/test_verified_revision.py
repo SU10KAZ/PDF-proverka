@@ -286,3 +286,44 @@ def test_quality_claims_and_summary_follow_the_revisions():
     assert summary["parameters"] == {"CONFIRMED": 1, "CORRECTED": 0, "WITHDRAWN": 0, "CONFLICT": 1, "UNREADABLE": 1,
                                      "PENDING": 0, "FAILED": 0, "NOT_VERIFIED": 0}
     assert summary["cards_with_text_for_manual_review"] == 1
+
+
+def test_rebuilt_confirmed_prose_is_bounded_and_deduplicated_while_keeping_all_parameters():
+    params = []
+    works = []
+    long_loc = "Участки дополнительного благоустройства примыканий зу1–зу2 (к.н. 77:08:0015001:18114)"
+    for i in range(1, 21):
+        params.append({
+            "name": f"Инженерный параметр №{i:02d} конструкции дорожного покрытия проездов",
+            "old_value": f"Старое подробное значение параметра номер {i} с длинным описанием и пояснением " + ("текста " * 25),
+            "new_value": f"Новое подробное значение параметра номер {i} с длинным описанием и пояснением " + ("текста " * 25),
+            "unit": "м²",
+            "location": long_loc,
+        })
+        works.append(work(i, "CONFIRMED"))
+    # Include a duplicate confirmed parameter and an unconfirmed parameter to trigger REBUILT_FROM_CONFIRMED_PARAMETERS.
+    params.append({
+        "name": "Инженерный параметр №01 конструкции дорожного покрытия",
+        "old_value": params[0]["old_value"],
+        "new_value": params[0]["new_value"],
+        "unit": "м²",
+        "location": long_loc,
+    })
+    works.append(work(21, "CONFIRMED"))
+    params.append({"name": "Спорный узел опирания", "old_value": "10", "new_value": "15", "unit": "см", "location": long_loc})
+    works.append(work(22, "CONFLICT", explanation="Расхождение"))
+    source = card(
+        change_summary="Короткое резюме.",
+        old_state="Было.",
+        new_state="Стало.",
+        changed_parameters=params,
+    )
+    result = build_verified_revision(source, works)
+    assert rev(result)["publication_state"] == "PARTIALLY_VERIFIED"
+    assert rev(result)["prose"] == "REBUILT_FROM_CONFIRMED_PARAMETERS"
+    assert len(result["changed_parameters"]) == 22
+    for field in ("change_summary", "old_state", "new_state"):
+        assert len(result[field]) <= 1300
+    assert "и ещё" in result["change_summary"]
+    assert "см. таблицу параметров" in result["change_summary"]
+    assert check_application(result, source) == []
