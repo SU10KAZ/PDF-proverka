@@ -1,7 +1,7 @@
 (function () {
     const plans = [
         ['claude', 'Claude'], ['codex', 'Codex'],
-        ['gemini', 'Antigravity · Gemini'], ['claude_gpt', 'Antigravity · Claude/GPT'],
+        ['gemini', 'Antigravity'], ['claude_gpt', 'Antigravity · Claude/GPT'],
     ];
     window.WeeklyLimits = {
         setup() {
