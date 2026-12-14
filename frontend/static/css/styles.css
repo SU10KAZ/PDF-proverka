@@ -77,6 +77,10 @@
   --emerald:     #22d38a;
 }
 
+/* Текст портала можно выделять. Каретка нужна только в редакторах. */
+html { caret-color: transparent; }
+:where(input, textarea, select, [contenteditable]:not([contenteditable="false"])) { caret-color: auto; }
+
 body {
   background: var(--bg);
   color: var(--text);
