@@ -148,4 +148,30 @@ describe('shared seven-stage comparison pipeline', () => {
         expect(panel.stages[6].status).toBe('COMPLETED');
         expect(stage({...state, consolidation: {status: 'FAILED'}}, 'RESULT').status).toBe('FAILED');
     });
+    it('shows per-stage LLM call counts from row.model_calls, consolidation and transport_calls fallback', () => {
+        const panel = comparisonPipeline(running({
+            pipeline_stages: {
+                SOURCE_PREPARATION: {status: 'COMPLETED', model_calls: 0},
+                MAPPING: {status: 'COMPLETED', model_calls: 6},
+                MINING: {status: 'COMPLETED', model_calls: 19},
+                UNMATCHED_REVIEW: {status: 'RUNNING'},
+                DEDUPE: {status: 'WAITING'},
+                SOURCE_VERIFICATION: {status: 'WAITING'},
+                RESULT: {status: 'COMPLETED', model_calls: 0},
+            },
+            provenance: {
+                transport_calls: [
+                    {stage: 'UNMATCHED_REVIEW', call_id: 'u1'},
+                    {stage: 'UNMATCHED_REVIEW', call_id: 'u2'},
+                ],
+            },
+            consolidation: {status: 'COMPLETED', calls_done: 3, calls_total: 3},
+        }));
+        expect(panel.stages.find(s => s.id === 'SOURCE_PREPARATION')).toMatchObject({modelCalls: 0, callsLabel: 'Обращений к ИИ: 0'});
+        expect(panel.stages.find(s => s.id === 'MAPPING')).toMatchObject({modelCalls: 6, callsLabel: 'Обращений к ИИ: 6'});
+        expect(panel.stages.find(s => s.id === 'MINING')).toMatchObject({modelCalls: 19, callsLabel: 'Обращений к ИИ: 19'});
+        expect(panel.stages.find(s => s.id === 'UNMATCHED_REVIEW')).toMatchObject({modelCalls: 2, callsLabel: 'Обращений к ИИ: 2'});
+        expect(panel.stages.find(s => s.id === 'DEDUPE')).toMatchObject({modelCalls: null, callsLabel: ''});
+        expect(panel.stages.find(s => s.id === 'RESULT')).toMatchObject({modelCalls: 3, callsLabel: 'Обращений к ИИ: 3'});
+    });
 });

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from . import run_storage
+from .pipeline_progress import stage_calls_from_receipts
 
 
 def restore_pipeline(session_id: str, pair_id: str, state: dict) -> dict:
@@ -36,8 +37,12 @@ def restore_pipeline(session_id: str, pair_id: str, state: dict) -> dict:
             **verification_stage, "verification": verification_counts}}}
 
     stages = {}
+    receipts = (result.get("provenance") or {}).get("transport_calls")
+    calls_by_stage = stage_calls_from_receipts(receipts) if isinstance(receipts, list) else None
 
     def mark(stage, status, message, **details):
+        if calls_by_stage is not None:
+            details.setdefault("model_calls", calls_by_stage.get(stage, 0))
         stages[stage] = {"status": status, "message": message, **details}
 
     source = result.get("source_manifest") or {}

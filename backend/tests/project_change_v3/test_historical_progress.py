@@ -6,6 +6,7 @@ import pytest
 
 from backend.app.services.project_change_v3 import run_storage
 from backend.app.services.project_change_v3.historical_progress import restore_pipeline
+from backend.app.services.project_change_v3.pipeline_progress import PipelineProgress, stage_calls_from_receipts
 
 
 @pytest.fixture
@@ -109,3 +110,54 @@ def test_does_not_enrich_nonfinal_verification_stage(saved, status):
     state, _, _ = saved
     state["pipeline_stages"] = {"SOURCE_VERIFICATION": {"status": status}}
     assert restore_pipeline("session", "pair", state) == {}
+
+
+def test_stage_calls_from_receipts_and_pipeline_progress():
+    receipts = [
+        {"stage": "MAPPER", "call_id": "m1"},
+        {"stage": "SUBJECT_CATALOG", "call_id": "s1"},
+        {"stage": "MINER", "call_id": "g1"},
+        {"stage": "UNMATCHED_REVIEW", "call_id": "u1"},
+        {"stage": "DEDUPE", "call_id": "d1"},
+        {"stage": "SOURCE_VERIFICATION", "call_id": "v1"},
+        {"stage": "CONSOLIDATION", "call_id": "c1"},
+    ]
+    counts = stage_calls_from_receipts(receipts)
+    assert counts == {
+        "SOURCE_PREPARATION": 0,
+        "MAPPING": 1,
+        "MINING": 2,
+        "UNMATCHED_REVIEW": 1,
+        "DEDUPE": 1,
+        "SOURCE_VERIFICATION": 1,
+        "RESULT": 1,
+    }
+    progress = PipelineProgress()
+    snapshot = progress.update("RUNNING", "prep", "v3_running", "t1", {
+        "current_stage": "SOURCE_PREPARATION",
+        "stage_model_calls": counts,
+    })
+    assert snapshot["pipeline_stages"]["SOURCE_PREPARATION"]["model_calls"] == 0
+    assert snapshot["pipeline_stages"]["MAPPING"]["model_calls"] == 1
+    assert "model_calls" not in snapshot["pipeline_stages"]["RESULT"] or snapshot["pipeline_stages"]["RESULT"]["model_calls"] == 1
+
+
+def test_restores_per_stage_model_calls_from_result_provenance(saved):
+    state, result, path = saved
+    result["provenance"] = {"transport_calls": [
+        {"stage": "MAPPING", "call_id": "m1"},
+        {"stage": "MINING", "call_id": "g1"},
+        {"stage": "MINING", "call_id": "g2"},
+        {"stage": "UNMATCHED_REVIEW", "call_id": "u1"},
+        {"stage": "DEDUPE", "call_id": "d1"},
+        {"stage": "SOURCE_VERIFICATION", "call_id": "v1"},
+    ]}
+    path.write_text(json.dumps(result))
+    stages = restore_pipeline("session", "pair", state)["pipeline_stages"]
+    assert stages["SOURCE_PREPARATION"]["model_calls"] == 0
+    assert stages["MAPPING"]["model_calls"] == 1
+    assert stages["MINING"]["model_calls"] == 2
+    assert stages["UNMATCHED_REVIEW"]["model_calls"] == 1
+    assert stages["DEDUPE"]["model_calls"] == 1
+    assert stages["SOURCE_VERIFICATION"]["model_calls"] == 1
+    assert stages["RESULT"]["model_calls"] == 0

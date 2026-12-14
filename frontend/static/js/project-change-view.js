@@ -288,6 +288,15 @@
         ['SOURCE_VERIFICATION', 'Проверка по источникам', 'Перепроверяем параметры, единицы и принадлежность значений нужному объекту.'],
         ['RESULT', 'Подготовка результата', 'Сохраняем изменения, подготавливаем сопоставления и выполняем включённое итоговое сведение дублей.'],
     ];
+    const CALL_STAGE_MAP = {
+        MAPPER: 'MAPPING', MAPPING: 'MAPPING',
+        SUBJECT_CATALOG: 'MINING', SUBJECT_GROUPS: 'MINING', SUBJECT_MATCH: 'MINING',
+        MINER: 'MINING', MINING: 'MINING',
+        UNMATCHED_REVIEW: 'UNMATCHED_REVIEW',
+        DEDUPE: 'DEDUPE',
+        SOURCE_VERIFICATION: 'SOURCE_VERIFICATION',
+        CONSOLIDATION: 'RESULT',
+    };
     const PIPELINE_LABELS = {PAUSED: 'На паузе', WAITING: 'Ожидает', RUNNING: 'Выполняется', COMPLETED: 'Выполнено',
         PARTIAL: 'Требует внимания', FAILED: 'Ошибка', CANCELLED: 'Остановлено',
         INTERRUPTED: 'Прервано', SKIPPED: 'Пропущено', REUSED: 'Из сохранённого', UNKNOWN: 'Нет данных об этапе'};
@@ -329,6 +338,13 @@
         const consolidation = normalizedConsolidation(state.consolidation);
         const consolidating = consolidation?.status === 'RUNNING' && consolidation.live !== false
             && (terminal || state.status === 'RUNNING') && !interrupted;
+        const transportCalls = Array.isArray(state.provenance?.transport_calls)
+            ? state.provenance.transport_calls : null;
+        const callsByStage = transportCalls ? transportCalls.reduce((acc, item) => {
+            const stageId = CALL_STAGE_MAP[String(item?.stage || '').trim().toUpperCase()];
+            if (stageId) acc[stageId] = (acc[stageId] || 0) + 1;
+            return acc;
+        }, {}) : null;
         const stages = COMPARISON_STAGES.map(([id, title, description], index) => {
             const row = {...(saved[id] || {})};
             let status = row.status || ((hasHistory && !restored) || state.pipeline_pending ? 'WAITING' : 'UNKNOWN');
@@ -366,6 +382,17 @@
                 call: 'обращений', group: 'групп'};
             const counter = row.processed != null && row.total != null && Number.isFinite(processed)
                 && Number.isFinite(total) && total > 0 ? `${processed} из ${total} ${units[row.unit] || ''}`.trim() : '';
+            let rawCalls = row.model_calls != null && Number.isFinite(Number(row.model_calls))
+                ? Number(row.model_calls)
+                : (callsByStage ? Number(callsByStage[id] || 0)
+                    : (id === 'SOURCE_PREPARATION' && !['WAITING', 'UNKNOWN'].includes(status) ? 0 : null));
+            if (id === 'RESULT' && consolidation && consolidation.calls_done != null
+                && Number.isFinite(Number(consolidation.calls_done))) {
+                rawCalls = Math.max(rawCalls ?? 0, Number(consolidation.calls_done));
+            }
+            const modelCalls = rawCalls != null && (!['WAITING', 'UNKNOWN'].includes(status) || rawCalls > 0)
+                ? rawCalls : null;
+            const callsLabel = modelCalls != null ? `Обращений к ИИ: ${modelCalls}` : '';
             const start = Date.parse(row.started_at), end = Date.parse(row.finished_at);
             const duration = Number.isFinite(start) && Number.isFinite(end) && end >= start
                 ? `${Math.floor((end - start) / 60000)} мин ${Math.floor((end - start) / 1000) % 60} с` : '';
@@ -383,7 +410,7 @@
             return {id, title: id === 'RESULT' && consolidating ? 'Сведение дублей' : title,
                 description: stageDescription, number, meter, status,
                 label: verification.label || PIPELINE_LABELS[status] || PIPELINE_LABELS.UNKNOWN,
-                counter, duration, message, attention: verification.attention || '', detail: verification.detail || '',
+                counter, modelCalls, callsLabel, duration, message, attention: verification.attention || '', detail: verification.detail || '',
                 css: ({COMPLETED: 'step-done', REUSED: 'step-done', RUNNING: 'step-running', FAILED: 'step-error',
                     PAUSED: 'step-partial', PARTIAL: 'step-partial', CANCELLED: 'step-partial', INTERRUPTED: 'step-partial'}[status]) || 'step-pending'};
         });

@@ -5834,6 +5834,7 @@
                             <span class="stage-label">{{ stage.title }}</span>
                             <span class="pc-comparison-pipeline__status">{{ stage.label }}</span>
                             <span v-if="stage.counter" class="pc-comparison-pipeline__counter">{{ stage.counter }}</span>
+                            <span v-if="stage.callsLabel" class="pc-comparison-pipeline__calls">{{ stage.callsLabel }}</span>
                             <span v-if="stage.attention" class="pc-comparison-pipeline__counter">{{ stage.attention }}</span>
                         </button>
                     </template>
@@ -5844,6 +5845,7 @@
                     <p v-if="pcPipelineDetail.message">{{ pcPipelineDetail.message }}</p>
                     <p v-if="pcPipelineDetail.detail">{{ pcPipelineDetail.detail }}</p>
                     <span v-if="pcPipelineDetail.counter">{{ pcPipelineDetail.counter }} </span>
+                    <span v-if="pcPipelineDetail.callsLabel">{{ pcPipelineDetail.counter ? '· ' : '' }}{{ pcPipelineDetail.callsLabel }} </span>
                     <span v-if="pcPipelineDetail.duration">· Длительность: {{ pcPipelineDetail.duration }}</span>
                 </div>
                 <p v-if="pcRunBanner && !pcRunBanner.cancellable" class="pc-comparison-pipeline__note" role="status">{{ pcRunBanner.text }}</p>

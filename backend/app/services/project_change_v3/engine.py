@@ -620,7 +620,7 @@ def _run_v3_pipeline(
     from . import provider as provider_mod
 
     using_test_provider = provider_mod._test_provider is not None
-    from .pipeline_progress import PipelineProgress
+    from .pipeline_progress import PipelineProgress, stage_calls_from_receipts
 
     pipeline = PipelineProgress()
 
@@ -668,7 +668,8 @@ def _run_v3_pipeline(
     except _V3Failure as failure:
         return state("PAUSED" if failure.reason == "v3_capacity_paused" else "FAILED",
                      failure.message, failure.reason,
-                     calls=failure.model_calls, provenance=failure.provenance)
+                     calls=failure.model_calls, provenance=failure.provenance,
+                     stage_model_calls=stage_calls_from_receipts((failure.provenance or {}).get("transport_calls")))
     except Exception as exc:  # noqa: BLE001 — a crash must never leave RUNNING
         logger.exception("V3 pipeline crashed: session=%s pair=%s run=%s", session_id, pair_id, run_id)
         return state("FAILED", f"V3: внутренняя ошибка ({type(exc).__name__})", "v3_internal_error")
@@ -801,6 +802,11 @@ def _run_admitted(
             **({"miner_attempt_store": dict(attempts_ref)} if attempts_ref else {}),
         }
 
+    from .pipeline_progress import stage_calls_from_receipts
+
+    def stage_model_calls() -> dict[str, int]:
+        return stage_calls_from_receipts(transport_calls)
+
     capacity = parallel_calls.capacity_policy()
     if capacity is not None:
         provenance["capacity_control"] = {"policy": "10_to_5_then_60_120_240/1",
@@ -824,7 +830,8 @@ def _run_admitted(
                        f"V3: модель перегружена, повтор запроса через {event['delay_s']:.0f} с"
                        if retry else "V3: повторы исчерпаны; досчитываем остальные блоки этапа перед паузой")
             written = state("RUNNING", message, "v3_running", calls=calls,
-                            provenance={**provenance, **receipts()}, current_stage=stage)
+                            provenance={**provenance, **receipts()}, current_stage=stage,
+                            stage_model_calls=stage_model_calls())
             if written["status"] == "FAILED":
                 raise _V3Failure(written["reason_code"], written["message"], calls, provenance)
 
@@ -868,7 +875,7 @@ def _run_admitted(
         if cancelled():
             raise fail("v3_cancelled", CANCELLED_RU)
         written = state("RUNNING", message, "v3_running", calls=calls, provenance=provenance,
-                        current_stage=stage, **extra)
+                        current_stage=stage, stage_model_calls=stage_model_calls(), **extra)
         if written["status"] == "FAILED":  # progress could not be persisted: stop, never run blind
             raise _V3Failure(written["reason_code"], written["message"], calls, {**provenance, **receipts()})
 
@@ -1164,7 +1171,7 @@ def _run_admitted(
                     f"По инженерным предметам: сохранено {provenance.get('subject_accepted_requests', 0)} ответов")
                 counters = {key: details[key] for key in ('processed', 'total', 'unit') if key in details}
                 written = state('RUNNING', message, 'v3_running', calls=calls, provenance=provenance,
-                                current_stage='MAPPING', **counters)
+                                current_stage='MAPPING', stage_model_calls=stage_model_calls(), **counters)
                 if written['status'] == 'FAILED':
                     raise fail('result_persistence_failed', 'Не сохранено состояние поиска по предметам')
 
@@ -1234,7 +1241,8 @@ def _run_admitted(
         provenance["mapper_plan"] = {"mode": "hybrid", "coverage_contract": "every_page_read_in_text_stream",
                                      "complete": True, **hybrid_result.ledger["plan"].get("text", {})}
     elif not mapper_portions:
-        progress("V3: семантическое сопоставление OLD↔NEW (Mapper)", "MAPPING")
+        progress("V3: семантическое сопоставление OLD↔NEW (Mapper)", "MAPPING",
+                 processed=0, total=1, unit="call")
         try:
             if planner.packet(toc_register.attach({"pair": pair_id, "pages": structure}), fresh=True)["request_key"] != planned_packets[0]["request_key"]:
                 raise fail("mapper_sources_changed", "V3: источники изменились после планирования Mapper")
@@ -1246,6 +1254,8 @@ def _run_admitted(
             calls += 0 if using_test_provider else 1
             validate_map(pair_id, semantic_map, structure)
             provenance["mapper_plan"].update(accepted_portions=[1], complete=True)
+            progress("V3: семантическое сопоставление OLD↔NEW завершено", "MAPPING",
+                     processed=1, total=1, unit="call")
         except _V3Failure:
             raise
         except ProviderError as exc:
@@ -2252,14 +2262,22 @@ def _run_admitted(
                              "Нет подходящих пакетов для разбора." if unmatched_pending else
                              "Нет страниц, требующих дополнительного разбора.")
     if hybrid_mode:
-        unmatched_status = "COMPLETED"
-        unmatched_message = "Сверка остатков выполнена режимом «V2 — гибридный»."
+        h_req = (provenance.get("hybrid_search") or {}).get("requests") or {}
+        mining_update = {"status": "COMPLETED", "processed": int(h_req.get("graphic", 0)),
+                         "total": int(h_req.get("graphic", 0)), "unit": "batch"}
+        unmatched_update = {"status": "COMPLETED",
+                            "message": "Сверка остатков выполнена режимом «V2 — гибридный».",
+                            "processed": int(h_req.get("residual", 0)),
+                            "total": int(h_req.get("residual", 0)), "unit": "batch"}
+    else:
+        mining_update = {"status": "REUSED" if reuse_complete_mining else "COMPLETED",
+                         "processed": len(regions), "total": len(regions), "unit": "region"}
+        unmatched_update = {"status": unmatched_status, "message": unmatched_message,
+                            "processed": len(supplemental_batches), "total": len(supplemental_batches),
+                            "unit": "batch"}
     progress("V3: поиск дублей (Dedupe)", "DEDUPE", pipeline_updates={
-        "MINING": {"status": "REUSED" if reuse_complete_mining else "COMPLETED",
-                   "processed": len(regions), "total": len(regions), "unit": "region"},
-        "UNMATCHED_REVIEW": {"status": unmatched_status, "message": unmatched_message,
-                             "processed": len(supplemental_batches), "total": len(supplemental_batches),
-                             "unit": "batch"},
+        "MINING": mining_update,
+        "UNMATCHED_REVIEW": unmatched_update,
     })
     dedupe_answer: dict[str, Any] | None = None
     dedupe_repairs: list[dict[str, Any]] = []
@@ -2390,6 +2408,7 @@ def _run_admitted(
                 raise fail("dedupe_batch_config_invalid", f"V3 Dedupe: {exc}", exc) from exc
             dedupe_plan = plan_dedupe_batches(all_changes, max_chars)
             if len(dedupe_plan) == 1:
+                progress("V3: поиск дублей (Dedupe)", "DEDUPE", processed=0, total=1, unit="call")
                 dedupe_answer = complete(
                     stage="DEDUPE", call_id=f"{pair_id}_DEDUPE", pair_id=pair_id,
                     prompt=DEDUPE_PROMPT,
@@ -2397,6 +2416,7 @@ def _run_admitted(
                     schema=DEDUPE_SCHEMA, images=[],
                 )
                 calls += 0 if using_test_provider else 1
+                progress("V3: поиск дублей (Dedupe) завершён", "DEDUPE", processed=1, total=1, unit="call")
             else:
                 dedupe_answer = complete_dedupe_batches(dedupe_plan, max_chars)
     except ProviderError as exc:
@@ -2777,7 +2797,7 @@ def _run_admitted(
         return state(
             "REVIEW", f"V3: {len(final_changes)} ProjectChanges сохранены, но Human Mapping не опубликован "
             f"({type(exc).__name__}: {exc}).", "v3_human_mapping_unavailable",
-            calls=calls, provenance=provenance, **summary, human_mapping_published=False,
+            calls=calls, provenance=provenance, stage_model_calls=stage_model_calls(), **summary, human_mapping_published=False,
             human_mapping_error=f"{type(exc).__name__}: {exc}",
         )
 
@@ -2802,7 +2822,7 @@ def _run_admitted(
         "REVIEW" if needs_review else "COMPLETED",
         f"V3 comparison finished: {len(final_changes)} ProjectChanges, {len(all_hints)} unresolved hints"
         f"{coverage_message}.",
-        "v3_completed", calls=calls, provenance=provenance, **summary,
+        "v3_completed", calls=calls, provenance=provenance, stage_model_calls=stage_model_calls(), **summary,
         human_mapping_published=True, human_mapping_object_id=hm["object_id"],
         human_mapping_review_regions=hm["review_region_count"],
     )

@@ -7,6 +7,34 @@ from typing import Any
 STAGES = ("SOURCE_PREPARATION", "MAPPING", "MINING", "UNMATCHED_REVIEW",
           "DEDUPE", "SOURCE_VERIFICATION", "RESULT")
 
+CALL_STAGE_MAP = {
+    "MAPPER": "MAPPING",
+    "MAPPING": "MAPPING",
+    "SUBJECT_CATALOG": "MINING",
+    "SUBJECT_GROUPS": "MINING",
+    "SUBJECT_MATCH": "MINING",
+    "MINER": "MINING",
+    "MINING": "MINING",
+    "UNMATCHED_REVIEW": "UNMATCHED_REVIEW",
+    "DEDUPE": "DEDUPE",
+    "SOURCE_VERIFICATION": "SOURCE_VERIFICATION",
+    "CONSOLIDATION": "RESULT",
+}
+
+
+def stage_calls_from_receipts(transport_calls: Any) -> dict[str, int]:
+    """Count transport call receipts per 7-stage pipeline step."""
+    counts = {stage: 0 for stage in STAGES}
+    if not isinstance(transport_calls, list):
+        return counts
+    for item in transport_calls:
+        if not isinstance(item, dict):
+            continue
+        stage = CALL_STAGE_MAP.get(str(item.get("stage") or "").strip().upper())
+        if stage:
+            counts[stage] += 1
+    return counts
+
 
 class PipelineProgress:
     def __init__(self) -> None:
@@ -16,6 +44,7 @@ class PipelineProgress:
     def update(self, status: str, message: str, reason: str, now: str,
                extra: dict[str, Any]) -> dict[str, Any]:
         operation = extra.get("current_stage")
+        stage_calls = extra.pop("stage_model_calls", None)
         stage = "RESULT" if operation in {"PERSISTING", "HUMAN_MAPPING"} else operation
         if status == "RUNNING" and stage in self.stages:
             if self.current and self.current != stage:
@@ -52,4 +81,12 @@ class PipelineProgress:
                            else "COMPLETED", message=message, finished_at=now)
                 if "total" in row:
                     row["processed"] = row["total"]
+        if isinstance(stage_calls, dict):
+            for key, row in self.stages.items():
+                count = stage_calls.get(key)
+                if count is not None and (row.get("status") != "WAITING" or int(count) > 0):
+                    row["model_calls"] = int(count)
+        for row in self.stages.values():
+            if row.get("status") != "WAITING":
+                row.setdefault("model_calls", 0)
         return {"pipeline_stages": deepcopy(self.stages), "pipeline_current": self.current}
