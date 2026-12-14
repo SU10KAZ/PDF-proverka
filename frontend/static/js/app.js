@@ -14616,9 +14616,9 @@ const app = createApp({
 
         function scGroupSideStatus(view) {
             if (!view || !view.assembled) return null;
-            if (view.status === 'SCANNING') return {tone: 'running', label: 'Ищем одинаковые листы', rank: 2};
+            if (view.status === 'SCANNING') return {tone: 'running', label: 'Подготовка сборки', rank: 2};
             // Найденные копии листов ждут согласования — сборка продолжится после него.
-            if (view.status === 'REVIEW') return {tone: 'incomplete', label: 'Проверьте одинаковые листы', rank: 1};
+            if (view.status === 'REVIEW') return {tone: 'review', label: 'Ожидает решения', rank: 1};
             if (SC_GROUP_BUILDING.includes(view.status)) return {tone: 'running', label: 'Собирается сборка', rank: 2};
             if (view.status === 'READY' && view.stale) return {tone: 'error', label: 'Нужна пересборка', rank: 1};
             if (view.status === 'READY' && view.attached_version_id !== view.assembly_version_id) {
@@ -15408,8 +15408,9 @@ const app = createApp({
                     // отцепили, и в текущей сессии она осталась бы свободным документом.
                     await scRefreshSession();
                 } else {
-                    await scLoadDocumentGroups();
-                    scSyncBoardOrder();
+                    // Быстрая сборка могла прикрепиться между ответом и обновлением групп.
+                    if (await scLoadDocumentGroups()) await scRefreshSession();
+                    else scSyncBoardOrder();
                 }
                 scApplyReleasedPairs(result.released);
                 if (after) after(result);
@@ -15571,19 +15572,12 @@ const app = createApp({
                 + `/document-groups/${encodeURIComponent(scDuplicates.groupId)}/duplicates`;
         }
 
-        // Плашка дублей строки: поиск идёт, ждут проверки или сколько удалено.
-        function scDuplicatesBadge(group) {
-            return SC_DUPLICATES.groupBadge(group);
-        }
+        const scDuplicateSides = SC_DUPLICATES.reviewSides;
+        const scSheetCount = SC_DUPLICATES.sheetCount;
 
-        function scGroupAwaitingReview(group) {
-            return SC_SIDES.some(side => group?.[side]?.assembled && group[side].status === 'REVIEW');
-        }
-
-        async function scOpenDuplicates(row, side = null) {
+        async function scOpenDuplicates(row, side) {
             const group = row?.group;
-            side = side || scDuplicatesBadge(group)?.side;
-            if (!group || !side) return;
+            if (!scDuplicateSides(group).includes(side) || scDuplicates.saving) return;
             Object.assign(scDuplicates, {
                 open: true, groupId: group.group_id, side, loading: true, saving: false,
                 error: '', data: null, index: 0, keep: [], editable: false,
@@ -15595,11 +15589,11 @@ const app = createApp({
                     const detail = data.detail;
                     throw new Error((detail && (detail.message || detail)) || ('HTTP ' + response.status));
                 }
-                if (!scDuplicates.open || scDuplicates.groupId !== group.group_id) return;
+                if (!scDuplicates.open || scDuplicates.groupId !== group.group_id || scDuplicates.side !== side) return;
                 scDuplicates.data = data;
                 scDuplicates.keep = SC_DUPLICATES.initialKeep(data.pairs);
                 scDuplicates.editable = canOperate.value && !pcReadOnlySources.value
-                    && ['REVIEW', 'READY'].includes(data.status);
+                    && data.status === 'REVIEW' && data.version_id === group[side].assembly_version_id;
             } catch (error) {
                 scDuplicates.error = String(error.message || error);
             } finally {
@@ -15663,8 +15657,17 @@ const app = createApp({
         });
         watch(() => scDuplicates.data, data => { if (data) scDuplicatesGo(0); });
 
-        // «Удалить дубли и собрать»: возвращённые пары остаются, остальные копии
-        // удаляются. Для собранной версии — решения обновляются, сторона пересобирается.
+        // Быстрое удаление использует те же решения, что и нетронутое окно проверки.
+        function scRemoveDuplicates(row, side) {
+            if (!canOperate.value || pcReadOnlySources.value || scDuplicates.saving
+                || !scDuplicateSides(row.group).includes(side)) return;
+            return scChangeDocumentGroups('/' + encodeURIComponent(row.group.group_id) + '/duplicates', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({side, review_version: row.group[side].assembly_version_id, apply_proposed: true}),
+            });
+        }
+
         async function scSubmitDuplicates() {
             if (!scDuplicates.editable || scDuplicates.saving) return;
             scDuplicates.saving = true;
@@ -15672,7 +15675,8 @@ const app = createApp({
             const error = await scChangeDocumentGroups(`/${encodeURIComponent(scDuplicates.groupId)}/duplicates`, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({side: scDuplicates.side, keep_pair_ids: scDuplicates.keep}),
+                body: JSON.stringify({side: scDuplicates.side, keep_pair_ids: scDuplicates.keep,
+                    review_version: scDuplicates.data.version_id}),
             });
             scDuplicates.saving = false;
             if (error) scDuplicates.error = error;
@@ -16117,7 +16121,7 @@ const app = createApp({
             }
             if (state && state.status === 'opened') return {tone: 'opened', label: 'Пара открыта'};
             if (scIsPairRowConfirmed(row)) return {tone: 'confirmed', label: 'Пара сопоставлена'};
-            if (row.pair) return {tone: 'saved', label: 'Пара сохранена'};
+            if (row.pair) return {tone: 'saved', label: ''};
             return {tone: 'idle', label: 'Не запускалось'};
         }
 
@@ -19359,6 +19363,12 @@ const app = createApp({
         function scToggleBatchAll(checked) {
             scClearReactiveRecord(scBatchChecked);
             if (checked) scBatchSelectableRows.value.forEach(row => { scBatchChecked[SC_BATCH.key(row)] = true; });
+        }
+
+        function scPairLaunchLabel(row) {
+            const item = SC_BATCH.itemFor(scBatch.value, row);
+            const launched = row.comparisonRun?.state?.run_id || scRowCatalogEntry(row) || item?.run_id;
+            return launched ? 'Перезапустить' : 'Запустить';
         }
 
         function scBatchBadge(row) {
@@ -22652,7 +22662,7 @@ const app = createApp({
             scHasStandaloneUploadRow, scSetStandaloneUploadRow, scOpenStandaloneRowUpload,
             scRemoveGroupMember, scRebuildDocumentGroup,
             scBuildAllDialog, scCloseBuildAllDialog, scConfirmBuildAll,
-            scDuplicates, scDuplicatesBadge, scGroupAwaitingReview, scOpenDuplicates, scCloseDuplicates,
+            scDuplicates, scDuplicateSides, scSheetCount, scRemoveDuplicates, scOpenDuplicates, scCloseDuplicates,
             scDuplicatesPair, scDuplicatesCounts, scDuplicatesImage, scDuplicatesLabel, scDuplicatesZoneStyle,
             scDuplicatesGo, scDuplicatesKept, scDuplicatesToggle, scSubmitDuplicates,
             scCanReorderGroup, scStartGroupMemberDrag, scFinishGroupMemberDrag, scDropGroupMember, scMoveGroupMember,
@@ -22683,7 +22693,7 @@ const app = createApp({
             scBatch, scBatchBusy, scBatchError, scBatchRunning, scBatchSummaries, scBatchSelectableRows,
             scBatchRunningLanes, scBatchRowBusy, scV3ModelLaneBusy, scLaneLabel,
             scBatchSelectedRows, scBatchAllChecked, scBatchRowChecked, scToggleBatchRow, scToggleBatchAll,
-            scBatchBadge, scOpenBatchLaunchDialog, scStopBatch, scRemoveBatch, scComparisonLaunchBatch,
+            scBatchBadge, scPairLaunchLabel, scOpenBatchLaunchDialog, scStopBatch, scRemoveBatch, scComparisonLaunchBatch,
             scCatalogCanStart, scCatalogPairStatus, scStartCatalogPair,
             scOpenSheetMapAnalysis, scSheetMapDecisionsComplete,
             scCloseComparisonLaunchDialog, scStartComparisonLaunch,

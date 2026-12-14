@@ -883,7 +883,8 @@ def duplicate_review(object_id: str, group_id: str, side: str = "right") -> dict
 
 
 def submit_duplicate_review(object_id: str, group_id: str, keep_pair_ids: list[str], side: str = "right",
-                            *, author: str = "") -> dict[str, Any]:
+                            *, author: str = "", review_version: str | None = None,
+                            apply_proposed: bool = False) -> dict[str, Any]:
     """Согласовать дубли стороны: вернуть ``keep_pair_ids``, остальные копии удалить.
 
     Версия ждёт согласования — она собирается без удалённых копий. Версия уже
@@ -895,8 +896,17 @@ def submit_duplicate_review(object_id: str, group_id: str, keep_pair_ids: list[s
         data, group = _assembled_side(object_id, group_id, side)
         sources = _current_sources(object_id)
         target = group[side]
-        status = _side_view(object_id, group, side, sources[side])["status"]
+        view = _side_view(object_id, group, side, sources[side])
+        status = view["status"]
+        if (review_version is not None or apply_proposed) and (
+            status != "REVIEW" or view["stale"] or target["assembly_version_id"] != review_version
+        ):
+            raise DocumentGroupError("NOT_AWAITING_REVIEW", "Сборка изменилась. Обновите список проектов.")
         if status == "REVIEW":
+            if apply_proposed:
+                review = _assembly_call(assemblies.duplicate_review, object_id, target["assembly_id"],
+                                        target["assembly_version_id"])
+                keep_pair_ids = [pair["pair_id"] for pair in review["pairs"] if pair.get("decision") == "keep"]
             _assembly_call(assemblies.submit_duplicate_review, object_id, target["assembly_id"],
                            target["assembly_version_id"], keep_pair_ids, author)
         elif status == "READY":

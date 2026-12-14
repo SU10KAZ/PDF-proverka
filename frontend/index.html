@@ -6406,15 +6406,14 @@
 
                             <div class="sc-pair-row-actions">
                                 <span class="sc-batch-status-cell">
-                                    <span class="sc-pair-row-status" :class="'sc-pair-row-status--' + scPairRowStatus(row).tone">
+                                    <span v-if="scPairRowStatus(row).label && scPairRowStatus(row).tone !== 'review'"
+                                          class="sc-pair-row-status" :class="'sc-pair-row-status--' + scPairRowStatus(row).tone">
                                         {{ scPairRowStatus(row).label }}
                                     </span>
-                                    <!-- Одинаковые листы сборки: идёт поиск, ждут проверки или сколько удалено. -->
-                                    <button v-if="row.group && scDuplicatesBadge(row.group)" type="button"
-                                            class="sc-dup-badge" :class="'sc-dup-badge--' + scDuplicatesBadge(row.group).tone"
-                                            :disabled="!scDuplicatesBadge(row.group).review"
-                                            :title="scDuplicatesBadge(row.group).review ? 'Открыть пары одинаковых листов' : ''"
-                                            @click="scOpenDuplicates(row, scDuplicatesBadge(row.group).side)">{{ scDuplicatesBadge(row.group).label }}</button>
+                                    <span class="sc-pair-sheets">
+                                        Листы слева <b>{{ scSheetCount(row, 'left') }}</b>
+                                        · справа <b>{{ scSheetCount(row, 'right') }}</b>
+                                    </span>
                                     <span v-if="scBatchBadge(row)" class="sc-batch-badge" :class="'sc-batch-badge--' + scBatchBadge(row).tone"
                                           :title="scBatchBadge(row).title">{{ scBatchBadge(row).label }}</span>
                                     <button v-else-if="scRowCatalogEntry(row)" type="button" class="sc-batch-badge sc-batch-badge--ok sc-pair-row-result"
@@ -6422,50 +6421,47 @@
                                             @click="pcOpenCatalogEntry(scRowCatalogEntry(row))">{{ scRowCatalogLabel(row) }}</button>
                                 </span>
                                 <div class="sc-pair-row-actions__buttons">
-                                    <div v-if="canOperate && (scFanShowsPlus(row, 'left') || scFanShowsPlus(row) || (row.left && !row.secondary && !row.leftMembers.length && !pcReadOnlySources))"
-                                         class="sc-pair-row-actions__secondary">
-                                        <button v-if="canOperate && row.left && !row.secondary && !row.leftMembers.length && !pcReadOnlySources" type="button"
-                                            class="btn btn-sm btn-secondary" :disabled="scHasStandaloneUploadRow(row)"
-                                            title="Добавить ещё одно сравнение с этим исходным проектом"
-                                            @click="scSetStandaloneUploadRow(row, true)">Копировать сравнение</button>
-                                        <div v-if="canOperate && (scFanShowsPlus(row, 'left') || scFanShowsPlus(row))" class="sc-pair-plus-pair">
-                                            <span v-if="scFanShowsPlus(row, 'left')" class="sc-pair-plus sc-pair-plus--inline"
-                                                  :class="{'is-drag-over': scDocumentDragOver.left === row.index}"
-                                                  @dragover.prevent="scDragDocumentOver($event, 'left', row.index)"
-                                                  @drop.prevent.stop="scDropOnRowPlus(row, 'left')">
-                                                <button type="button" :disabled="scDocumentGroupsBusy"
-                                                        :aria-label="'Добавить проект слева для ' + (row.right?.filename || 'строки')"
-                                                        :title="'Добавить проект слева (исходная редакция) напротив ' + (row.right?.filename || 'документа строки')"
-                                                        @click="scOpenRowUpload(row, 'left')">
-                                                    <b aria-hidden="true">+</b><span>Слева</span>
-                                                </button>
-                                            </span>
-                                            <span v-if="scFanShowsPlus(row)" class="sc-pair-plus sc-pair-plus--inline"
-                                                  :class="{'is-drag-over': scDocumentDragOver.right === row.index}"
-                                                  @dragover.prevent="scDragDocumentOver($event, 'right', row.index)"
-                                                  @drop.prevent.stop="scDropOnRowPlus(row)">
-                                                <button type="button" :disabled="scDocumentGroupsBusy"
-                                                        :aria-label="'Добавить проект справа для ' + (row.left?.filename || 'строки')"
-                                                        :title="'Добавить проект справа (новая редакция) напротив ' + (row.left?.filename || 'документа строки')"
-                                                        @click="scOpenRowUpload(row)">
-                                                    <b aria-hidden="true">+</b><span>Справа</span>
-                                                </button>
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <!-- «Открыть» и «⋯» — в конце, после «+ Справа», и при переносе не разрываются. -->
                                     <span class="sc-pair-row-actions__main">
                                     <button class="btn btn-sm btn-secondary"
                                             :disabled="!row.left || !row.right || scPairRowBusy(row) || pcCatalogOpening"
                                             @click="scOpenPairRowResult(row)">Открыть</button>
-                                    <details v-show="canOperate" v-if="pcUiEnabled" class="pc-pair-menu"
-                                             @toggle="$event.target.open && $event.target.lastElementChild && $event.target.lastElementChild.scrollIntoView({block: 'nearest'})"><summary aria-label="Действия пары">⋯</summary>
+                                    <details v-if="canOperate" class="pc-pair-menu" name="pair-actions"
+                                             @keydown.esc="$event.currentTarget.open = false"
+                                             @toggle="$event.target.open && $event.target.lastElementChild && $event.target.lastElementChild.scrollIntoView({block: 'nearest'})">
+                                        <summary :aria-label="scDuplicateSides(row.group).length ? 'Действия пары, найдены дубли' : 'Действия пары'">⋯<span
+                                            v-if="scDuplicateSides(row.group).length" class="pc-pair-menu__alert"
+                                            title="Проверьте дубли листов" aria-hidden="true">!</span></summary>
                                         <!-- Пункты — столбиком в одном выпадающем списке; у нижней строки доска
                                              прокручивается, чтобы список был виден целиком; после выбора меню закрывается. -->
                                         <div class="pc-pair-menu__list" @click="$event.currentTarget.closest('details').open = false">
+                                            <template v-for="side in scDuplicateSides(row.group)" :key="side">
+                                                <button type="button" class="btn btn-sm btn-secondary"
+                                                    :disabled="scDocumentGroupsBusy || scDuplicates.saving"
+                                                    @click="scOpenDuplicates(row, side)">
+                                                    Проверить дубли {{ side === 'left' ? 'слева' : 'справа' }} ({{ row.group[side].duplicates?.pairs }})
+                                                </button>
+                                                <button v-if="!pcReadOnlySources" type="button" class="btn btn-sm btn-secondary"
+                                                    :disabled="scDocumentGroupsBusy || scDuplicates.saving"
+                                                    title="Убрать копии из сборки. Исходные файлы и ранее принятые решения сохранятся."
+                                                    @click="scRemoveDuplicates(row, side)">Удалить дубли {{ side === 'left' ? 'слева' : 'справа' }}</button>
+                                            </template>
                                             <button class="btn btn-sm btn-secondary" :disabled="pcReadOnlySources || !row.left || !row.right || scPairRowBusy(row) || scBatchRowBusy(row) || scBatchBusy || scComparisonLaunchBusy"
                                                 :title="scBatchRowBusy(row) ? 'Пара уже стоит в очереди анализа' : 'Пара встанет в очередь подписки выбранной модели'"
-                                                @click="scOpenComparisonLaunchDialog(row)">Перезапустить анализ пары</button>
+                                                @click="scOpenComparisonLaunchDialog(row)">{{ scPairLaunchLabel(row) }}</button>
+                                            <button v-if="row.left && !row.secondary && !row.leftMembers.length && !pcReadOnlySources"
+                                                type="button" class="btn btn-sm btn-secondary" :disabled="scHasStandaloneUploadRow(row)"
+                                                title="Добавить сравнение с этим исходным проектом"
+                                                @click="scSetStandaloneUploadRow(row, true)">Копировать сравнение</button>
+                                            <button v-if="scFanShowsPlus(row, 'left')" type="button" class="btn btn-sm btn-secondary"
+                                                :disabled="scDocumentGroupsBusy" :class="{'is-drag-over': scDocumentDragOver.left === row.index}"
+                                                @dragover.prevent="scDragDocumentOver($event, 'left', row.index)"
+                                                @drop.prevent.stop="scDropOnRowPlus(row, 'left')"
+                                                @click="scOpenRowUpload(row, 'left')">+ Слева</button>
+                                            <button v-if="scFanShowsPlus(row)" type="button" class="btn btn-sm btn-secondary"
+                                                :disabled="scDocumentGroupsBusy" :class="{'is-drag-over': scDocumentDragOver.right === row.index}"
+                                                @dragover.prevent="scDragDocumentOver($event, 'right', row.index)"
+                                                @drop.prevent.stop="scDropOnRowPlus(row)"
+                                                @click="scOpenRowUpload(row)">+ Справа</button>
                                             <button class="btn btn-sm btn-secondary" :disabled="pcReadOnlySources || scBoardRemoving || scPairRowBusy(row)"
                                                 @click="scDeleteBoardRow(row)">{{ row.group || (row.left && row.right) ? 'Удалить пару из списка' : 'Удалить проект из списка' }}</button>
                                             <button v-if="!row.group && row.left && row.right" class="btn btn-sm btn-secondary"
@@ -6476,16 +6472,8 @@
                                                 @click="scDeleteBoardRow(row, 'right')">Удалить проект справа</button>
                                         </div>
                                     </details>
-                                    <button v-else-if="canOperate" class="btn btn-sm btn-primary"
-                                            :disabled="!row.left || !row.right || scPairRowBusy(row) || scBatchRowBusy(row) || scBatchBusy || scComparisonLaunchBusy"
-                                            @click="scOpenComparisonLaunchDialog(row)">Запустить сравнение</button>
                                     </span>
                                 </div>
-                                <!-- Найдены одинаковые листы: сборка ждёт согласования в окне дублей. -->
-                                <button v-if="row.group && canOperate && !pcReadOnlySources && scGroupAwaitingReview(row.group)"
-                                        type="button" class="sc-pair-group-rebuild btn btn-sm btn-primary"
-                                        title="Пролистать пары одинаковых листов, вернуть лишнее и собрать"
-                                        @click="scOpenDuplicates(row)">Проверить дубли</button>
                                 <!-- Переносы только набирают состав группы; сборка — по этой кнопке. -->
                                 <button v-if="row.group && !pcReadOnlySources && scGroupNeedsRebuild(row.group)"
                                         type="button" class="sc-pair-group-rebuild"
@@ -6495,7 +6483,6 @@
                                             ? 'Состав набран — собрать проекты группы' : 'Собрать проекты группы заново')"
                                         @click="scRebuildDocumentGroup(row)">{{ scGroupBuildLabel(row.group) }}</button>
                                 <small v-if="row.group && row.group.stale" class="sc-pair-group-note">Порядок или состав изменён. Нажмите «Пересобрать» перед анализом.</small>
-                                <small v-if="row.group && row.left && row.right && !row.comparisonRun" class="sc-pair-group-note">Для этого состава группы нужен новый анализ. Прежние результаты сохранены.</small>
                                 <small v-if="scPairRowError(row)" class="sc-pair-row-error" :title="scPairRowError(row)">
                                     {{ scPairRowError(row) }}
                                 </small>
@@ -8227,7 +8214,7 @@
             <div class="sc-dup-window">
                 <header class="sc-dup-head">
                     <div>
-                        <h3 id="sc-dup-title">Одинаковые листы в сборке</h3>
+                        <h3 id="sc-dup-title">Одинаковые листы {{ scDuplicates.side === 'left' ? 'слева' : 'справа' }}</h3>
                         <p v-if="scDuplicates.data && scDuplicates.data.pairs.length" class="sc-dup-sub">
                             Пара {{ scDuplicates.index + 1 }} из {{ scDuplicatesCounts.total }}
                             · удалить {{ scDuplicatesCounts.remove }} · не дубли {{ scDuplicatesCounts.keep }}
@@ -8289,8 +8276,7 @@
                         <button v-if="scDuplicates.editable" type="button" class="btn btn-primary sc-dup-submit"
                                 :disabled="scDuplicates.saving" @click="scSubmitDuplicates()">
                             {{ scDuplicates.saving ? 'Сохраняем…'
-                                : (scDuplicates.data.status === 'READY' ? 'Сохранить и пересобрать'
-                                    : 'Удалить ' + scDuplicatesCounts.remove + ' и собрать') }}
+                                : (scDuplicatesCounts.remove ? 'Удалить дубли (' + scDuplicatesCounts.remove + ') и собрать' : 'Сохранить все листы и собрать') }}
                         </button>
                     </footer>
                 </template>

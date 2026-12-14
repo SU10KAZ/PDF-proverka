@@ -24,9 +24,6 @@
 .pc-v1 .sc-shell { gap: 10px; }
 .pc-v1 .sc-pair-workbench { padding: 10px; }
 .pc-v1 .sc-pair-board__row { min-height: 40px; padding-top: 3px; padding-bottom: 3px; }
-/* Колонка действий строки — переносимый ряд: статус, группа «Копировать сравнение ·
-   + Слева · + Справа», затем «Открыть» и «⋯». Не помещается в строку — группа или
-   пара «Открыть ⋯» уходит вниз целиком, а не наезжает на статус. */
 .pc-v1 .sc-pair-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; padding: 2px 6px; }
 .pc-v1 .sc-pair-row-actions__buttons { display: contents; }
 .pc-v1 .sc-pair-row-actions__main { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
@@ -36,18 +33,7 @@
 .pc-v1 .sc-pair-slot { min-height: 26px; margin: 0; padding: 0; align-self: center; }
 .pc-v1 .sc-pair-fan__item { padding: 1px 0; }
 .pc-v1 .sc-pair-fan-links { min-height: 26px; }
-.sc-pair-plus--inline { display: inline-flex; align-self: center; flex: 0 0 auto; }
-.sc-pair-plus--inline button { width: auto; min-height: 26px; justify-content: center; padding: 2px 6px; }
-.sc-pair-plus--inline button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; border-radius: var(--radius); }
 .sc-pair-row-actions__buttons { align-items: center; }
-/* «Копировать сравнение», «+ Слева», «+ Справа» — одной строкой, чтобы строка доски была ниже. */
-.sc-pair-row-actions__secondary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; }
-.sc-pair-row-actions__secondary .sc-pair-plus { border: 0; }
-.sc-pair-plus-pair { display: flex; flex-wrap: nowrap; gap: 4px; }
-.sc-pair-row-actions__secondary .btn,
-.sc-pair-row-actions__secondary .sc-pair-plus button { height: 28px; min-height: 28px; box-sizing: border-box; white-space: nowrap; }
-.sc-pair-row-actions__secondary .sc-pair-plus button { border: 1px dashed var(--border2); border-radius: var(--radius); }
-.sc-pair-row-actions__secondary .sc-pair-plus.is-drag-over button { border-color: var(--accent, #0f9f8f); }
 .pc-v1 .sc-pair-board__arrow { color: var(--teal); font-size: 14px; }
 .pc-v1 .sc-pair-document.is-confirmed { background: var(--blue-light); border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 /* Колонка действий не уже 330 px: статус, «Открыть», «⋯» — одна строка, группа из трёх кнопок — вторая. */
@@ -129,9 +115,15 @@
 .pc-advanced { margin: 5px 0; }
 .pc-sheet-filter { display: flex; gap: 4px; }
 .pc-pair-menu { position: relative; }
-.pc-pair-menu > summary { list-style: none; padding: 2px 8px; font-size: 20px; line-height: 24px; }
+.pc-pair-menu__alert {
+    position: absolute; top: -3px; right: -3px; display: grid; place-items: center;
+    width: 16px; height: 16px; border-radius: 50%; background: #b45309; color: white;
+    font: 800 12px/1 sans-serif;
+}
+.pc-pair-menu > summary { position: relative; cursor: pointer; list-style: none; padding: 2px 8px; font-size: 20px; line-height: 24px; }
 /* Выпадающий список меню «⋯»: пункты столбиком, а не друг на друге. */
-.pc-pair-menu > .pc-pair-menu__list { position: absolute; right: 0; top: 30px; z-index: 10; display: flex; flex-direction: column;
+.pc-pair-menu__list .is-drag-over { outline: 2px solid var(--teal); }
+.pc-pair-menu > .pc-pair-menu__list { max-height: 65vh; overflow-y: auto; position: absolute; right: 0; top: 30px; z-index: 10; display: flex; flex-direction: column;
     align-items: stretch; gap: 2px; padding: 4px; background: var(--card-bg); border: 1px solid var(--border2);
     border-radius: var(--radius); box-shadow: 0 4px 12px #0003; }
 .pc-pair-menu__list > .btn { justify-content: flex-start; white-space: nowrap; }

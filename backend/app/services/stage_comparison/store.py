@@ -11,6 +11,7 @@ import threading
 import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -159,6 +160,25 @@ def _comparison_runs(meta: dict) -> list[dict]:
     return [value[1] for value in found.values()]
 
 
+@lru_cache(maxsize=4096)
+def _board_page_count(path: str, mtime_ns: int, size: int) -> int:
+    # Metadata only. Cache by file revision, including for sessions saved before page counts.
+    return _page_count(path)
+
+
+def _board_document(document: dict) -> dict:
+    path = document.get("pdf_path")
+    if not path or document.get("page_count") is not None:
+        return document
+    try:
+        stat = os.stat(path)
+        count = _board_page_count(path, stat.st_mtime_ns, stat.st_size)
+    except (OSError, RuntimeError, ValueError):
+        # An unavailable PDF must not prevent opening the other projects.
+        count = None
+    return {**document, "page_count": count}
+
+
 def _session_payload(meta: dict) -> dict:
     session_id = str(meta["id"])
     pairs = [
@@ -175,7 +195,10 @@ def _session_payload(meta: dict) -> dict:
         "stage_b_path": meta.get("stage_b_path"),
         # Версия сравнения следует из пути стадии (реестр не читается).
         "comparison_version": comparison_versions.version_from_stage_path(meta.get("stage_a_path")),
-        "documents": meta.get("documents") or {"stage_1": [], "stage_2": []},
+        "documents": {
+            stage: [_board_document(doc) for doc in (meta.get("documents") or {}).get(stage) or []]
+            for stage in ("stage_1", "stage_2")
+        },
         "document_pairing": board_state.project(meta),
         "warnings": meta.get("warnings") or [],
         "pairs": pairs,

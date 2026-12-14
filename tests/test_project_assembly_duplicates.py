@@ -457,7 +457,11 @@ def test_duplicates_api(group_env):
 
     bad = client.post(base, json={"side": "right", "keep_pair_ids": ["dup_unknown"]})
     assert bad.status_code == 400 and bad.json()["detail"]["code"] == "UNKNOWN_DUPLICATE_PAIR"
-    ok = client.post(base, json={"side": "right", "keep_pair_ids": []})
+    quick = {"side": "right", "review_version": listed.json()["version_id"], "apply_proposed": True}
+    assert client.post(base, json={**quick, "review_version": "outdated"}).status_code == 409
+    ok = client.post(base, json=quick)
+    assert ok.json()["group"]["right"]["page_count"] == 2
+    assert client.post(base, json=quick).status_code == 409
     assert ok.status_code == 200 and ok.json()["group"]["right"]["status"] == "READY"
     repeat = client.post(base, json={"side": "right", "keep_pair_ids": []})
     assert repeat.status_code == 200  # собранная версия: решения обновлены, сторона пересобрана

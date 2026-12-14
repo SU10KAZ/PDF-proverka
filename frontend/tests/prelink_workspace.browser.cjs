@@ -231,7 +231,7 @@ async function draftMode() {
         const pairRow = page.locator('.sc-pair-board__row', {hasText: 'АА_БЭ-03-ДС3-ИОС-2.1.pdf'});
         const menu = pairRow.locator('.pc-pair-menu summary');
         if (await menu.count()) await menu.click();
-        await pairRow.getByRole('button', {name: /^(Перезапустить анализ пары|Запустить сравнение)$/}).first().click();
+        await pairRow.getByRole('button', {name: /^(Перезапустить|Запустить)$/}).first().click();
         const line = page.locator('[data-sbm-prelink="launch-line"]');
         await line.waitFor();
         assert.equal(norm(await line.innerText()), 'ⓘ Предварительные связи: 3. ИИ их не видит — после анализа мы сравним их с результатом.');

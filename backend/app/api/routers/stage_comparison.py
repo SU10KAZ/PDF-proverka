@@ -83,6 +83,8 @@ class DocumentGroupDuplicatesRequest(BaseModel):
 
     side: Literal["left", "right"] = "right"
     keep_pair_ids: list[str] = Field(default_factory=list, max_length=5000)
+    review_version: str | None = Field(default=None, min_length=1, max_length=128)
+    apply_proposed: bool = False
 
 
 class ComparisonVersionSource(BaseModel):
@@ -544,6 +546,7 @@ async def submit_document_group_duplicates(
     author = _duplicate_review_author(request)
     return await _run_document_groups(
         document_groups.submit_duplicate_review, scope, group_id, body.keep_pair_ids, body.side, author=author,
+        review_version=body.review_version, apply_proposed=body.apply_proposed,
     )
 
 

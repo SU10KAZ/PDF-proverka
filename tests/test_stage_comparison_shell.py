@@ -162,6 +162,8 @@ def test_pdf_list_pair_and_raster_page(tmp_path, monkeypatch):
     assert [item["filename"] for item in session["documents"]["stage_1"]] == ["project.pdf"]
     assert [item["filename"] for item in session["documents"]["stage_2"]] == ["working.pdf"]
     assert session["documents"]["stage_1"][0]["html_path"] == str(stage_1 / "project_results.html")
+    assert session["documents"]["stage_1"][0]["page_count"] == 1
+    assert session["documents"]["stage_2"][0]["page_count"] == 1
 
     pair_response = client.post(
         f"/api/stage-comparison/sessions/{session['id']}/pairs",
@@ -659,3 +661,14 @@ def test_page_tiles_render_concurrently_from_one_display_list(tmp_path, monkeypa
         ]
         assert len(matching) == 1
         assert matching[0]["users"] == 0
+
+
+def test_board_page_count_tracks_pdf_changes_and_missing_files(tmp_path):
+    path = tmp_path / "sheets.pdf"
+    doc = {"pdf_path": str(path)}
+    assert store._board_document(doc)["page_count"] is None
+    path.write_bytes(_pdf_pages_bytes("1", "2"))
+    assert store._board_document(doc)["page_count"] == 2
+    path.write_bytes(_pdf_pages_bytes("1"))
+    assert store._board_document(doc)["page_count"] == 1
+    assert "page_count" not in doc

@@ -77,6 +77,21 @@ describe('группы документов на доске пар (1 → N, N �
     expect(css).toContain('.sc-pair-fan { display: grid; grid-auto-rows: 1fr;');
   });
 
+  it('собирает действия в меню и отличает созданную пару от запуска анализа', () => {
+    const menu = html.split('class="pc-pair-menu"')[1].split('</details>')[0];
+    for (const action of ['Копировать сравнение', '+ Слева', '+ Справа', 'scPairLaunchLabel(row)']) {
+      expect(menu).toContain(action);
+    }
+    const label = new Function('SC_BATCH', 'scBatch', 'scRowCatalogEntry',
+      functionSource('scPairLaunchLabel') + '; return scPairLaunchLabel;')(
+      {itemFor: (_, row) => row.item}, {}, row => row.catalog);
+    expect(label({pair: {id: 'p'}})).toBe('Запустить');
+    expect(label({item: {status: 'QUEUED'}})).toBe('Запустить');
+    expect(label({comparisonRun: {state: {run_id: 'r', status: 'FAILED'}}})).toBe('Перезапустить');
+    expect(label({catalog: {}})).toBe('Перезапустить');
+    expect(label({item: {run_id: 'r'}})).toBe('Перезапустить');
+  });
+
   it('даёт у строки кнопки «+ Слева» и «+ Справа» для загрузки нескольких проектов', () => {
     expect(html).toContain('@click="scOpenRowUpload(row)"');
     expect(html).toContain('@drop.prevent.stop="scDropOnRowPlus(row)"');

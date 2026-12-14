@@ -40,53 +40,26 @@
         ].filter(Boolean).join(' · ');
     }
 
-    // Плашка дублей стороны группы рядом со статусом строки (null — не показывать;
-    // у сборки без поиска дублей — до флага или без него — поля duplicates нет).
-    // Статус строки уже говорит «Ищем одинаковые листы» / «Проверьте одинаковые
-    // листы», поэтому плашка добавляет только число: прогресс или пары.
-    function sideBadge(view) {
-        const dup = view && view.duplicates;
-        if (!view || !dup) return null;
-        if (view.status === 'SCANNING') {
-            const total = Number(dup.total_pages) || 0;
-            const done = Math.min(Number(dup.done_pages) || 0, total);
-            return total ? {tone: 'running', label: `${done} из ${total} стр.`} : null;
-        }
-        if (view.status === 'REVIEW') {
-            return {tone: 'review', label: pairsText(dup.pairs), review: true};
-        }
-        if (view.status === 'READY' && Number(dup.pairs) > 0) {
-            const kept = Number(dup.kept_pairs) || 0;
-            return {
-                tone: 'done',
-                label: 'Удалено дублей: ' + (Number(dup.removed_pages) || 0) + (kept ? `, возвращено: ${kept}` : ''),
-                review: true,
-            };
-        }
-        // Поиск прошёл и копий не нашёл — иначе «искали и не нашли» не отличить от «не искали».
-        if (view.status === 'READY' && Number(dup.pairs) === 0) {
-            const checked = (Number(view.page_count) || 0) + (Number(dup.removed_pages) || 0);
-            return {tone: 'done', label: 'Дублей не найдено' + (checked ? ` · проверено ${checked} стр.` : '')};
-        }
-        return null;
+    function reviewSides(group) {
+        return ['left', 'right'].filter(side => {
+            const view = group?.[side];
+            return view?.status === 'REVIEW' && !view.stale;
+        });
     }
 
-    // Плашка строки группы из плашек обеих сторон. Важнее та сторона, что ждёт
-    // инженера: при «Дублей не найдено» слева и 67 парах справа плашка и «Проверить
-    // дубли» открывали пустую левую сторону (23.11.2026). При двух плашках
-    // сторона названа.
-    function groupBadge(group) {
-        const rank = badge => (badge.tone === 'review' ? 0 : badge.tone === 'running' ? 1 : badge.review ? 2 : 3);
-        const found = ['left', 'right']
-            .map(side => {
-                const badge = sideBadge(group && group[side]);
-                return badge && {...badge, side};
-            })
-            .filter(Boolean)
-            .sort((a, b) => rank(a) - rank(b));
-        if (!found.length) return null;
-        const best = found[0];
-        return found.length > 1 ? {...best, label: best.label + (best.side === 'left' ? ' слева' : ' справа')} : best;
+    function sheetCount(row, side) {
+        const view = row.group?.[side];
+        const valid = n => Number.isInteger(n) && n > 0;
+        const count = row[side]?.page_count;
+        if (!view?.assembled) return valid(count) ? count : '—';
+        // Ready assemblies already exclude removed pages. Never subtract copies twice.
+        if (view.status === 'READY' && !view.stale) {
+            return valid(view.page_count) ? view.page_count : valid(count) ? count : '—';
+        }
+        const members = side === 'left' ? row.leftMembers : row.members;
+        const pages = (members || []).map(member => member.document?.page_count);
+        if (!pages.length || !pages.every(valid)) return '—';
+        return pages.reduce((sum, n) => sum + n, 0) + ' до сборки';
     }
 
     // Пары, которые инженер уже вернул раньше (решение запомнено) — отмечены сразу.
@@ -133,5 +106,5 @@
         return null;
     }
 
-    return {pairsText, pagesText, sideLabel, sideBadge, groupBadge, initialKeep, counts, clampIndex, zoneStyle, pageUrl, keyAction};
+    return {pairsText, pagesText, sideLabel, reviewSides, sheetCount, initialKeep, counts, clampIndex, zoneStyle, pageUrl, keyAction};
 }));

@@ -158,7 +158,9 @@
   .pc-v1 .sc-pair-board .sc-pair-document__name { white-space: normal; overflow-wrap: anywhere; }
   .pc-v1 .sc-pair-board .sc-pair-row-actions { padding: 0; justify-content: flex-start; }
   .pc-v1 .sc-pair-board .sc-pair-document { min-height: 36px; font-size: 13px; }
-  .pc-v1 .sc-pair-row-actions__secondary :is(.btn, button) { height: auto; white-space: normal; min-height: 38px; }
+  .pc-v1 .sc-pair-row-actions__main { margin-left: auto; }
+  .pc-v1 .pc-pair-menu > .pc-pair-menu__list { width: min(245px, 74vw); }
+  .pc-v1 .pc-pair-menu__list > .btn { height: auto; white-space: normal; min-height: 38px; }
   .sc-pair-board__number { justify-content: flex-start; }
   .pc-v1 .pc-comparison-pipeline { padding: 8px; }
   .pc-v1 .pc-comparison-pipeline__rail .pipeline-stage { padding: 5px; min-height: 0; }

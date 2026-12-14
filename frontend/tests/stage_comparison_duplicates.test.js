@@ -35,30 +35,25 @@ describe('модуль окна дублей', () => {
         expect(D.sideLabel(pair('a').copy)).toBe('ЭМ-02 · стр. 55');
     });
 
-    it('плашка строки: поиск, ожидание проверки, итог сборки', () => {
-        expect(D.sideBadge({status: 'SCANNING', duplicates: {done_pages: 30, total_pages: 900}}))
-            .toEqual({tone: 'running', label: '30 из 900 стр.'});
-        expect(D.sideBadge({status: 'REVIEW', duplicates: {pairs: 342, undecided: 342}}))
-            .toMatchObject({tone: 'review', label: '342 пары', review: true});
-        expect(D.sideBadge({status: 'READY', duplicates: {pairs: 5, removed_pages: 4, kept_pairs: 1}}).label)
-            .toBe('Удалено дублей: 4, возвращено: 1');
-        // Искали и не нашли — это видно (раньше плашки не было и «не искали» не отличалось).
-        expect(D.sideBadge({status: 'READY', page_count: 131, duplicates: {pairs: 0, removed_pages: 0, kept_pairs: 0}}))
-            .toEqual({tone: 'done', label: 'Дублей не найдено · проверено 131 стр.'});
-        expect(D.sideBadge({status: 'READY', duplicates: {pairs: 0, removed_pages: 0, kept_pairs: 0}}).label)
-            .toBe('Дублей не найдено');
-        expect(D.sideBadge({status: 'READY'})).toBeNull();
+    it('предлагает действия только для сторон, ожидающих решения', () => {
+        const pending = {status: 'REVIEW', duplicates: {pairs: 2}};
+        const done = {status: 'READY', duplicates: {pairs: 2, removed_pages: 2}};
+        expect(D.reviewSides({left: pending, right: pending})).toEqual(['left', 'right']);
+        expect(D.reviewSides({left: done, right: pending})).toEqual(['right']);
+        expect(D.reviewSides({left: done, right: {...pending, stale: true}})).toEqual([]);
+        expect(D.reviewSides(null)).toEqual([]);
     });
 
-    it('плашка группы: сторона, ждущая проверки, важнее «Дублей не найдено»', () => {
-        const group = {
-            left: {status: 'READY', page_count: 115, duplicates: {pairs: 0, removed_pages: 0, kept_pairs: 0}},
-            right: {status: 'REVIEW', duplicates: {pairs: 67, undecided: 67}},
-        };
-        expect(D.groupBadge(group)).toMatchObject({side: 'right', review: true, label: '67 пар справа'});
-        expect(D.groupBadge({left: group.left, right: {status: 'SINGLE'}}))
-            .toEqual({tone: 'done', label: 'Дублей не найдено · проверено 115 стр.', side: 'left'});
-        expect(D.groupBadge({left: {status: 'SINGLE'}, right: {status: 'SINGLE'}})).toBeNull();
+    it('показывает листы отдельных документов и итоговый объём сборки без повторного вычитания', () => {
+        const row = {left: {page_count: 26}, right: null, group: {right: {assembled: true, status: 'REVIEW'}},
+            members: [40, 35].map(page_count => ({document: {page_count}}))};
+        expect(D.sheetCount(row, 'left')).toBe(26);
+        expect(D.sheetCount(row, 'right')).toBe('75 до сборки');
+        row.members[0].document = null;
+        expect(D.sheetCount(row, 'right')).toBe('—');
+        Object.assign(row.group.right, {status: 'READY', page_count: 73, duplicates: {removed_pages: 2}});
+        expect(D.sheetCount(row, 'right')).toBe(73);
+        expect(D.sheetCount({}, 'left')).toBe('—');
     });
 
     it('считает удаляемые и возвращённые копии, помнит прежние возвраты', () => {
@@ -86,15 +81,20 @@ describe('проводка в портале', () => {
     it('модуль подключён до app.js, окно и кнопка есть в разметке', () => {
         expect(html.indexOf('stage-comparison-duplicates.js')).toBeGreaterThan(0);
         expect(html.indexOf('stage-comparison-duplicates.js')).toBeLessThan(html.indexOf('/static/js/app.js'));
-        expect(html).toContain('scOpenDuplicates(row)">Проверить дубли</button>');
+        const menu = html.split('class="pc-pair-menu"')[1].split('</details>')[0];
+        expect(menu).toContain('scOpenDuplicates(row, side)');
+        expect(menu).toContain('scRemoveDuplicates(row, side)');
+        expect(menu).toContain('pc-pair-menu__alert');
+        expect(html).not.toMatch(/sc-dup-badge|Для этого состава группы нужен новый анализ/);
+        expect(app).not.toContain('Пара сохранена');
         expect(html).toContain('@click="scSubmitDuplicates()"');
         expect(html).toContain('class="sc-dup-zone"');
     });
 
     it('поиск дублей — фаза сборки, ожидание проверки — не ошибка и не «Пересобрать»', () => {
         const status = new Function(`${CONSTANTS}\n${functionSource('scGroupSideStatus')}; return scGroupSideStatus;`)();
-        expect(status({assembled: true, status: 'SCANNING'})).toMatchObject({tone: 'running', label: 'Ищем одинаковые листы'});
-        expect(status({assembled: true, status: 'REVIEW'})).toMatchObject({tone: 'incomplete', label: 'Проверьте одинаковые листы'});
+        expect(status({assembled: true, status: 'SCANNING'})).toMatchObject({tone: 'running', label: 'Подготовка сборки'});
+        expect(status({assembled: true, status: 'REVIEW'})).toMatchObject({tone: 'review'});
         const needsRebuild = new Function(`${CONSTANTS}\n${functionSource('scGroupNeedsRebuild')}; return scGroupNeedsRebuild;`)();
         expect(needsRebuild({right: {assembled: true, status: 'REVIEW', stale: false}})).toBe(false);
         expect(needsRebuild({right: {assembled: true, status: 'SCANNING', stale: false}})).toBe(false);
