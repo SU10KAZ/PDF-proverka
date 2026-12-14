@@ -286,3 +286,6 @@ experiments/projectchange_large_pair_256/
 node_modules
 /projects_v2
 /experiments/projectchange_v3_models_20261127/
+
+# Локальные выгрузки
+/exports/
