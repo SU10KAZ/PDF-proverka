@@ -52,6 +52,7 @@ CODEX_TRANSPORT_VERSION = "projectchange_v3_codex_transport/1"
 #     re-encodes (``image_transport_lossy``) and never claim image byte identity
 #     after that provider preprocessing.  The model-visible text is unchanged.
 CLAUDE_TRANSPORT_VERSION = "projectchange_v3_claude_cli_transport/2"
+ANTIGRAVITY_TRANSPORT_VERSION = "projectchange_v3_antigravity_transport/2"
 # The transport of the provider production runs on (provenance of every result).
 PROVIDER_TRANSPORT_VERSION = CODEX_TRANSPORT_VERSION if PROVIDER_SELECTION == "codex" else CLAUDE_TRANSPORT_VERSION
 
@@ -59,7 +60,10 @@ PROVIDER_TRANSPORT_VERSION = CODEX_TRANSPORT_VERSION if PROVIDER_SELECTION == "c
 def provider_transport_version() -> str:
     """Transport of the model profile of the current run (3.9.0: chosen per run)."""
     from .contracts import active_profile
-    return CODEX_TRANSPORT_VERSION if active_profile().selection == "codex" else CLAUDE_TRANSPORT_VERSION
+    profile = active_profile()
+    if profile.provider == "antigravity_cli_subscription":
+        return ANTIGRAVITY_TRANSPORT_VERSION
+    return CODEX_TRANSPORT_VERSION if profile.selection == "codex" else CLAUDE_TRANSPORT_VERSION
 CODEX_TURN_MAX_CHARS = 1_048_576
 CHUNK_CHARS = 800_000  # research value; every chunk also fits a turn on its own
 STANDARD_TRANSPORT = "codex_exec_stdin"
@@ -96,6 +100,15 @@ CLAUDE_CONTEXT_WINDOW_TOKENS = 1_000_000
 # StructuredOutput tool schema and the looser fit of Miner inputs.
 CLAUDE_CONTEXT_BUDGET_VERSION = "projectchange_v3_claude_context_budget/2"
 CLAUDE_INPUT_BUDGET_TOKENS = 950_000
+
+ANTIGRAVITY_TRANSPORT = "antigravity_cli_file_read_stream_json"
+# Antigravity (agy -p) stages text in data_NNN.txt and images in img_NNN.png files read via read_file
+# instead of base64 inside one HTTP JSON message, so Claude's 24 MiB base64, 32 MiB request-byte and
+# 2000 px CLI-downscale rules do not apply. Image count and context token budget still bound each call.
+ANTIGRAVITY_MEDIA_COUNT_MAX = 100
+ANTIGRAVITY_CONTEXT_WINDOW_TOKENS = 1_000_000
+ANTIGRAVITY_INPUT_BUDGET_TOKENS = 950_000
+ANTIGRAVITY_CONTEXT_BUDGET_VERSION = "projectchange_v3_antigravity_context_budget/1"
 
 
 class TransportIntegrityError(RuntimeError):
@@ -208,13 +221,13 @@ class PlanningImageCache:
 
 
 def measure_request(payload: str, image_paths: Sequence[str], schema: dict[str, Any] | None = None, *,
-                    selection: str, stage: str = "Mapper",
+                    selection: str, provider: str | None = None, stage: str = "Mapper",
                     read_image: Callable = image_info) -> dict[str, Any]:
     """One local estimator for planning, admission and reporting. Never calls a provider.
 
     Paths must already be deduplicated by the shared payload builder. Token
     counts are estimates, not usage. Request bytes include a conservative
-    JSON/wire framing reserve; the schema is included for BOTH providers.
+    JSON/wire framing reserve; the schema is included for ALL providers.
     """
     if selection not in {"codex", "claude"} or stage not in {"Mapper", "Miner"}:
         raise ValueError("unknown provider/stage for source measurement")
@@ -240,6 +253,16 @@ def measure_request(payload: str, image_paths: Sequence[str], schema: dict[str, 
         if text_tokens + image_tokens > budget:
             errors.append(f"вход {stage} превышает бюджет контекста Codex: оценка {text_tokens + image_tokens} "
                           f"токенов (текст и схема {text_tokens}, изображения {image_tokens}), бюджет {budget}")
+    elif provider == "antigravity_cli_subscription":
+        image_tokens = sum((row["px"][0] * row["px"][1] + 749) // 750 + 256 for row in rows)
+        budget, version = ANTIGRAVITY_INPUT_BUDGET_TOKENS, ANTIGRAVITY_CONTEXT_BUDGET_VERSION
+        image_estimator = "w_times_h_div_750_plus_256"
+        if len(rows) > ANTIGRAVITY_MEDIA_COUNT_MAX:
+            errors.append(f"{len(rows)} images in one call: above Antigravity limit {ANTIGRAVITY_MEDIA_COUNT_MAX}")
+        if text_tokens + image_tokens > budget:
+            errors.append(f"input estimate {text_tokens + image_tokens} tokens (text {text_tokens}, "
+                          f"images {image_tokens}) exceeds the Antigravity input budget {budget} "
+                          f"of the {ANTIGRAVITY_CONTEXT_WINDOW_TOKENS}-token context window")
     else:
         image_tokens = sum((row["px"][0] * row["px"][1] + 749) // 750 + 256 for row in rows)
         budget, version = CLAUDE_INPUT_BUDGET_TOKENS, CLAUDE_CONTEXT_BUDGET_VERSION
@@ -383,3 +406,50 @@ def plan_claude(payload: str, image_paths: Sequence[str] = (),
     return ClaudeTransportPlan(sha256_text(payload), len(payload), measured["payload_bytes"],
                                tuple(measured["image_rows"]), measured["schema_bytes"],
                                measured["estimated_request_bytes"])
+
+
+@dataclass(frozen=True)
+class AntigravityTransportPlan(ClaudeTransportPlan):
+    """Lossless file-backed transport plan for Antigravity CLI (``agy -p``)."""
+
+    transport = ANTIGRAVITY_TRANSPORT
+    oversize = False
+
+    def receipt(self, image_paths: Sequence[str] = ()) -> dict[str, Any]:
+        base = super().receipt(image_paths)
+        return {
+            **base,
+            "provider_transport_version": ANTIGRAVITY_TRANSPORT_VERSION,
+            "oversize_strategy": "file_backed_data_and_images_read_file",
+            "media_envelope": {
+                "count_max": ANTIGRAVITY_MEDIA_COUNT_MAX,
+                "base64_bytes_max": None,
+                "image_max_px": None,
+                "request_bytes_max": None,
+            },
+            "context_budget": {
+                **base["context_budget"],
+                "version": ANTIGRAVITY_CONTEXT_BUDGET_VERSION,
+                "input_budget_tokens": ANTIGRAVITY_INPUT_BUDGET_TOKENS,
+                "context_window_tokens": ANTIGRAVITY_CONTEXT_WINDOW_TOKENS,
+            },
+            "images_reencoded_by_provider_cli": 0,
+            "images_reencoded_by_provider_cli_sha256": [],
+            "image_transport_lossy": False,
+            "image_byte_identity_after_provider": "exact_local_file",
+            "text_byte_identity_after_provider": "exact",
+            "evidence_dropped": 0,
+            "evidence_truncated": 0,
+        }
+
+
+def plan_antigravity(payload: str, image_paths: Sequence[str] = (),
+                     schema: dict[str, Any] | None = None) -> AntigravityTransportPlan:
+    """Fail closed against Antigravity limits (no Claude 24 MiB HTTP media envelope)."""
+    measured = measure_request(payload, image_paths, schema, selection="claude",
+                               provider="antigravity_cli_subscription")
+    if not measured["fits"]:
+        raise TransportIntegrityError("; ".join(measured["errors"]))
+    return AntigravityTransportPlan(sha256_text(payload), len(payload), measured["payload_bytes"],
+                                    tuple(measured["image_rows"]), measured["schema_bytes"],
+                                    measured["estimated_request_bytes"])

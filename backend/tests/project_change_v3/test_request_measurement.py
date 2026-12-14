@@ -44,3 +44,16 @@ def test_planning_cache_invalidates_modified_image(tmp_path):
     assert cache(str(path)) is old
     path.write_bytes(png(101, 100, filler=b"changed bitmap bytes"))
     assert cache(str(path))["sha256"] != old["sha256"]
+
+
+def test_antigravity_measurement_skips_claude_24_mib_envelope(tmp_path):
+    import os
+    big = tmp_path / "big.png"
+    big.write_bytes(png(2200, 1200, filler=os.urandom(20_000_000)))
+    claude_m = tr.measure_request("Ж" * 200, [str(big)], {"type": "object"}, selection="claude")
+    agy_m = tr.measure_request("Ж" * 200, [str(big)], {"type": "object"},
+                               selection="claude", provider="antigravity_cli_subscription")
+    assert not claude_m["fits"]
+    assert any("25165824" in err for err in claude_m["errors"])
+    assert agy_m["fits"]
+    assert agy_m["version"] == tr.ANTIGRAVITY_CONTEXT_BUDGET_VERSION

@@ -342,7 +342,7 @@ class HybridSearch:
     def measure(self, prompt: str, data: Any, schema: dict[str, Any], images: list[dict[str, Any]]) -> dict[str, Any]:
         payload, paths, _ = build_codex_payload(prompt, data, images, image_digest=lambda p: self.images(p)["sha256"])
         return transport.measure_request(payload, paths, schema, selection=self.profile.selection,
-                                         stage="Miner", read_image=self.images)
+                                         provider=self.profile.provider, stage="Miner", read_image=self.images)
 
     # ---- one request ---------------------------------------------------------
     def ask_item(self, stage: str, name: str, prompt: str, schema: dict[str, Any], data: Any,

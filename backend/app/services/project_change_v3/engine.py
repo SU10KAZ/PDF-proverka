@@ -110,7 +110,8 @@ from .source_prep import (
     prepare_comparison_sources,
 )
 from .supplemental import build_supplemental_batches, validate_supplemental_answer
-from .transport import TransportIntegrityError, plan_claude, plan_codex_mapper, plan_codex_miner, sha256_text
+from .transport import (TransportIntegrityError, plan_antigravity, plan_claude, plan_codex_mapper,
+                        plan_codex_miner, sha256_text)
 from .validate import (EvidenceTraceabilityError, MapperEmptyAnswerError, MinerStructuralError, validate_map,
                        validate_miner)
 from .verification import (apply_verification_results, build_verification_batches, reconcile_legible_refs,
@@ -685,15 +686,21 @@ def _assembly_sources(paths: dict[str, Path] | None) -> list[dict[str, Any]]:
     return [row for row in data.get("sources") or [] if isinstance(row, dict)]
 
 
+def _plan_for_profile(profile, payload: str, image_paths: list[str], schema: dict[str, Any], *, stage: str) -> None:
+    if profile.provider == "antigravity_cli_subscription":
+        plan_antigravity(payload, image_paths, schema)
+    elif profile.selection == "codex":
+        (plan_codex_mapper if stage == "Mapper" else plan_codex_miner)(payload, image_paths, schema)
+    else:
+        plan_claude(payload, image_paths, schema)
+
+
 def mapper_portions_mod_envelope(pair_id: str, data: dict[str, Any]) -> None:
     """Check the selected provider's envelope for the complete Mapper call."""
     from .contracts import active_profile
 
     payload, image_paths, _labels = build_codex_payload(MAPPER_PROMPT, data, mapping_images(data["pages"]))
-    if active_profile().selection == "codex":
-        plan_codex_mapper(payload, image_paths, MAP_SCHEMA)
-    else:
-        plan_claude(payload, image_paths, MAP_SCHEMA)
+    _plan_for_profile(active_profile(), payload, image_paths, MAP_SCHEMA, stage="Mapper")
 
 
 def mapper_portions_mod_single_envelope_error(pair_id: str, structure: list[dict[str, Any]]) -> str:
@@ -711,10 +718,7 @@ def _miner_fits(pair_id: str, region: dict[str, Any], work_dir: Path, contract: 
     data, images = optimized_region_bundle(pair_id=pair_id, region=region, work_dir=work_dir)
     payload, image_paths, _labels = build_codex_payload(contract["prompt"], data, images)
     try:
-        if active_profile().selection == "codex":
-            plan_codex_miner(payload, image_paths, contract["schema"])
-        else:
-            plan_claude(payload, image_paths, contract["schema"])
+        _plan_for_profile(active_profile(), payload, image_paths, contract["schema"], stage="Miner")
     except TransportIntegrityError:
         return False
     return True
@@ -724,12 +728,13 @@ def _miner_measure(pair_id, region, work_dir, contract, *, read_image=None):
     from . import transport
     from .contracts import active_profile
 
+    profile = active_profile()
     reader = read_image or transport.image_info
     data, images = optimized_region_bundle(pair_id=pair_id, region=region, work_dir=work_dir)
     payload, paths, _ = build_codex_payload(contract["prompt"], data, images,
                                            image_digest=lambda path: reader(path)["sha256"])
-    return transport.measure_request(payload, paths, contract["schema"], selection=active_profile().selection,
-                                      stage="Miner", read_image=reader)
+    return transport.measure_request(payload, paths, contract["schema"], selection=profile.selection,
+                                     provider=profile.provider, stage="Miner", read_image=reader)
 
 
 def mapper_portions_mod_fits(pair_id: str, pages: list[dict[str, Any]]) -> bool:
@@ -1989,7 +1994,9 @@ def _run_admitted(
                 from .provider import build_codex_payload
                 from .transport import measure_request
                 payload, image_paths, _ = build_codex_payload(request['prompt'], request['data'], request['images'])
-                measurement = measure_request(payload, image_paths, request['schema'], selection=active_profile().selection)
+                profile = active_profile()
+                measurement = measure_request(payload, image_paths, request['schema'],
+                                              selection=profile.selection, provider=profile.provider)
                 if not measurement['fits']:
                     outcome = parallel_calls.CallOutcome(error=ProviderError(
                         'verification_envelope_exceeded', 'Полные источники проверки не помещаются: ' +
@@ -2044,20 +2051,41 @@ def _run_admitted(
         return row
 
     review_capacity_pause = None
+    SYSTEMATIC_TRANSPORT_ERROR_LIMIT = 3
 
     def run_review_batches(batches, start_item, workers, stage, label, completed):
         nonlocal review_capacity_pause
         if not batches:
             return
+        control = parallel_calls.CallControl()
+        seen_keys: set[int] = set()
+        consec_transport = 0
+        systematic_transport: dict[str, Any] | None = None
+
         def report():
-            progress(f"V3: {label}, обработано {len(completed)} из {len(batches)} пакетов "
+            nonlocal consec_transport, systematic_transport
+            for idx in sorted(completed):
+                if idx in seen_keys:
+                    continue
+                seen_keys.add(idx)
+                row = completed[idx]
+                if row.get("error_code") == "transport_integrity":
+                    consec_transport += 1
+                    if consec_transport >= SYSTEMATIC_TRANSPORT_ERROR_LIMIT and not control.stopped:
+                        control.stopped = True
+                        systematic_transport = {"count": consec_transport, "message": row.get("error_message") or ""}
+                elif row.get("status") == "ACCEPTED":
+                    consec_transport = 0
+            failed_count = sum(1 for row in completed.values() if row.get("status") != "ACCEPTED")
+            error_note = f", ошибок: {failed_count}" if failed_count else ""
+            progress(f"V3: {label}, обработано {len(completed)} из {len(batches)} пакетов{error_note} "
                      f"(до {min(workers, capacity.limit) if capacity else workers} одновременно)", stage,
                      processed=len(completed), total=len(batches), unit="batch")
         report()
         try:
             parallel_calls.run_items(
                 enumerate(batches, start=1), start_item=start_item, provider=provider,
-                workers=workers, control=parallel_calls.CallControl(), cancelled=cancelled,
+                workers=workers, control=control, cancelled=cancelled,
                 on_completed=report, thread_name=f"v3-{stage.lower()}",
             )
         except parallel_calls.CapacityPause as exc:
@@ -2069,6 +2097,10 @@ def _run_admitted(
             raise fail("v3_internal_error", f"V3 {stage}: внутренняя ошибка ({type(exc).__name__})", exc) from exc
         if cancelled():
             raise fail("v3_cancelled", CANCELLED_RU)
+        if systematic_transport is not None:
+            raise fail("v3_transport_integrity_stopped",
+                       f"V3: {label} остановлена после {systematic_transport['count']} подряд ошибок транспорта "
+                       f"({systematic_transport['message']})")
 
     # 3b. Bounded review of meaningful pages left unmatched by Mapper.  This
     # uses a separate prompt and never mutates the frozen semantic map or the
@@ -2098,8 +2130,10 @@ def _run_admitted(
             from . import transport as transport_mod
 
             payload, image_paths, _labels = build_codex_payload(UNMATCHED_PROMPT, data, images)
+            profile = active_profile()
             if transport_mod.measure_request(payload, image_paths, MINER_SCHEMA,
-                                             selection=active_profile().selection, stage="Miner")["fits"]:
+                                             selection=profile.selection, provider=profile.provider,
+                                             stage="Miner")["fits"]:
                 break
             records = [pages_by_key[(side, int(page))] for side in ("OLD", "NEW") for page in region[side.lower() + "_pages"]]
             if not source_legibility.lower_heaviest(review_levels, records, f"{batch['batch_id']}: не помещается в вызов"):
@@ -2434,14 +2468,19 @@ def _run_admitted(
     except Exception as exc:  # noqa: BLE001
         raise fail("quality_build_failed", "V3: реестр качества результата не построен", exc) from exc
 
-    def verification_fits(batch_data: dict[str, Any], batch_images: list[dict[str, Any]]) -> bool:
-        """The whole verification call against the transport budget of the run's model (3.30.0)."""
+    def measure_verification(batch_data: dict[str, Any], batch_images: list[dict[str, Any]]) -> dict[str, Any]:
+        """Measure one verification call against the active provider's transport budget."""
         from . import transport as transport_mod
         from .contracts import active_profile as _active_profile
 
+        profile = _active_profile()
         payload, image_paths, _labels = build_codex_payload(VERIFY_PROMPT, {"pair": pair_id, **batch_data}, batch_images)
         return transport_mod.measure_request(payload, image_paths, VERIFICATION_SCHEMA,
-                                             selection=_active_profile().selection, stage="Miner")["fits"]
+                                             selection=profile.selection, provider=profile.provider, stage="Miner")
+
+    def verification_fits(batch_data: dict[str, Any], batch_images: list[dict[str, Any]]) -> bool:
+        """The whole verification call against the transport budget of the run's model (3.30.0)."""
+        return measure_verification(batch_data, batch_images)["fits"]
 
     verification_batches: list[dict[str, Any]] = []
     verification_results: list[dict[str, Any]] = []
@@ -2463,6 +2502,22 @@ def _run_admitted(
             )
         except Exception as exc:  # noqa: BLE001
             raise fail("verification_planning_failed", f"V3: проверка параметров не спланирована: {exc}", exc) from exc
+        if not subjects_mode:
+            bad_verification = []
+            for batch in planned_verification:
+                measured = measure_verification(batch["data"], batch["images"])
+                if not measured["fits"]:
+                    bad_verification.append((batch["batch_id"], measured["image_count"],
+                                             measured["media_base64_bytes"], measured["estimated_input_tokens"],
+                                             measured["errors"]))
+            if bad_verification:
+                first_id, imgs_n, b64_n, toks_n, errs = bad_verification[0]
+                raise fail(
+                    "verification_planning_failed",
+                    f"V3: {len(bad_verification)} из {len(planned_verification)} пакетов проверки параметров "
+                    f"не помещаются в лимиты транспорта ({active_profile().label}); первый: {first_id} "
+                    f"(картинок {imgs_n}, base64 {b64_n} Б, оценка {toks_n} ток.: {'; '.join(errs)})",
+                )
         verification_by_index: dict[int, dict[str, Any]] = {}
         # 3.26.0: on the same model, a batch whose question is byte-identical to one
         # the donor had accepted takes the donor's answer, re-validated here.

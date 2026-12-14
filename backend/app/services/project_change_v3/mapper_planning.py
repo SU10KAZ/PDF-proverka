@@ -43,7 +43,8 @@ class MapperPlanner:
         payload, paths, _ = build_codex_payload(contracts.MAPPER_PROMPT, data, mapping_images(data["pages"]),
                                                image_digest=lambda path: reader(path)["sha256"])
         m = transport.measure_request(payload, paths, contracts.MAP_SCHEMA,
-                                      selection=self.profile.selection, read_image=reader)
+                                      selection=self.profile.selection, provider=self.profile.provider,
+                                      read_image=reader)
         m["request_key"] = pp.digest({"payload_sha256": transport.sha256_text(payload),
                                       "schema": contracts.MAP_SCHEMA,
                                       "images": [row["sha256"] for row in m["image_rows"]],

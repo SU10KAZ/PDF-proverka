@@ -165,7 +165,7 @@ class AntigravityProvider:
         compaction: dict[str, Any] = {}
         payload, image_paths, _labels = build_codex_payload(prompt, data, images, compaction_receipt=compaction)
         try:
-            plan = transport.plan_claude(payload, image_paths, schema)
+            plan = transport.plan_antigravity(payload, image_paths, schema)
         except transport.TransportIntegrityError as exc:
             raise ProviderError("transport_integrity", str(exc)) from exc
         parts = split_text(payload)

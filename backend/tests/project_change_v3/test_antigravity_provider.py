@@ -129,3 +129,34 @@ def test_long_request_text_travels_as_files_and_must_be_read_completely(agy, mon
                                    "tool_info": {"parameters": {"Path": str(folder / "data_001.txt"),
                                                                 "StartLine": 301}}}})
     assert ap.audit_steps(events, folder, [], {"data_001.txt": 600})["missing"] == []
+
+
+def test_antigravity_plan_allows_over_24_mib_and_2000px_while_claude_refuses(agy, monkeypatch):
+    from backend.app.services.project_change_v3 import contracts, transport
+    from backend.tests.project_change_v3.test_claude_opus_provider import png as raw_png
+
+    # 2100 px and >24 MiB base64 (>32 MiB request): Antigravity stages files locally, Claude refuses.
+    big = agy / "big_sheet.png"
+    big.write_bytes(raw_png(2100, 1200, filler=os.urandom(26_000_000)))
+    images = [{"path": str(big), "label": {"side": "NEW", "physical_page": 1}}]
+    provider = ap.AntigravityProvider(model="gemini-4-neon-xhigh")
+    assert call(provider, images) == {"value": "ok"}
+    assert provider.last_transport["provider_transport_version"] == transport.ANTIGRAVITY_TRANSPORT_VERSION
+    assert provider.last_transport["media_base64_bytes"] > transport.CLAUDE_MEDIA_BASE64_BYTES_MAX
+    assert provider.last_transport["estimated_request_bytes"] > transport.CLAUDE_REQUEST_BYTES_MAX
+    assert provider.last_transport["image_transport_lossy"] is False
+    assert provider.last_transport["image_byte_identity_after_provider"] == "exact_local_file"
+
+    with contracts.use_profile(contracts.MODEL_PROFILES["agy_neon"]):
+        assert transport.provider_transport_version() == transport.ANTIGRAVITY_TRANSPORT_VERSION
+    with pytest.raises(transport.TransportIntegrityError, match="base64 bytes"):
+        transport.plan_claude("П" * 100, [str(big)])
+
+    monkeypatch.setattr(transport, "ANTIGRAVITY_MEDIA_COUNT_MAX", 2)
+    with pytest.raises(transport.TransportIntegrityError, match="above Antigravity limit 2"):
+        transport.plan_antigravity("П" * 100, [str(big), str(big), str(big)])
+
+    monkeypatch.setattr(transport, "ANTIGRAVITY_MEDIA_COUNT_MAX", 100)
+    monkeypatch.setattr(transport, "ANTIGRAVITY_INPUT_BUDGET_TOKENS", 10)
+    with pytest.raises(transport.TransportIntegrityError, match="Antigravity input budget"):
+        transport.plan_antigravity("П" * 100, [str(big)])

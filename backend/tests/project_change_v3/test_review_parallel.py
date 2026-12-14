@@ -282,3 +282,48 @@ def test_invalid_review_settings_fail_before_any_inference(env, monkeypatch, key
     state = _run(env["session_id"])
     assert state["reason_code"] == "review_settings_invalid"
     assert fake.calls == []
+
+
+def test_verification_preflight_refuses_oversized_batch_before_any_call(env, monkeypatch):
+    from backend.app.services.project_change_v3 import transport
+
+    handlers = prepare(env, monkeypatch, "SOURCE_VERIFICATION", 4)
+    real_measure = transport.measure_request
+
+    def deny_verify_measure(payload, image_paths, schema=None, **kwargs):
+        result = real_measure(payload, image_paths, schema, **kwargs)
+        if schema is engine.VERIFICATION_SCHEMA:
+            return {**result, "fits": False, "errors": ["synthetic verification limit exceeded"]}
+        return result
+
+    monkeypatch.setattr(transport, "measure_request", deny_verify_measure)
+    fake = FakeProvider(handlers=handlers)
+    set_test_provider(fake)
+    state = engine.run_v3_pipeline(session_id=env["session_id"], pair_id=gf.PAIR_ID)
+    assert state["status"] == "FAILED"
+    assert state["reason_code"] == "verification_planning_failed"
+    assert "synthetic verification limit exceeded" in state["message"]
+    assert not any(c["stage"] == "SOURCE_VERIFICATION" for c in fake.calls)
+
+
+def test_systematic_transport_integrity_stops_review_early(env, monkeypatch):
+    from backend.app.services.project_change_v3.verification import build_verification_batches
+
+    handlers = prepare(env, monkeypatch, "SOURCE_VERIFICATION", 8)
+    monkeypatch.setenv(parallel_calls.VERIFICATION_CONCURRENCY_ENV, "1")
+    monkeypatch.setattr(engine, "build_verification_batches",
+                        lambda **kwargs: build_verification_batches(**{**kwargs, "max_items_per_batch": 1}))
+
+    def transport_boom(**_kw):
+        raise ProviderError("transport_integrity", "synthetic 24 MiB failure")
+
+    handlers["SOURCE_VERIFICATION"] = transport_boom
+    fake = FakeProvider(handlers=handlers)
+    set_test_provider(fake)
+    state = engine.run_v3_pipeline(session_id=env["session_id"], pair_id=gf.PAIR_ID)
+    verify_calls = [c for c in fake.calls if c["stage"] == "SOURCE_VERIFICATION"]
+    assert state["status"] == "FAILED"
+    assert state["reason_code"] == "v3_transport_integrity_stopped"
+    assert "ошибок транспорта" in state["message"]
+    assert "synthetic 24 MiB failure" in state["message"]
+    assert len(verify_calls) == 3
