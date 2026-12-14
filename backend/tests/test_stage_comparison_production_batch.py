@@ -513,3 +513,15 @@ def test_remove_before_claim_and_keep_other_lane(env, monkeypatch):
     _wait(B, sid)
     assert calls == ["b"]
     assert B.status(sid, "claude")["batch_id"] == "other"
+
+
+def test_old_runner_finishes_after_queue_deletion(env):
+    built, B = env
+    sid = built["session_id"]
+    path = B._path(sid, "codex")
+    path.write_text(json.dumps({"kind": B.KIND, "status": "STOPPED", "lane": "codex",
+                                "delete_after_current": True, "items": []}), encoding="utf-8")
+    assert B.status(sid, repair=False) is None
+    assert path.exists()
+    assert B.status(sid) is None
+    assert not path.exists()

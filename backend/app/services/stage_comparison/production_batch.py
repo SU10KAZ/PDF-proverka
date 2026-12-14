@@ -255,6 +255,11 @@ def status(session_id: str, lane: str | None = None, *, repair: bool = True) -> 
     _check_lane(lane)
     with _edit(session_id):
         batch = _read(session_id, lane)
+        # A runner started before deployment writes STOPPED instead of removing the queue.
+        if batch and batch.get("delete_after_current") and batch.get("status") in {"STOPPED", "DONE"}:
+            if repair:
+                _write(session_id, batch)
+            return None
         if repair and batch and batch.get("status") == ACTIVE and not _alive(session_id, lane):
             for item in batch.get("items") or []:
                 if item.get("status") not in FINAL_ITEM:
