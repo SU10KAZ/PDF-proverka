@@ -333,7 +333,7 @@ describe('narrow layouts never scroll the page sideways (UNIFIED_UX_DESIGN §13)
 
 describe('catalog result actions', () => {
     function load() {
-        const sandbox = {Vue: {ref: value => ({value}), computed: fn => ({get value() { return fn(); }}), onMounted: () => {}},
+        const sandbox = {Vue: {ref: value => ({value}), computed: fn => ({get value() { return fn(); }}), onMounted: () => {}, watch: () => {}},
             fetch: async () => ({ok: true, json: async () => ({})}), open: () => {},
             localStorage: {getItem: () => null, setItem: () => {}}};
         sandbox.globalThis = sandbox;
@@ -345,7 +345,7 @@ describe('catalog result actions', () => {
 
     it('keeps the normal open action alongside the catalog launch and selection events', () => {
         const definition = load();
-        expect(definition.emits).toEqual(['open', 'open-pair', 'start', 'select-pair', 'select-all']);
+        expect(definition.emits).toEqual(['open', 'open-pair', 'start', 'select-pair', 'select-all', 'mark-worked']);
         const emitted = [];
         const state = definition.setup({}, {emit: (...args) => emitted.push(args)});
         const entry = {catalog_entry_id: 'e1'};

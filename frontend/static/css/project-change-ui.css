@@ -203,14 +203,19 @@
 .pc-catalog__project b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-catalog__model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-catalog__status { color: var(--teal); font-weight: 600; }
-/* Кнопки не рвутся (у .btn свой nowrap), но «Отработано · ФИО» при нехватке места уходит строкой ниже. */
 .pc-catalog__table td.pc-catalog__actions { position: relative; padding-left: 29px; white-space: normal; }
-.pc-catalog__actions .btn + .btn { margin-left: 4px; }
-/* «Отработано · ФИО» на месте кнопки «Отработано»; длинное ФИО переносится. */
-.pc-catalog__worked { display: inline-block; max-width: 100%; margin: 2px 0 2px 6px; vertical-align: middle;
-    white-space: normal; line-height: 1.25; font-size: 12px; font-weight: 600; color: var(--teal); }
+.pc-catalog__buttons { display: grid; grid-template-columns: 156px minmax(0, 1fr); align-items: center; gap: 6px; }
+.pc-catalog__buttons .btn.btn-success { padding-inline: 7px; grid-column: 1; justify-content: flex-start; }
+.pc-catalog__buttons .btn-success:hover { color: white; }
+[data-theme="dark"] .pc-catalog__buttons .btn-success:not(:hover) { color: var(--bg); }
+.pc-catalog__worked-button, .pc-catalog__worked { grid-column: 2; justify-self: start; }
+.pc-catalog__worked { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; font-size: 12px; font-weight: 600; color: var(--teal); }
 .pc-catalog__state-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-catalog__table td.pc-catalog__state small { display: inline; margin-left: 6px; }
+.pc-catalog__meter { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.pc-catalog__meter progress { appearance: none; height: 5px; flex: 1; min-width: 0; width: 0; overflow: hidden; border-radius: 4px; accent-color: var(--teal); }
+.pc-catalog__meter progress::-webkit-progress-bar { background: var(--border2); }
+.pc-catalog__meter progress::-webkit-progress-value { background: var(--teal); }
 .pc-catalog__running { position: absolute; left: 7px; top: 50%; transform: translateY(-50%); display: flex; color: var(--teal); }
 .pc-catalog__running-spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
     box-sizing: border-box; border-radius: 50%; animation: sc-batch-spin 1s linear infinite; }

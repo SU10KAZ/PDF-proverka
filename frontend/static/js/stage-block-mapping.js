@@ -3427,13 +3427,8 @@
                 const store = props.store, S = store.state;
                 const progressMessage = computed(() => {
                     const run = props.runState;
-                    if (!run) return '';
-                    const plan = run.provenance?.mapper_plan;
-                    const accepted = plan?.accepted_portions;
-                    const saved = plan?.complete ? (Array.isArray(accepted) ? accepted.length : Number(accepted || 0)) : 0;
-                    if (run.status !== 'RUNNING' && !saved) return '';
-                    return (saved ? 'Сопоставление сохранено: ' + saved + ' порций. ' : '')
-                        + (run.message || '')
+                    if (run?.status !== 'RUNNING') return '';
+                    return (run.message || '')
                         + ' Смысловые блоки появятся после подготовки результата.';
                 });
                 const viewport = ref(null), canvas = ref(null), lines = ref([]);

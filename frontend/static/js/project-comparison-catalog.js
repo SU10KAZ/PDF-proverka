@@ -229,7 +229,9 @@
                     function stagePercent(entry) {
                         const state = currentState(entry);
                         if (progressError.value || state?.status !== 'RUNNING' || state.orphaned_run) return null;
-                        const step = state.pipeline_stages?.[state.pipeline_current || state.current_stage];
+                        const stages = state.pipeline_stages;
+                        const step = stages && Object.keys(stages).length
+                            ? stages[state.pipeline_current || state.current_stage] : state;
                         if (step?.status !== 'RUNNING' || !Number.isFinite(step.processed) || !Number.isFinite(step.total) || step.total <= 0
                             || step.processed < 0 || step.processed > step.total) return null;
                         return Math.floor(100 * step.processed / step.total);
@@ -338,38 +340,31 @@
                             <td class="num pc-catalog__count">{{ entry.counts.projectchanges ?? '—' }}</td>
                             <td class="pc-catalog__state"><span class="pc-catalog__state-line"
                                 :title="pairStatus(entry.selection_pair)">{{ pairStatus(entry.selection_pair) }}</span></td>
-                            <td class="pc-catalog__progress" :title="rowProgress(entry)">{{ rowProgress(entry) }}
-                                <span class="phone-meter" v-if="stagePercent(entry) !== null">
-                                    <progress :value="stagePercent(entry)" max="100" aria-label="Выполнение текущего этапа"></progress>
+                            <td class="pc-catalog__progress" :title="rowProgress(entry)">
+                                <span class="pc-catalog__meter" v-if="stagePercent(entry) !== null">
+                                    <progress :value="stagePercent(entry)" max="100" :aria-label="rowProgress(entry)"></progress>
                                     {{ stagePercent(entry) }}%
                                 </span>
+                                <template v-else>{{ rowProgress(entry) }}</template>
                             </td>
-                            <td v-if="entry.pending_pair" class="pc-catalog__actions">
+                            <td class="pc-catalog__actions">
                                 <span v-if="isRunning(entry)" class="pc-catalog__running" role="status"
                                     aria-label="Сравнение выполняется" title="По этой паре выполняется сравнение">
                                     <span class="pc-catalog__running-spinner" aria-hidden="true"></span>
                                 </span>
-                                <button v-if="entry.pending_pair.comparisonRun" type="button" class="btn btn-sm btn-primary"
-                                    :disabled="opening || pairsLoading" @click="$emit('open-pair', entry.pending_pair)">Открыть</button>
-                                <button v-else-if="canOperate" type="button" class="btn btn-sm btn-primary" :disabled="startDisabled(entry)"
-                                    @click="start(entry)">Запустить сравнение</button>
-                                <span v-if="workedMark(entry.selection_pair)" class="pc-catalog__worked"
-                                    :title="workedTitle(entry.selection_pair)">Отработано · {{ workedMark(entry.selection_pair).by }}</span>
-                                <button v-else-if="canMarkWorked" type="button" class="btn btn-sm btn-secondary pc-catalog__worked-button"
-                                    :disabled="markingWorked" @click="$emit('mark-worked', entry.selection_pair)">Отработано</button>
-                            </td>
-                            <td v-else class="pc-catalog__actions">
-                                <span v-if="isRunning(entry)" class="pc-catalog__running" role="status"
-                                    aria-label="Сравнение выполняется" title="По этой паре выполняется сравнение">
-                                    <span class="pc-catalog__running-spinner" aria-hidden="true"></span>
-                                </span>
-                                <button type="button" class="btn btn-sm btn-primary" :disabled="opening || !entry.open.available"
-                                    :title="entry.open.available ? 'Открыть в сравнении проекта' : 'В ленте пары сейчас показан другой прогон'"
-                                    @click="open(entry)">Открыть</button>
-                                <span v-if="workedMark(entry.selection_pair)" class="pc-catalog__worked"
-                                    :title="workedTitle(entry.selection_pair)">Отработано · {{ workedMark(entry.selection_pair).by }}</span>
-                                <button v-else-if="canMarkWorked" type="button" class="btn btn-sm btn-secondary pc-catalog__worked-button"
-                                    :disabled="markingWorked" @click="$emit('mark-worked', entry.selection_pair)">Отработано</button>
+                                <div class="pc-catalog__buttons">
+                                    <button v-if="!entry.pending_pair" type="button" class="btn btn-sm btn-success" :disabled="opening || !entry.open.available"
+                                        :title="entry.open.available ? 'Открыть в сравнении проекта' : 'В ленте пары сейчас показан другой прогон'"
+                                        @click="open(entry)">Открыть</button>
+                                    <button v-else-if="entry.pending_pair.comparisonRun" type="button" class="btn btn-sm btn-success"
+                                        :disabled="opening || pairsLoading" @click="$emit('open-pair', entry.pending_pair)">Открыть</button>
+                                    <button v-else-if="canOperate" type="button" class="btn btn-sm btn-success" :disabled="startDisabled(entry)"
+                                        @click="start(entry)">Запустить сравнение</button>
+                                    <span v-if="workedMark(entry.selection_pair)" class="pc-catalog__worked"
+                                        :title="workedTitle(entry.selection_pair)">Отработано · {{ workedMark(entry.selection_pair).by }}</span>
+                                    <button v-else-if="canMarkWorked" type="button" class="btn btn-sm btn-secondary pc-catalog__worked-button"
+                                        :disabled="markingWorked" @click="$emit('mark-worked', entry.selection_pair)">Отработано</button>
+                                </div>
                             </td>
                         </tr>
                         </tbody>

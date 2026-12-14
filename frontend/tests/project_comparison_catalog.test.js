@@ -71,6 +71,12 @@ describe('All project comparisons — catalog component', () => {
         expect(state.visibleEntries.value).toHaveLength(1);
         const active = state.visibleEntries.value[0];
         expect(state.stagePercent(active)).toBe(57);
+        Object.assign(step, {processed: 44, total: 58});
+        expect(state.stagePercent(active)).toBe(75);
+        const run = pairRows[0].comparisonRun.state;
+        Object.assign(run, {pipeline_stages: {}, processed: 0, total: 58});
+        expect(state.stagePercent(active)).toBe(0);
+        run.pipeline_stages = {A: step};
         state.progressError.value = true;
         expect(state.stagePercent(active)).toBeNull();
         state.progressError.value = false;
