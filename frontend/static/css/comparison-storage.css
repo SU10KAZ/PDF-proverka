@@ -1,0 +1,12 @@
+.storage-open { width:100%; border:0; background:transparent; font:inherit; }
+.storage-panel { box-sizing:border-box; margin:auto; width:min(520px,94vw); max-height:90dvh; padding:22px; border:1px solid var(--border); border-radius:16px; color:var(--text); background:var(--card-bg); font-size:14px; line-height:1.5; }
+.storage-panel::backdrop { background:#0d162780; }
+.storage-panel :is(header,footer) { display:flex; align-items:center; gap:12px; justify-content:space-between; }
+.storage-panel header { font-size:18px; }
+.storage-panel footer { margin-top:20px; }
+.storage-panel :is(button,select) { border:1px solid var(--border); background:var(--bg); color:inherit; border-radius:8px; padding:9px 12px; font:inherit; cursor:pointer; }
+.storage-panel select { width:100%; }
+.storage-panel dl { display:grid; grid-template-columns:1fr auto; gap:10px; margin:18px 0; }
+.storage-panel dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+.storage-panel [role=alert] { color:var(--red); }
+.storage-panel button.storage-action { background:#a43232; color:white; }

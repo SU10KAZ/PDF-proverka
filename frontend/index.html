@@ -30,6 +30,7 @@
     <link rel="stylesheet" href="/static/css/version-comparison-batch.css?v={{js_version}}&ui=folder-batch-1">
     <link rel="stylesheet" href="/static/css/version-comparison.css?v={{js_version}}&ui=projects-page-1">
     <link rel="stylesheet" href="/static/css/mobile.css?v={{js_version}}">
+    <link rel="stylesheet" href="/static/css/comparison-storage.css?v={{js_version}}">
 </head>
 <body>
     <div id="app" v-cloak>
@@ -158,6 +159,7 @@
                 </div>
             </div>
 
+            <comparison-storage v-if="canAdminPanels"></comparison-storage>
             <!-- Управление пользователями: только администратор в режиме аккаунтов (portal_auth.js) -->
             <div class="sidebar-group" id="portal-users-item" style="display:none;margin-top:auto">
                 <a class="nav-item" href="/admin/users" title="Заявки, роли, права по разделам">
@@ -8531,6 +8533,7 @@
     <script src="/static/js/project-change-ui.js?v={{js_version}}"></script>
     <script src="/static/js/project-change-consolidation.js?v={{js_version}}"></script>
     <script src="/static/js/weekly-limits.js?v={{js_version}}"></script>
+    <script src="/static/js/comparison-storage.js?v={{js_version}}"></script>
     <script src="/static/js/project-comparison-catalog.js?v={{js_version}}"></script>
     <script type="application/json" id="project-assemblies-caps">{{assembly_caps}}</script>
     <script src="/static/js/human-mapping-core.js?v={{js_version}}"></script>

@@ -272,3 +272,29 @@ async def get_limits():
         "weekly_reset_hour_utc": global_scanner.weekly_reset_hour_utc,
         "plan": "Max 20x ($200/month)",
     }
+
+
+@router.get("/comparison-storage")
+def comparison_storage_catalog():
+    from backend.app.services.stage_comparison.storage_admin import catalog
+    return catalog()
+
+
+@router.get("/comparison-storage/{object_id}")
+def comparison_storage_preview(object_id: str):
+    from backend.app.services.stage_comparison.storage_admin import inspect_project
+    try:
+        return inspect_project(object_id)
+    except LookupError as exc:
+        raise HTTPException(404, "Проект не найден") from exc
+
+
+@router.post("/comparison-storage/{object_id}/cleanup")
+def comparison_storage_cleanup(object_id: str, tokens: list[str] = Body(..., embed=True)):
+    from backend.app.services.stage_comparison.storage_admin import inspect_project
+    if not tokens or any(len(token) != 64 for token in tokens):
+        raise HTTPException(400, "Сначала выполните расчёт")
+    try:
+        return inspect_project(object_id, approved=tokens)
+    except LookupError as exc:
+        raise HTTPException(404, "Проект не найден") from exc

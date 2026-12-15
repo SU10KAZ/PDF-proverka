@@ -6778,12 +6778,19 @@ def cancel_production_comparison(
     }
 
 
+def _consolidate_and_clean(stage, session_id, pair_id, state, control):
+    from .storage_cleanup import after_consolidation
+
+    result = stage.run(session_id, pair_id, state, cancel_token=control.cancel_token)
+    after_consolidation(session_id, pair_id, result)
+
+
 def _projectchange_consolidation_stage(session_id: str, pair_id: str, state: dict[str, Any], control: Any) -> None:
     """Последний этап прогона — сведение дублей завершённого V3; ``state`` не меняет, не бросает."""
     try:
         from backend.app.services.project_change_consolidator import stage
 
-        stage.run(session_id, pair_id, state, cancel_token=control.cancel_token)
+        _consolidate_and_clean(stage, session_id, pair_id, state, control)
     except Exception:  # noqa: BLE001 — сбой этапа не роняет прогон V3
         logger.exception("consolidation stage hook failed: session=%s pair=%s", session_id, pair_id)
 
@@ -6828,7 +6835,7 @@ def start_consolidation_stage(session_id: str, pair_id: str) -> dict[str, Any]:
                 control = _register_run(session_id, pair_id, uuid4().hex)
                 ready.set()
                 try:
-                    stage.run(session_id, pair_id, state, cancel_token=control.cancel_token)
+                    _consolidate_and_clean(stage, session_id, pair_id, state, control)
                 finally:
                     _release_run(control)
         except production_store.ProductionConflictError as exc:
@@ -6855,7 +6862,7 @@ def run_consolidation_stage(session_id: str, pair_id: str) -> None:
     with production_store.production_pair_lock(session_id, pair_id):
         control = _register_run(session_id, pair_id, uuid4().hex)
         try:
-            stage.run(session_id, pair_id, state, cancel_token=control.cancel_token)
+            _consolidate_and_clean(stage, session_id, pair_id, state, control)
         finally:
             _release_run(control)
 

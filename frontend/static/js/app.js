@@ -22986,6 +22986,7 @@ window.ProjectChangeUI.register(app);
 if (window.ProjectChangeConsolidation) window.ProjectChangeConsolidation.register(app);
 window.ProjectComparisonCatalog.register(app);
 app.component('weekly-limits', window.WeeklyLimits);
+app.component('comparison-storage', window.ComparisonStorage);
 if (window.StageBlockMapping) window.StageBlockMapping.register(app);
 if (window.VersionComparison) window.VersionComparison.register(app);
 app.mount('#app');
