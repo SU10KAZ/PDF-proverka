@@ -61,7 +61,14 @@ HANDOFF_STOP_REASONS = frozenset({"miner_plan_budget_exceeded", "v3_cancelled"})
 
 
 def model_identity(provenance: dict[str, Any]) -> dict[str, Any]:
-    return {key: provenance.get(key) for key in (*MODEL_IDENTITY_KEYS, "reasoning")}
+    out = {key: provenance.get(key) for key in (*MODEL_IDENTITY_KEYS, "reasoning")}
+    if provenance.get("provider") == "antigravity_cli_subscription":
+        model_str = str(provenance.get("model") or "").strip().lower()
+        for suffix in ("xhigh", "high", "medium", "low"):
+            if model_str.endswith(f"-{suffix}"):
+                out["reasoning"] = suffix
+                break
+    return out
 
 
 def mismatched_calls(calls: list[dict[str, Any]], provenance: dict[str, Any],

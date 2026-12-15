@@ -52,7 +52,7 @@ def build_provenance(*, source_prep_version: str | None = None, **extra: Any) ->
         "provider": profile.provider,
         "model": profile.model,
         "model_profile": profile.key,
-        "reasoning": REASONING,
+        "reasoning": profile.reasoning,
         "thinking": profile.thinking,
         "provider_transport_version": transport_version,
         "transport_version": transport_version,

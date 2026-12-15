@@ -131,6 +131,16 @@ def provenance_model_display(provenance: dict[str, Any]) -> str:
     return model_display(provenance.get("model"))
 
 
+def display_reasoning(model: str | None, recorded: str | None) -> str | None:
+    """Derive actual effort from effort-suffixed model ids (e.g. gemini-4-neon-medium -> medium)."""
+    model_str = str(model or "").strip().lower()
+    for suffix in ("xhigh", "high", "medium", "low"):
+        if model_str.endswith(f"-{suffix}"):
+            return suffix
+    text = str(recorded or "").strip()
+    return text or None
+
+
 def _sha(value: Any) -> str | None:
     text = str(value or "").lower()
     return text if _SHA256.fullmatch(text) else None
@@ -268,7 +278,8 @@ def _live_entry(session_id: str, pair_id: str, objects: dict[str, str], *,
         raise EntryRejected(_diagnostic_label(state), f"RUN_NOT_PUBLISHED:{state.get('status')}", {
             "run_id": state.get("run_id"), "run_status": state.get("status"), "reason_code": state.get("reason_code"),
             "engine_version": state.get("engine_version"), "model": provenance.get("model"),
-            "model_display": provenance_model_display(provenance), "reasoning": provenance.get("reasoning")})
+            "model_display": provenance_model_display(provenance),
+            "reasoning": display_reasoning(provenance.get("model"), provenance.get("reasoning"))})
     state, result = published
     if not str(result.get("schema") or "").startswith(RESULT_SCHEMA_PREFIX):
         raise EntryRejected("DIAGNOSTIC_ONLY", "RESULT_SCHEMA_UNKNOWN")
@@ -342,7 +353,7 @@ def _live_entry(session_id: str, pair_id: str, objects: dict[str, str], *,
             "provider": str(provenance.get("provider") or "") or None,
             "model": str(provenance.get("model")),
             "model_display": provenance_model_display(provenance),
-            "reasoning": str(provenance.get("reasoning") or thinking.get("effort") or "") or None,
+            "reasoning": display_reasoning(provenance.get("model"), provenance.get("reasoning") or thinking.get("effort")),
         },
         "frozen_at": _utc(state.get("completed_at") or result.get("created_at")),
         "frozen_at_source": "run completed_at" if state.get("completed_at") else "result created_at",
@@ -514,7 +525,7 @@ def _snapshot_entries(spec: dict[str, Any], objects: dict[str, str],
                 "provider": str(engine.get("provider") or "") or None,
                 "model": str(engine.get("model")),
                 "model_display": model_display(engine.get("model")),
-                "reasoning": str(engine.get("reasoning") or "") or None,
+                "reasoning": display_reasoning(engine.get("model"), engine.get("reasoning")),
             },
             "frozen_at": frozen_at,
             "frozen_at_source": str(spec.get("accepted_at_source") or "catalog sources registry"),

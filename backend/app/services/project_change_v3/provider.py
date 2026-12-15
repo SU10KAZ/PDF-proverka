@@ -427,7 +427,7 @@ def get_provider():
     profile = active_profile()
     if profile.provider == "antigravity_cli_subscription":
         from .antigravity_provider import AntigravityProvider
-        return AntigravityProvider(model=profile.model)
+        return AntigravityProvider(model=profile.model, reasoning=profile.reasoning)
     if profile.selection == "codex":
         return CodexProvider(model=profile.model)
     return ClaudeOpusProvider(model=profile.model, binary=claude_binary_for(profile))

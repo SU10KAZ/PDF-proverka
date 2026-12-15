@@ -134,8 +134,12 @@ class ModelProfile:
     engine_variant: str
 
     @property
+    def reasoning(self) -> str:
+        return profile_reasoning(self.key, self.model)
+
+    @property
     def thinking(self) -> dict[str, str]:
-        return {"type": "reasoning" if self.selection == "codex" else "adaptive", "effort": REASONING}
+        return {"type": "reasoning" if self.selection == "codex" else "adaptive", "effort": self.reasoning}
 
     @property
     def lane(self) -> str:
@@ -197,6 +201,17 @@ PROFILE_THINKING_GROUPS: dict[str, tuple[str, str, str]] = {
     "agy_neon": ("agy_neon", "Gemini 4 Neon (Antigravity)", "XHigh"),
     "agy_neon_m": ("agy_neon", "Gemini 4 Neon (Antigravity)", "Medium"),
 }
+
+
+def profile_reasoning(key: str, model: str) -> str:
+    """Thinking effort for a profile: explicit UI group, model suffix, or global REASONING."""
+    group = PROFILE_THINKING_GROUPS.get(key)
+    if group is not None:
+        return group[2].lower()
+    for suffix in ("xhigh", "high", "medium", "low"):
+        if str(model or "").endswith(f"-{suffix}"):
+            return suffix
+    return REASONING
 def _startup_default_key() -> str:
     """The installation default: ``PROJECT_COMPARISON_V3_DEFAULT_PROFILE`` or the provider's legacy default.
 

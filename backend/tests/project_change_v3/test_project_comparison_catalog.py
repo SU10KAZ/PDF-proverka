@@ -646,3 +646,18 @@ def test_concurrent_catalog_requests_share_build(monkeypatch):
         assert len(calls) == 1
     finally:
         catalog.clear_cache()
+
+
+def test_antigravity_neon_medium_records_and_displays_medium_effort():
+    from dataclasses import asdict
+    from backend.app.services.project_change_catalog import catalog
+    from backend.app.services.project_change_v3 import contracts
+
+    neon_m = contracts.MODEL_PROFILES["agy_neon_m"]
+    neon_x = contracts.MODEL_PROFILES["agy_neon"]
+    assert neon_m.reasoning == "medium"
+    assert neon_m.thinking["effort"] == "medium"
+    assert neon_x.reasoning == "xhigh"
+    assert tuple(asdict(neon_m).keys()) == ("key", "label", "selection", "provider", "model", "engine_variant")
+    assert catalog.display_reasoning("gemini-4-neon-medium", "xhigh") == "medium"
+    assert catalog.display_reasoning("claude-opus-5", "xhigh") == "xhigh"
