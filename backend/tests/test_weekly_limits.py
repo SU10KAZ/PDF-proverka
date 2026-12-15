@@ -12,16 +12,53 @@ def iso(t):
 
 
 @pytest.mark.parametrize('slot', ['primary', 'secondary'])
-def test_codex_week_only(tmp_path, slot):
+def test_codex_week_only(tmp_path, slot, monkeypatch):
+    from backend.app.services.stage_comparison.ai import gateway
     now = 1800000000
-    folder = tmp_path / '.codex/sessions' / iso(now)[:10].replace('-', '/')
-    folder.mkdir(parents=True)
-    quota = dict(limit_id='codex', primary=dict(window_minutes=300, used_percent=10, resets_at=now+10))
-    quota[slot] = dict(window_minutes=10080, used_percent=34, resets_at=now+1200)
-    event = dict(timestamp=iso(now-3), payload=dict(type='token_count', rate_limits=quota))
-    (folder / 'log.jsonl').write_text(json.dumps(event) + '\n{"rate_limits":')
-    assert limits._codex(tmp_path, now) == dict(remaining=66, observed_at=now-3, resets_at=now+1200)
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path / 'login'))
+    monkeypatch.setattr(gateway, '_resolve_codex_binary', lambda: '/bin/codex')
+    quota = dict(limitId='codex', primary=dict(windowDurationMins=300, usedPercent=10, resetsAt=now+10))
+    quota[slot] = dict(windowDurationMins=10080, usedPercent=6, resetsAt=now+1200)
+    result = dict(rateLimitsByLimitId={'codex': quota}, rateLimits={'limitId': 'other'})
+
+    def rpc(cli, args, **kwargs):
+        assert cli.provider_env()['CODEX_HOME'] == str(tmp_path / 'login')
+        assert args == ['app-server']
+        assert [m['method'] for m in kwargs['messages']] == [
+            'initialize', 'initialized', 'account/rateLimits/read']
+        return SimpleNamespace(result_of=lambda i: result if i == 2 else None)
+
+    monkeypatch.setattr(limits._PortalCodex, 'run_jsonrpc_stdio', rpc)
+    assert limits._codex(tmp_path, now) == dict(remaining=94, observed_at=now, resets_at=now+1200)
     assert limits._codex(tmp_path, now+1201) is None
+    result.clear()
+    assert limits._codex(tmp_path, now) is None
+
+
+def test_login_invalidates_cached_quota_even_during_measurement(monkeypatch, tmp_path):
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    monkeypatch.setattr(limits, '_cache', {})
+    monkeypatch.setattr(limits, '_agy', lambda *_: {})
+    monkeypatch.setattr(limits, '_claude', lambda *_: None)
+    auth = tmp_path / 'auth.json'
+    calls = iter([35, 94, 90, 80])
+
+    def read(home, now):
+        left = next(calls)
+        if left == 90:
+            auth.unlink()
+        return limits._reading(left, now, now+100, now)
+
+    monkeypatch.setattr(limits, '_codex', read)
+    assert limits.weekly_limits()['codex']['remaining'] == 35
+    assert limits.weekly_limits()['codex']['remaining'] == 35
+    auth.write_text('new')
+    assert limits.weekly_limits()['codex']['remaining'] == 94
+    replacement = tmp_path / 'replacement'
+    replacement.write_text('next')
+    replacement.replace(auth)
+    assert limits.weekly_limits()['codex'] is None
+    assert limits.weekly_limits()['codex']['remaining'] == 80
 
 
 def test_claude_exhausted_is_not_missing(tmp_path):
