@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -168,8 +170,26 @@ def build_human_mapping_ui_data(
     }
 
 
+def publish_view_file(source: Path, target: Path) -> None:
+    """Publish a finished run file. Both paths must only be replaced, never edited in place."""
+    if source.is_symlink() or not source.is_file():
+        raise FileNotFoundError(f"Expected a regular run file: {source}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        try:
+            os.link(source, tmp)
+        except OSError:
+            # Some volumes disallow hard links. Never copy over a live link in place.
+            shutil.copy2(source, tmp)
+        os.replace(tmp, target)
+    finally:
+        # POSIX rename is a no-op if both names already refer to the same inode.
+        tmp.unlink(missing_ok=True)
+
+
 def materialize_hm_assets(work_dir: Path, dest_assets: Path) -> None:
-    """Copy prepared page rasters/crops into an HM assets tree (errors propagate)."""
+    """Publish prepared page rasters/crops into an HM assets tree (errors propagate)."""
     src = Path(work_dir) / "source"
     if not src.is_dir():
         raise FileNotFoundError(f"V3 prepared source missing: {src}")
@@ -183,4 +203,4 @@ def materialize_hm_assets(work_dir: Path, dest_assets: Path) -> None:
             target = dest_assets / side_dir.name / page_dir.name
             target.mkdir(parents=True, exist_ok=True)
             for f in page_dir.glob("*.png"):
-                shutil.copy2(f, target / f.name)
+                publish_view_file(f, target / f.name)

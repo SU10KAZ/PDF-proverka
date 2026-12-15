@@ -91,7 +91,7 @@ from .dedupe import (
 from .evidence_metadata import VERSION as EVIDENCE_METADATA_VERSION, resolve_md_table_types
 from .source_checks import enabled_checks, run_source_checks
 from .coverage import build_page_coverage, validate_page_coverage
-from .hm_builder import build_human_mapping_ui_data, materialize_hm_assets
+from .hm_builder import build_human_mapping_ui_data, materialize_hm_assets, publish_view_file
 from .hint_identity import hint_identities
 from . import mapper_portions as mapper_portions_mod
 from . import parallel_calls
@@ -478,9 +478,10 @@ def _publish_human_mapping(
     )
     ui_data["session_id"] = session_id
     ui_data["run_id"] = run_id
-    _atomic_write_json(work_dir / "HUMAN_MAPPING_UI_DATA.json", ui_data)
+    ui_source = work_dir / "HUMAN_MAPPING_UI_DATA.json"
+    _atomic_write_json(ui_source, ui_data)
     materialize_hm_assets(work_dir, hm_dir / "assets")
-    _atomic_write_json(hm_dir / "ui_data.json", ui_data)
+    publish_view_file(ui_source, hm_dir / "ui_data.json")
     pointer = {
         "pair_id": pair_id,
         "object_id": oid,
