@@ -442,10 +442,10 @@ def test_center_never_serializes_secrets():
 
 
 def _ui_quota(state, *, settings=None):
-    from backend.app.services.distributed_workers import distributed_ui
+    from backend.app.services.distributed_workers import worker_diagnostics
     from backend.app.services.distributed_workers.settings import get_settings
 
-    return distributed_ui._provider_quota(
+    return worker_diagnostics._provider_quota(
         state, now=1787125600.0, settings=settings or get_settings()
     )
 

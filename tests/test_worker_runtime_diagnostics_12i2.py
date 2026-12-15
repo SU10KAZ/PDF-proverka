@@ -28,7 +28,7 @@ from audit_worker import diagnostics  # noqa: E402
 from audit_worker.event_outbox import EventOutbox  # noqa: E402
 from audit_worker.local_store import LocalJobStore  # noqa: E402
 from backend.app.services.distributed_workers import (  # noqa: E402
-    distributed_ui,
+    worker_diagnostics,
     worker_registry,
 )
 
@@ -234,7 +234,7 @@ def test_snapshot_without_runtime_section_has_no_runtime_key():
 
 # ═════════════ 3. Проекция на экран ══════════════════════════════════════════
 def _outbox_view(runtime, *, now=1000.0):
-    return distributed_ui._event_outbox(runtime, now=now)
+    return worker_diagnostics._event_outbox(runtime, now=now)
 
 
 def test_view_reports_synced():
@@ -253,7 +253,7 @@ def test_view_reports_pending():
 
 
 def test_view_reports_stale_telemetry():
-    stale_at = 1000.0 - distributed_ui.RUNTIME_TELEMETRY_STALE_SEC - 1
+    stale_at = 1000.0 - worker_diagnostics.RUNTIME_TELEMETRY_STALE_SEC - 1
     view = _outbox_view({"at": stale_at, "event_outbox": {
         "last_written_seq": 34, "last_acked_seq": 34, "pending": 0}})
     assert view["status"] == "stale"
@@ -390,7 +390,7 @@ def test_absurd_sequence_number_cannot_break_the_operator_screen(center):
         "event_outbox": {"last_written_seq": 10 ** 999, "last_acked_seq": 0, "pending": 10 ** 999},
     })
     runtime = repositories.latest_runtime_diagnostics(worker_id, settings=center) or {}
-    view = distributed_ui._event_outbox(runtime, now=time.time())
+    view = worker_diagnostics._event_outbox(runtime, now=time.time())
     assert view["status"] == "unavailable"
 
 
@@ -428,7 +428,7 @@ def test_different_releases_are_supported_when_the_wire_matches(tmp_path, center
         _release(tmp_path, "gateway", release_id="ui-real-16c533a7", wire=wire, schema=13),
         center,
     )
-    verdict = distributed_ui._release_compatibility(settings=settings)
+    verdict = worker_diagnostics._release_compatibility(settings=settings)
     assert verdict["status"] == "ok"
     assert verdict["centerRelease"] == "ui-real-43ee9769"
     assert verdict["gatewayRelease"] == "ui-real-16c533a7"
@@ -441,7 +441,7 @@ def test_wire_contract_drift_is_reported_as_mismatch(tmp_path, center):
         _release(tmp_path, "gateway", release_id="g", wire="descriptor-v1", schema=13),
         center,
     )
-    verdict = distributed_ui._release_compatibility(settings=settings)
+    verdict = worker_diagnostics._release_compatibility(settings=settings)
     assert verdict["status"] == "mismatch"
     assert verdict["wireContractMatches"] is False
 
@@ -453,7 +453,7 @@ def test_schema_target_drift_is_reported_as_mismatch(tmp_path, center):
         _release(tmp_path, "gateway", release_id="g", wire=wire, schema=13),
         center,
     )
-    assert distributed_ui._release_compatibility(settings=settings)["status"] == "mismatch"
+    assert worker_diagnostics._release_compatibility(settings=settings)["status"] == "mismatch"
 
 
 def test_unknown_when_a_manifest_is_missing(tmp_path, center):
@@ -463,13 +463,13 @@ def test_unknown_when_a_manifest_is_missing(tmp_path, center):
         tmp_path / "absent" / "release-manifest.json",
         center,
     )
-    verdict = distributed_ui._release_compatibility(settings=settings)
+    verdict = worker_diagnostics._release_compatibility(settings=settings)
     assert verdict["status"] == "unknown"
     assert verdict["gatewayRelease"] is None
     assert verdict["reason"]
 
 
 def test_unconfigured_manifests_do_not_invent_compatibility(center):
-    verdict = distributed_ui._release_compatibility(settings=center)
+    verdict = worker_diagnostics._release_compatibility(settings=center)
     assert verdict["status"] == "unknown"
     assert verdict["centerRelease"] is None and verdict["gatewayRelease"] is None

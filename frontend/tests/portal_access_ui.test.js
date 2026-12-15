@@ -101,7 +101,7 @@ describe('чистые помощники доступа', () => {
         expect(H.portalRouteSection('/stage-comparison')).toBe('stage_comparison');
         expect(H.portalRouteSection('/knowledge-base')).toBe('knowledge_base');
         expect(H.portalRouteSection('/schedule')).toBe('schedule');
-        for (const admin of ['/queue', '/distributed', '/distributed/workers', '/critic-v2-ui',
+        for (const admin of ['/queue', '/critic-v2-ui',
             '/project/АР-1/log', '/project/АР-1/critic-v2']) {
             expect(H.portalRouteSection(admin)).toBeNull();
         }

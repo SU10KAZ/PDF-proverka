@@ -199,11 +199,11 @@ def test_center_sanitizer_accepts_the_new_wire_shape():
 
 
 def test_ui_shows_both_windows_from_the_wire():
-    from backend.app.services.distributed_workers import distributed_ui, provider_accounts
+    from backend.app.services.distributed_workers import worker_diagnostics, provider_accounts
     from backend.app.services.distributed_workers.settings import get_settings
 
     clean = provider_accounts.sanitize_provider_snapshot(_roundtrip(_snapshot()))
-    view = distributed_ui._provider_quota(
+    view = worker_diagnostics._provider_quota(
         clean, now=1787133100.0, settings=get_settings()
     )
     assert [w["windowId"] for w in view["windows"]] == ["five_hour", "seven_day"]

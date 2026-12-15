@@ -20,10 +20,10 @@ const PORTAL_SECTION_ROUTES = [
 ];
 
 // Раздел, к которому относится hash-маршрут; null — служебная страница
-// (очередь, диспетчер, лог, Critic v2), доступная только с правом запуска.
+// (очередь, лог, Critic v2), доступная только с правом запуска.
 function portalRouteSection(hash) {
     const h = String(hash || '/').split('?')[0].replace(/\/+$/, '') || '/';
-    if (/^\/distributed(\/|$)/.test(h) || h === '/queue' || h === '/critic-v2-ui'
+    if (h === '/queue' || h === '/critic-v2-ui'
         || /^\/project\/.+\/(log|critic-v2|critic-v2-disagreements)$/.test(h)) return null;
     if (h === '/knowledge-base') return 'knowledge_base';
     if (h === '/schedule') return 'schedule';
@@ -193,9 +193,6 @@ const app = createApp({
             portalForbiddenTimer = setTimeout(() => { portalForbiddenMessage.value = ''; }, 6000);
         }
         function _onPortalForbidden(event) { showPortalForbidden(event && event.detail); }
-        // Изолированный UI-контроллер распределённых вычислений. Production
-        // читает только AuditManager API; mock включается лишь явным demo-флагом.
-        const distributed = window.DistributedFeature.createManager();
         const blockBackRoute = ref(null);  // куда вернуться из просмотра блока
 
         // ─── Пользователи (сотрудники-эксперты) ────────────────────────────
@@ -2625,7 +2622,7 @@ const app = createApp({
             // viewer: служебные страницы и не назначенные разделы недоступны —
             // уводим на первый разрешённый раздел или на экран «нет доступа».
             if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) {
-                const section = window.DistributedFeature.routeToTab(hash) ? null : portalRouteSection(hash);
+                const section = portalRouteSection(hash);
                 if (!section || !canView(section)) {
                     const target = portalFirstAllowedRoute(canView);
                     if (target === null) {
@@ -2669,13 +2666,7 @@ const app = createApp({
                 loadProjectGroups();
             }
 
-            const distributedTab = window.DistributedFeature.routeToTab(hash);
-            if (distributedTab) {
-                currentView.value = 'distributed';
-                connectGlobalWS();
-                distributed.setTab(distributedTab);
-                distributed.load();
-            } else if (hash === '/knowledge-base') {
+            if (hash === '/knowledge-base') {
                 currentView.value = 'knowledge-base';
                 connectGlobalWS();
                 // БЗ фильтруется по глобально выбранному объекту (верхний селектор «Объект»).
@@ -22429,7 +22420,6 @@ const app = createApp({
             subSpendLoad, subSpendColor, subSpendInitials, subSpendDayLabel, subSpendTok,
             // State
             currentView, currentProject, currentProjectId, visiblePipelineSummary,
-            distributed,
             projectLoading, projects, loading, isProjectView,
             findingsData, filterSeverity, filterSearch, severityOptions,
             // KB-Validation
@@ -22981,7 +22971,6 @@ const app = createApp({
 });
 
 window.ReserveCalendar.register(app);
-window.DistributedFeature.registerComponents(app);
 window.ProjectChangeUI.register(app);
 if (window.ProjectChangeConsolidation) window.ProjectChangeConsolidation.register(app);
 window.ProjectComparisonCatalog.register(app);

@@ -42,7 +42,7 @@ from audit_worker.providers.identity import (  # noqa: E402
     INSTALL_NOT_OBSERVED,
     INSTALLATION_STATES,
 )
-from backend.app.services.distributed_workers import distributed_ui  # noqa: E402
+from backend.app.services.distributed_workers import worker_diagnostics  # noqa: E402
 
 pytest.importorskip("google.protobuf")
 
@@ -188,7 +188,7 @@ def test_observed_providers_are_reported_normally():
 # ═════ 2. Экран центра ═══════════════════════════════════════════════════════
 def test_center_view_of_absent_row_is_unchanged():
     """Живое поведение центра эта правка не трогает."""
-    view = distributed_ui._provider_quota(None, settings=_settings(), now=1000.0)
+    view = worker_diagnostics._provider_quota(None, settings=_settings(), now=1000.0)
     assert view["availability"] == "unknown"
     assert view["status"] == "unknown"
     assert view["percentageRemaining"] is None
@@ -197,7 +197,7 @@ def test_center_view_of_absent_row_is_unchanged():
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_center_understands_not_observed_when_a_newer_gateway_forwards_it(provider):
     """Спящая ветка центра — на будущую выкатку шлюза."""
-    view = distributed_ui._provider_quota(
+    view = worker_diagnostics._provider_quota(
         _snapshot(provider, install=INSTALL_NOT_OBSERVED, auth=AUTH_UNKNOWN),
         settings=_settings(), now=1000.0,
     )
@@ -207,7 +207,7 @@ def test_center_understands_not_observed_when_a_newer_gateway_forwards_it(provid
 
 def test_proven_blocker_outranks_absence_of_observation():
     """Запрет политики известен и без опроса CLI — прятать его нельзя."""
-    view = distributed_ui._provider_quota(
+    view = worker_diagnostics._provider_quota(
         _snapshot("claude", install=INSTALL_NOT_OBSERVED, auth=AUTH_UNKNOWN,
                   policy="policy_blocked"),
         settings=_settings(), now=1000.0,
@@ -218,7 +218,7 @@ def test_proven_blocker_outranks_absence_of_observation():
 
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_center_shows_available_after_real_observation(provider):
-    view = distributed_ui._provider_quota(
+    view = worker_diagnostics._provider_quota(
         _snapshot(provider, install=INSTALL_INSTALLED, auth=AUTH_LOGGED_IN,
                   observed_at=999.0, remaining=11.0, cli="2.1.220"),
         settings=_settings(), now=1000.0,
@@ -468,7 +468,7 @@ def test_dormant_chain_survives_the_center_sanitizer():
     assert sanitized["installation_status"] == INSTALL_NOT_OBSERVED, (
         "санитайзер стёр честное значение — спящая правка мертва"
     )
-    view = distributed_ui._provider_quota(
+    view = worker_diagnostics._provider_quota(
         dict(sanitized, quota={"quota_state": "unknown"}, observed_at=1000.0),
         settings=_settings(), now=1000.0,
     )

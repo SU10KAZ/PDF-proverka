@@ -10,8 +10,5 @@
     "strict": false,
     "skipLibCheck": true
   },
-  "include": [
-    "static/js/distributed-service.js",
-    "static/js/distributed-feature.js"
-  ]
+  "include": ["vite.config.js"]
 }

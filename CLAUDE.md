@@ -160,8 +160,8 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8081 --reload
 # Портал (frontend) — см. «Портал» ниже
 cd frontend && npm run dev         # Vite только как dev-proxy :5173 → :8081
 cd frontend && npm test            # vitest
-cd frontend && npm run lint        # eslint — ТОЛЬКО distributed-*.js и их тест
-cd frontend && npm run typecheck   # tsc по tsconfig.distributed.json
+cd frontend && npm run lint        # eslint — конфигурация Vite и тесты доступа
+cd frontend && npm run typecheck   # tsc по tsconfig.json
 
 # Тесты: два корня (tests + backend/tests), ≈10 500 тестов.
 # --continue-on-collection-errors ОБЯЗАТЕЛЕН: часть модулей не импортируется
@@ -185,7 +185,7 @@ python scripts/ci_regression_gate.py --record   # пересоздать baselin
 Vue 3 подключён готовым файлом `static/js/vue.global.prod.js` через `<script>`;
 вся разметка — один `frontend/index.html` (~8 200 строк), логика —
 `static/js/app.js` (~20 500 строк) плюс модули разделов
-(`stage-comparison-*.js`, `project-change-*.js`, `distributed-*.js`, …).
+(`stage-comparison-*.js`, `project-change-*.js`, …).
 FastAPI отдаёт `index.html` сам (`backend/app/main.py`), подставляя
 `{{js_version}}`/`{{css_version}}` = mtime файлов, и монтирует `/static`, поэтому
 правка JS видна после перезагрузки страницы без сборки. Vite нужен только как

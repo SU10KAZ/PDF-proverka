@@ -237,7 +237,7 @@ def test_codex_presets_unaffected_by_claude_block():
 
 def _center_view(*, quota_state, policy="allowed", auth="logged_in",
                  remaining=None, source="unavailable", confidence="none"):
-    from backend.app.services.distributed_workers import distributed_ui, provider_accounts
+    from backend.app.services.distributed_workers import worker_diagnostics, provider_accounts
     from backend.app.services.distributed_workers.settings import get_settings
 
     now = time.time()
@@ -257,7 +257,7 @@ def _center_view(*, quota_state, policy="allowed", auth="logged_in",
                          "emailAddress": "owner@example.com"},
     }
     clean = provider_accounts.sanitize_provider_snapshot(snapshot)
-    return distributed_ui._provider_quota(clean, now=now, settings=get_settings()), clean
+    return worker_diagnostics._provider_quota(clean, now=now, settings=get_settings()), clean
 
 
 def test_entitlement_block_is_not_available():
@@ -309,7 +309,7 @@ def test_no_credentials_and_no_raw_provider_text_in_api():
 
 
 def test_codex_untouched_by_all_of_this():
-    from backend.app.services.distributed_workers import distributed_ui, provider_accounts
+    from backend.app.services.distributed_workers import worker_diagnostics, provider_accounts
     from backend.app.services.distributed_workers.settings import get_settings
 
     now = time.time()
@@ -323,7 +323,7 @@ def test_codex_untouched_by_all_of_this():
                   "estimated_remaining_pct": 3.0, "raw_remaining_supported": True},
     }
     clean = provider_accounts.sanitize_provider_snapshot(codex)
-    view = distributed_ui._provider_quota(clean, now=now, settings=get_settings())
+    view = worker_diagnostics._provider_quota(clean, now=now, settings=get_settings())
     assert view["percentageRemaining"] == 3.0
     assert view["status"] == "critical"          # 3 % — действительно мало
     assert view["routeReady"] is True
