@@ -359,7 +359,7 @@
                                     <button v-if="!entry.pending_pair" type="button" class="btn btn-sm btn-success" :disabled="opening || !entry.open.available"
                                         :title="entry.open.available ? 'Открыть в сравнении проекта' : 'В ленте пары сейчас показан другой прогон'"
                                         @click="open(entry)">Открыть</button>
-                                    <button v-else-if="entry.pending_pair.comparisonRun" type="button" class="btn btn-sm btn-success"
+                                    <button v-else-if="entry.pending_pair.comparisonRun || phase(entry) === 'active'" type="button" class="btn btn-sm btn-success"
                                         :disabled="opening || pairsLoading" @click="$emit('open-pair', entry.pending_pair)">Открыть</button>
                                     <button v-else-if="canOperate" type="button" class="btn btn-sm btn-success" :disabled="startDisabled(entry)"
                                         @click="start(entry)">Запустить сравнение</button>

@@ -17143,10 +17143,11 @@ const app = createApp({
 
         async function scOpenPairRowResult(row) {
             if (!row || !row.left || !row.right || scPairRowBusy(row) || pcCatalogOpening.value) return;
-            if (row.comparisonRun?.state?.status === 'RUNNING') return scOpenPairRow(row);
-            const entry = scRowCatalogEntry(row);
+            const entry = row.comparisonRun?.state?.status === 'RUNNING' ? null : scRowCatalogEntry(row);
             if (entry) return pcOpenCatalogEntry(entry);
-            return scOpenPairRow(row);
+            const opened = await scOpenPairRow(row);
+            if (typeof scActivePair !== 'undefined' && scActivePair.value && typeof scTab !== 'undefined') scTab.value = 'diffs';
+            return opened;
         }
 
         async function scProcessPairRow(row) {

@@ -708,4 +708,35 @@ describe('progress polling load (23.11.2026: tabs saturated the backend core)', 
         running.fn(false);
         expect(requests).toHaveLength(2);
     });
+
+    it('shows Open button for actively running pending pairs and lands on diffs tab when opening', async () => {
+        const {definition, mounted, requests, ui} = setup();
+        expect(definition.template).toContain("entry.pending_pair.comparisonRun || phase(entry) === 'active'");
+
+        const runningRow = {left: {pdf_path: '/old-run.pdf'}, right: {pdf_path: '/new-run.pdf'}, pair: {id: 'p-running'}};
+        const queuedRow = {left: {pdf_path: '/old-q.pdf'}, right: {pdf_path: '/new-q.pdf'}};
+        const runningEntry = {pending_pair: runningRow, selection_pair: runningRow, open: null};
+        const queuedEntry = {pending_pair: queuedRow, selection_pair: queuedRow, open: null};
+
+        const first = mounted[1]();
+        reply(requests[0], [{session_id: 's', pair_id: 'p-running', state: {status: 'RUNNING'}}]);
+        await first; await tick();
+        expect(ui.phase(runningEntry)).toBe('active');
+        expect(ui.phase(queuedEntry)).toBe('');
+
+        const start = app.indexOf('        async function scOpenPairRowResult(row)');
+        const end = app.indexOf('        async function scProcessPairRow(row)', start);
+        const c = {
+            pcCatalogOpening: {value: false},
+            scActivePair: {value: null},
+            scTab: {value: 'upload'},
+            scPairRowBusy: () => false,
+            scRowCatalogEntry: () => null,
+            scOpenPairRow: async r => { c.scActivePair.value = r.pair; return {pair: r.pair}; },
+            pcOpenCatalogEntry: async () => {},
+        };
+        vm.runInNewContext(app.slice(start, end), c);
+        await c.scOpenPairRowResult(runningRow);
+        expect(c.scTab.value).toBe('diffs');
+    });
 });
