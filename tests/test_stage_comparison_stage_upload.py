@@ -99,3 +99,34 @@ def test_identical_reupload_reuses_version_but_changed_markdown_creates_new_one(
     assert (document_dir / 'current_version.txt').read_text() == 'v002'
     assert (document_dir / 'versions/v002/02_work/document.md').read_text() == '# changed authoritative markdown'
     assert all((document_dir / p).read_bytes() == data for p, data in original.items())
+
+
+def test_uploaded_snapshot_is_sealed_and_shared_with_assembly(comparison_dir):
+    from backend.app.services.project_assemblies import service
+    stage_upload.replace_stage_from_folder("object-1", "stage_1", _folder_payload("design"), "design")
+    version = comparison_dir / "stage_1/documents/design/versions/v001"
+    original = version / "01_input/design.pdf"
+    work = version / "02_work/document.pdf"
+    assert original.samefile(work) and not original.stat().st_mode & 0o222
+    blob = service._blob(comparison_dir / "assemblies", work, service._sha(work))
+    assert original.samefile(blob)
+    work.unlink()
+    work.write_bytes(b"replacement")
+    assert original.read_bytes() == blob.read_bytes() != work.read_bytes()
+
+
+def test_import_falls_back_to_copy_on_link_error(tmp_path, monkeypatch):
+    original = tmp_path / "01_input/document.pdf"
+    original.parent.mkdir()
+    original.write_bytes(b"data")
+
+    def denied(*args):
+        raise PermissionError()
+
+    monkeypatch.setattr(stage_storage.os, "link", denied)
+    stage_storage._canonical_work_files(tmp_path, [original], original)
+    work = tmp_path / "02_work/document.pdf"
+    assert work.read_bytes() == original.read_bytes() and not work.samefile(original)
+    from backend.app.services.project_assemblies import service
+    blob = service._blob(tmp_path / "assemblies", work, service._sha(work))
+    assert blob.read_bytes() == b"data" and not blob.samefile(work)

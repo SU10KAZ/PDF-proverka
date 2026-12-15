@@ -347,6 +347,25 @@ def _blob(root: Path, source: Path, expected_sha: str) -> Path:
             raise AssemblyError("BLOB_HASH_MISMATCH", "Повреждён локальный снимок источника")
         return destination
     destination.parent.mkdir(parents=True, exist_ok=True)
+    # Only comparison imports have sealed input snapshots. Other project
+    # documents can change in place and still need an independent copy.
+    if (source.parent.name == "02_work" and not source.is_symlink()
+            and source.stat().st_mode & 0o222 == 0 and source.is_file()
+            and source.stat().st_nlink > 1):
+        inputs = source.parent.parent / "01_input"
+        if inputs.is_dir() and any(not f.is_symlink() and f.samefile(source) for f in inputs.iterdir()):
+            if _sha(source) != expected_sha:
+                raise AssemblyError("SOURCE_CHANGED", "Источник изменился во время фиксации")
+            try:
+                os.link(source, destination)
+            except FileExistsError:
+                if _sha(destination) != expected_sha:
+                    raise AssemblyError("BLOB_HASH_MISMATCH", "Повреждён снимок источника")
+                return destination
+            except OSError:
+                pass
+            else:
+                return destination
     fd, temporary_name = tempfile.mkstemp(prefix=".blob-", dir=destination.parent)
     temporary = Path(temporary_name)
     try:
@@ -356,11 +375,15 @@ def _blob(root: Path, source: Path, expected_sha: str) -> Path:
             os.fsync(out.fileno())
         if _sha(temporary) != expected_sha:
             raise AssemblyError("SOURCE_CHANGED", f"Источник изменился во время фиксации: {source.name}")
+        temporary.chmod(0o444)
         try:
             os.link(temporary, destination)
         except FileExistsError:
-            pass
-        destination.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            if _sha(destination) != expected_sha:
+                raise AssemblyError("BLOB_HASH_MISMATCH", "Повреждён снимок источника")
+        except OSError:
+            # The temporary copy is verified and on the destination volume.
+            os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)
     return destination

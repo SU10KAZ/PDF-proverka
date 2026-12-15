@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 from datetime import datetime, timezone
@@ -206,7 +207,15 @@ def _canonical_work_files(version_dir: Path, sources: list[Path], pdf: Path) -> 
     for canonical, source in selections.items():
         if source is None:
             continue
-        shutil.copy2(source, work / canonical)
+        # Only link the private, versioned snapshot, never the uploaded tree.
+        snapshot = version_dir / "01_input" / source.name
+        snapshot.chmod(0o400)
+        try:
+            os.link(snapshot, work / canonical)
+        except FileExistsError:
+            raise
+        except OSError:
+            shutil.copy2(snapshot, work / canonical)
         mapping[canonical] = source.name
     return mapping
 
