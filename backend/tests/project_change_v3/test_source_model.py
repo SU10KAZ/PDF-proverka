@@ -27,3 +27,15 @@ def test_report_reads_exact_source_run(monkeypatch, tmp_path):
     assert calls == [('s', 'p', 'historical')]
     with pytest.raises(ValueError):
         source_model.for_run('s', 'p', 'current')
+
+
+def test_source_model_accepts_profile_reasoning_medium_and_legacy_xhigh():
+    base = {
+        'provider': 'antigravity_cli_subscription',
+        'model': 'gemini-4-neon-medium',
+        'model_profile': 'agy_neon_m',
+    }
+    assert source_model.from_state({'provenance': {**base, 'reasoning': 'medium'}}).key == 'agy_neon_m'
+    assert source_model.from_state({'provenance': {**base, 'reasoning': 'xhigh'}}).key == 'agy_neon_m'
+    with pytest.raises(ValueError):
+        source_model.from_state({'provenance': {**base, 'reasoning': 'invalid'}})

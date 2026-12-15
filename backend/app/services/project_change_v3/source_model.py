@@ -11,7 +11,7 @@ def from_state(state):
     profile = matches[0]
     if provenance.get('model_profile') not in (None, '', profile.key):
         raise ValueError('Профиль и модель исходного прогона не совпадают.')
-    if provenance.get('reasoning') not in (None, REASONING):
+    if provenance.get('reasoning') not in (None, REASONING, profile.reasoning):
         raise ValueError('Режим reasoning исходного прогона не поддерживается.')
     return profile
 
