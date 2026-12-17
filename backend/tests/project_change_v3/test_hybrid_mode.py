@@ -479,6 +479,27 @@ def test_transient_break_of_a_drawing_answer_is_asked_again(env, monkeypatch):
     assert len(mining) == 2 and mining[1].endswith("_RETRY_1")
 
 
+def test_exhausted_structured_output_retries_of_a_text_answer_is_asked_again(env, monkeypatch):
+    """17.12.2026: CLI Claude исчерпал свои повторы StructuredOutput (O3N6) — пара падала без повтора."""
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    base = handlers()
+    calls = {"n": 0}
+
+    def text(**request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ProviderError("ERROR_MAX_STRUCTURED_OUTPUT_RETRIES",
+                                "root: must have required property 'portion_pair'")
+        return base["MAPPING"](**request)
+
+    fake = HybridFake(handlers={**base, "MAPPING": text})
+    set_test_provider(fake)
+    state = run(env, model_profile="opus55")
+    assert state["reason_code"] == "v3_completed", state
+    mapping = [c["call_id"] for c in fake.calls if c["stage"] == "MAPPING"]
+    assert any(call_id.endswith("_RETRY_1") for call_id in mapping), mapping
+
+
 def test_transient_break_twice_still_fails_the_pair(env, monkeypatch):
     monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
     base = handlers()

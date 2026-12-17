@@ -60,7 +60,10 @@ MAX_ATTEMPTS = 2
 #: TRANSIENT here is what the call pool did not already retry as an overload (429, «overloaded»): e.g. the
 #: Claude CLI exiting before its final ``result`` line was written in full.  10.12.2026: four such breaks
 #: on one Opus pair (G004, G011, G013, G015), each with a complete answer in the stream, failed the run.
-RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read", "TRANSIENT"}
+#: ERROR_MAX_STRUCTURED_OUTPUT_RETRIES: Claude CLI gave up after its own StructuredOutput retries (the model
+#: kept sending one hint as the whole answer).  17.12.2026: O3N6 of p898e51d0fc failed the pair, 23 of 24
+#: requests accepted.
+RETRYABLE_CODES = {"schema_invalid", "provider_images_not_read", "TRANSIENT", "ERROR_MAX_STRUCTURED_OUTPUT_RETRIES"}
 CLOSING = ("MERGED_INTO_CHANGE", "COVERED_BY_EXISTING")
 CARD_KEYS = ("projectchange_id", "engineering_subject", "scope", "locations", "change_summary", "old_state",
              "new_state", "changed_parameters", "evidence_items", "confidence", "why_one_event")
