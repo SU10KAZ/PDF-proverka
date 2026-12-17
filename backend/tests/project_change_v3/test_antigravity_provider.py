@@ -101,8 +101,10 @@ def test_model_mismatch_is_refused(agy, monkeypatch):
 
 def test_profiles_pick_the_antigravity_transport(monkeypatch):
     from backend.app.services.project_change_v3 import contracts, provider as provider_mod
-    for key, model in (("agy_neon", "gemini-4-neon-xhigh"), ("agy_neon_m", "gemini-4-neon-medium"),
-                       ("agy_carbon", "gemini-4-carbon-high"), ("agy_hydrogen", "gemini-4-hydrogen-xhigh")):
+    for key, model in (("agy_neon", "gemini-4-neon-xhigh"), ("agy_neon_h", "gemini-4-neon-high"),
+                       ("agy_neon_m", "gemini-4-neon-medium"), ("agy_neon_l", "gemini-4-neon-low"),
+                       ("agy_carbon", "gemini-4-carbon-high"), ("agy_carbon_m", "gemini-4-carbon-medium"),
+                       ("agy_hydrogen", "gemini-4-hydrogen-xhigh")):
         with contracts.use_profile(contracts.MODEL_PROFILES[key]):
             chosen = provider_mod.get_provider()
         assert isinstance(chosen, ap.AntigravityProvider) and chosen.model == model
