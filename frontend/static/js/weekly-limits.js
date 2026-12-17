@@ -8,8 +8,9 @@
             const values = Vue.ref({});
             const panel = Vue.ref(null);
             const failed = Vue.ref(false);
+            const loading = Vue.ref(false);
             const now = Vue.ref(Date.now() / 1000);
-            let busy = false, timer, last = 0;
+            let timer, last = 0;
             const time = seconds => new Date(seconds * 1000).toLocaleString('ru-RU', {
                 month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
             });
@@ -21,40 +22,45 @@
                     text: valid ? data.remaining.toLocaleString('ru-RU') + '%' : '—',
                     info: valid ? 'Замер ' + time(data.observed_at) + ' · сброс ' + time(data.resets_at) : 'Нет данных'};
             }));
-            async function update() {
+            async function update(force = false) {
                 now.value = Date.now() / 1000;
-                if (busy || document.hidden || now.value - last < 55) return;
-                busy = true;
+                if (loading.value) return;
+                if (!force && (document.hidden || now.value - last < 55)) return;
+                loading.value = true;
                 last = now.value;
                 const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 15000);
+                const timeout = setTimeout(() => controller.abort(), 20000);
                 try {
-                    const response = await fetch('/api/usage/weekly-limits', {signal: controller.signal, cache: 'no-store'});
+                    const url = force ? '/api/usage/weekly-limits?refresh=1' : '/api/usage/weekly-limits';
+                    const response = await fetch(url, {signal: controller.signal, cache: 'no-store'});
                     if (!response.ok) throw new Error();
                     values.value = await response.json();
+                    now.value = Date.now() / 1000;
                     failed.value = false;
                 } catch (_) {
                     failed.value = true;
                 } finally {
                     clearTimeout(timeout);
-                    busy = false;
+                    loading.value = false;
                 }
             }
+            const poll = () => update(false);
+            const refresh = () => update(true);
             function outside(event) {
                 if (panel.value && !panel.value.contains(event.target)) panel.value.open = false;
             }
             Vue.onMounted(() => {
-                update();
-                timer = setInterval(update, 60000);
-                document.addEventListener('visibilitychange', update);
+                poll();
+                timer = setInterval(poll, 60000);
+                document.addEventListener('visibilitychange', poll);
                 document.addEventListener('pointerdown', outside);
             });
             Vue.onUnmounted(() => {
                 clearInterval(timer);
-                document.removeEventListener('visibilitychange', update);
+                document.removeEventListener('visibilitychange', poll);
                 document.removeEventListener('pointerdown', outside);
             });
-            return {rows, panel, failed};
+            return {rows, panel, failed, loading, refresh};
         },
         template: `
         <details class="weekly-limits" ref="panel" @keydown.esc="panel.open = false">
@@ -65,7 +71,12 @@
             </span>
           </summary>
           <div class="weekly-details">
-            <strong>Остаток недельного лимита</strong>
+            <header class="weekly-details-head">
+              <strong>Остаток недельного лимита</strong>
+              <button type="button" class="weekly-refresh-btn" :disabled="loading" @click="refresh">
+                {{ loading ? 'Обновляю…' : 'Обновить' }}
+              </button>
+            </header>
             <div v-for="row of rows" :key="row.id">
               {{ row.label }} <b :class="{'weekly-low':row.low}">{{ row.text }}</b>
               <small>{{ row.info }}</small>

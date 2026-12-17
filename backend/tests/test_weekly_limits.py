@@ -91,3 +91,68 @@ def test_one_unavailable_provider_does_not_break_others(monkeypatch):
         raise OSError()
     monkeypatch.setattr(limits, '_codex', offline)
     assert limits.weekly_limits() == {'claude': None, 'codex': None}
+
+
+def test_agy_token_change_invalidates_cache(monkeypatch, tmp_path):
+    import os
+
+    monkeypatch.setattr(limits, '_cache', {})
+    monkeypatch.setattr(limits.Path, 'home', lambda: tmp_path)
+    monkeypatch.setattr(limits, '_claude', lambda *_: None)
+    monkeypatch.setattr(limits, '_codex', lambda *_: None)
+    gemini_dir = tmp_path / '.gemini'
+    gemini_dir.mkdir()
+    token = gemini_dir / 'jetski-standalone-oauth-token-unified'
+    token.write_text('account-1')
+    calls = iter([1, 100, 95])
+
+    def read(home, now):
+        left = next(calls)
+        if left == 100:
+            # Simulates agy refreshing its own OAuth token during measurement.
+            token.write_text('account-2-refreshed')
+            os.utime(token, ns=(2_000_000_000, 2_000_000_000))
+        return {'gemini': limits._reading(left, now, now + 300, now)}
+
+    monkeypatch.setattr(limits, '_agy', read)
+    assert limits.weekly_limits()['gemini']['remaining'] == 1
+    assert limits.weekly_limits()['gemini']['remaining'] == 1
+    replacement = gemini_dir / 'jetski-standalone-oauth-token-unified.tmp'
+    replacement.write_text('account-2')
+    replacement.replace(token)
+    assert limits.weekly_limits()['gemini']['remaining'] == 100
+    assert limits.weekly_limits()['gemini']['remaining'] == 100
+
+
+def test_weekly_limits_refresh_bypasses_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(limits, '_cache', {})
+    monkeypatch.setattr(limits.Path, 'home', lambda: tmp_path)
+    claude_calls = iter([87, 99])
+    codex_calls = iter([5, 80])
+    agy_calls = iter([1, 100])
+    monkeypatch.setattr(limits, '_claude', lambda home, now: limits._reading(next(claude_calls), now, now + 300, now))
+    monkeypatch.setattr(limits, '_codex', lambda home, now: limits._reading(next(codex_calls), now, now + 300, now))
+    monkeypatch.setattr(limits, '_agy', lambda home, now: {'gemini': limits._reading(next(agy_calls), now, now + 300, now)})
+
+    first = limits.weekly_limits()
+    assert first['claude']['remaining'] == 87
+    assert first['codex']['remaining'] == 5
+    assert first['gemini']['remaining'] == 1
+
+    cached = limits.weekly_limits()
+    assert cached['gemini']['remaining'] == 1
+
+    refreshed = limits.weekly_limits(refresh=True)
+    assert refreshed['claude']['remaining'] == 99
+    assert refreshed['codex']['remaining'] == 80
+    assert refreshed['gemini']['remaining'] == 100
+
+
+def test_weekly_limits_router_forwards_refresh(monkeypatch):
+    from backend.app.api.routers import usage
+
+    seen = []
+    monkeypatch.setattr(limits, 'weekly_limits', lambda refresh=False: seen.append(refresh) or {'ok': refresh})
+    assert usage.get_weekly_limits() == {'ok': False}
+    assert usage.get_weekly_limits(refresh=True) == {'ok': True}
+    assert seen == [False, True]

@@ -310,6 +310,16 @@
 .weekly-details div { padding: 7px 0; border-top: 1px solid var(--border2); margin-top: 5px; }
 .weekly-details b { float: right; }
 .weekly-details small { display: block; margin-top: 4px; color: var(--text2); font-size: 11px; }
+.weekly-details-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.weekly-refresh-btn {
+  border: 1px solid var(--border2); background: var(--card2-bg); color: var(--text);
+  border-radius: 6px; padding: 3px 9px; font-size: 11px; line-height: 1.4; cursor: pointer;
+  white-space: nowrap;
+}
+.weekly-refresh-btn:hover:not(:disabled) { border-color: var(--text2); }
+.weekly-refresh-btn:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 1180px) {
   .weekly-limits { order: 5; flex: 1 0 100%; min-width: 0; }
   .weekly-limits summary { justify-content: center; }

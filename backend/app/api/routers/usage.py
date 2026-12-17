@@ -15,9 +15,9 @@ router = APIRouter(prefix="/api/usage", tags=["usage"], dependencies=[Depends(re
 
 
 @router.get("/weekly-limits")
-def get_weekly_limits():
+def get_weekly_limits(refresh: bool = False):
     from backend.app.services.common.weekly_limits import weekly_limits
-    return weekly_limits()
+    return weekly_limits(refresh=refresh)
 
 
 @router.get("/counters")

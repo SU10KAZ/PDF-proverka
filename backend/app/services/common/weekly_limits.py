@@ -41,6 +41,16 @@ def _auth_stamp(home):
         return root, None
 
 
+def _agy_auth_stamp(home):
+    # Invalidate on login/logout without reading credentials or caching account IDs.
+    token = home / '.gemini' / 'jetski-standalone-oauth-token-unified'
+    try:
+        stat = token.stat()
+        return token, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+    except OSError:
+        return token, None
+
+
 class _PortalCodex(CodexProviderAdapter):
     def provider_env(self):
         return {**super().provider_env(), 'CODEX_HOME': str(_codex_home(self.home.home))}
@@ -105,22 +115,25 @@ _lock = threading.Lock()
 _cache = {}
 
 
-def weekly_limits():
+def weekly_limits(refresh: bool = False):
     """Share reads across tabs. Keep account files and CLI output off the wire."""
     with _lock:
         now = time.time()
         data = {}
         for name, read, ttl in [('claude', _claude, 60), ('codex', _codex, 60), ('antigravity', _agy, 600)]:
             home = Path.home()
-            stamp = _auth_stamp(home) if name == 'codex' else None
+            stamp = (_auth_stamp(home) if name == 'codex'
+                     else _agy_auth_stamp(home) if name == 'antigravity' else None)
             expires, value, cached_stamp = _cache.get(name, (0, None, None))
-            if expires <= now or stamp != cached_stamp:
+            if refresh or expires <= now or stamp != cached_stamp:
                 try:
                     value = read(home, now)
                 except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
                     value = None
                 if name == 'codex' and stamp != _auth_stamp(home):
                     value = None
+                if name == 'antigravity':
+                    stamp = _agy_auth_stamp(home)
                 _cache[name] = now + (ttl if value else 60), value, stamp
             if name == 'antigravity':
                 data.update(value or {})
