@@ -50,7 +50,7 @@ function mountWidget({fetchImpl} = {}) {
 }
 
 const flushMicrotasks = async () => {
-    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    for (let i = 0; i < 16; i += 1) await Promise.resolve();
 };
 
 describe('WeeklyLimits widget', () => {
@@ -113,5 +113,85 @@ describe('WeeklyLimits widget', () => {
         expect(template).toContain('@click="refresh"');
         expect(template).toContain(':disabled="loading"');
         expect(template).toContain('Обновить');
+    });
+
+    it('supports Antigravity OAuth account switching in dropdown', async () => {
+        const future = Date.now() / 1000 + 7200;
+        const calls = [];
+        const fetchImpl = async (url, options = {}) => {
+            calls.push({url, options});
+            if (url === '/api/usage/weekly-limits') {
+                return {
+                    ok: true,
+                    json: async () => ({gemini: {remaining: 1, observed_at: Date.now() / 1000, resets_at: future}}),
+                };
+            }
+            if (url === '/api/usage/antigravity/auth') {
+                return {
+                    ok: true,
+                    json: async () => ({signed_in: true, email: 'old@gmail.com', pending: false}),
+                };
+            }
+            if (url === '/api/usage/antigravity/auth/start') {
+                return {
+                    ok: true,
+                    json: async () => ({session_id: 'sess-1', auth_url: 'https://accounts.google.com/o/oauth2/auth?x=1'}),
+                };
+            }
+            if (url === '/api/usage/antigravity/auth/complete') {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        status: 'ok',
+                        signed_in: true,
+                        email: 'z7488030@gmail.com',
+                        limits: {gemini: {remaining: 100, observed_at: Date.now() / 1000, resets_at: future}},
+                    }),
+                };
+            }
+            if (url === '/api/usage/antigravity/auth/cancel') {
+                return {ok: true, json: async () => ({status: 'cancelled'})};
+            }
+            throw new Error('Unexpected URL ' + url);
+        };
+
+        const {setupResult, mounted, template} = mountWidget({fetchImpl});
+        mounted[0]();
+        await flushMicrotasks();
+
+        setupResult.panel.value = {open: true, contains: () => false};
+        await setupResult.onToggle();
+        await flushMicrotasks();
+        expect(setupResult.agyLoaded.value).toBe(true);
+        expect(setupResult.agyEmail.value).toBe('old@gmail.com');
+
+        await setupResult.startAgySwitch();
+        expect(setupResult.agyAuthUrl.value).toBe('https://accounts.google.com/o/oauth2/auth?x=1');
+        expect(setupResult.agySessionId.value).toBe('sess-1');
+        const startCall = calls.find(c => c.url === '/api/usage/antigravity/auth/start');
+        expect(startCall.options.method).toBe('POST');
+        expect(startCall.options.headers['X-Requested-With']).toBe('AuditManager');
+
+        setupResult.agyCode.value = '4/0A-new-code';
+        await setupResult.completeAgySwitch();
+        const completeCall = calls.find(c => c.url === '/api/usage/antigravity/auth/complete');
+        expect(completeCall.options.method).toBe('POST');
+        expect(completeCall.options.headers['X-Requested-With']).toBe('AuditManager');
+        expect(JSON.parse(completeCall.options.body)).toEqual({session_id: 'sess-1', code: '4/0A-new-code'});
+        expect(setupResult.agyEmail.value).toBe('z7488030@gmail.com');
+        expect(setupResult.agyAuthUrl.value).toBe('');
+        expect(setupResult.rows.value.find(r => r.id === 'gemini').text).toBe('100%');
+
+        await setupResult.startAgySwitch();
+        await setupResult.cancelAgySwitch();
+        const cancelCall = calls.find(c => c.url === '/api/usage/antigravity/auth/cancel');
+        expect(cancelCall.options.method).toBe('POST');
+        expect(setupResult.agyAuthUrl.value).toBe('');
+        expect(setupResult.agySessionId.value).toBe('');
+
+        expect(template).toContain('@toggle="onToggle"');
+        expect(template).toContain('@click="startAgySwitch"');
+        expect(template).toContain('@click="completeAgySwitch"');
+        expect(template).toContain('@click="cancelAgySwitch"');
     });
 });

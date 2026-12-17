@@ -20,6 +20,40 @@ def get_weekly_limits(refresh: bool = False):
     return weekly_limits(refresh=refresh)
 
 
+@router.get("/antigravity/auth")
+def get_antigravity_auth_status():
+    from backend.app.services.common import antigravity_auth
+    return antigravity_auth.auth_status()
+
+
+@router.post("/antigravity/auth/start")
+def start_antigravity_auth():
+    from backend.app.services.common import antigravity_auth
+    try:
+        return antigravity_auth.start_login()
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/antigravity/auth/complete")
+def complete_antigravity_auth(payload: dict = Body(...)):
+    from backend.app.services.common import antigravity_auth
+    session_id = str((payload or {}).get("session_id") or "")
+    code = str((payload or {}).get("code") or "")
+    try:
+        return antigravity_auth.complete_login(session_id, code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/antigravity/auth/cancel")
+def cancel_antigravity_auth():
+    from backend.app.services.common import antigravity_auth
+    return antigravity_auth.cancel_login()
+
+
 @router.get("/counters")
 async def get_counters():
     """Получить текущие значения трёх счётчиков (сессия, 5ч окно, неделя).

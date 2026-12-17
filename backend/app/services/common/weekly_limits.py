@@ -43,12 +43,18 @@ def _auth_stamp(home):
 
 def _agy_auth_stamp(home):
     # Invalidate on login/logout without reading credentials or caching account IDs.
-    token = home / '.gemini' / 'jetski-standalone-oauth-token-unified'
-    try:
-        stat = token.stat()
-        return token, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
-    except OSError:
-        return token, None
+    tokens = (
+        home / '.gemini' / 'antigravity-cli' / 'antigravity-oauth-token',
+        home / '.gemini' / 'jetski-standalone-oauth-token-unified',
+    )
+    stamps = []
+    for token in tokens:
+        try:
+            stat = token.stat()
+            stamps.append((token, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns))
+        except OSError:
+            stamps.append((token, None))
+    return tuple(stamps)
 
 
 class _PortalCodex(CodexProviderAdapter):
@@ -90,9 +96,11 @@ def _codex(home, now):
 
 
 def _agy(home, now):
+    from backend.app.services.common.antigravity_auth import clean_agy_env
+
     result = subprocess.run([str(home / '.gemini/bin/agy'), 'usage', '--json'],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=10, check=True, cwd=home)
+                            timeout=10, check=True, cwd=home, env=clean_agy_env(home))
     report = json.loads(result.stdout)
     values = {}
     if report.get('status') != 'SUCCESS':

@@ -100,9 +100,9 @@ def test_agy_token_change_invalidates_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(limits.Path, 'home', lambda: tmp_path)
     monkeypatch.setattr(limits, '_claude', lambda *_: None)
     monkeypatch.setattr(limits, '_codex', lambda *_: None)
-    gemini_dir = tmp_path / '.gemini'
-    gemini_dir.mkdir()
-    token = gemini_dir / 'jetski-standalone-oauth-token-unified'
+    cli_dir = tmp_path / '.gemini' / 'antigravity-cli'
+    cli_dir.mkdir(parents=True)
+    token = cli_dir / 'antigravity-oauth-token'
     token.write_text('account-1')
     calls = iter([1, 100, 95])
 
@@ -117,11 +117,24 @@ def test_agy_token_change_invalidates_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(limits, '_agy', read)
     assert limits.weekly_limits()['gemini']['remaining'] == 1
     assert limits.weekly_limits()['gemini']['remaining'] == 1
-    replacement = gemini_dir / 'jetski-standalone-oauth-token-unified.tmp'
+    replacement = cli_dir / 'antigravity-oauth-token.tmp'
     replacement.write_text('account-2')
     replacement.replace(token)
     assert limits.weekly_limits()['gemini']['remaining'] == 100
     assert limits.weekly_limits()['gemini']['remaining'] == 100
+
+
+def test_agy_uses_clean_env(monkeypatch, tmp_path):
+    monkeypatch.setenv('ANTIGRAVITY_LS_ADDRESS', '127.0.0.1:4444')
+    now = 1800000000
+
+    def usage(command, **kwargs):
+        assert 'ANTIGRAVITY_LS_ADDRESS' not in kwargs['env']
+        assert kwargs['env']['HOME'] == str(tmp_path)
+        return SimpleNamespace(stdout=json.dumps(dict(status='SUCCESS', response='')))
+
+    monkeypatch.setattr(limits.subprocess, 'run', usage)
+    assert limits._agy(tmp_path, now) == {}
 
 
 def test_weekly_limits_refresh_bypasses_cache(monkeypatch, tmp_path):
