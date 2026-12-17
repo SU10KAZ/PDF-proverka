@@ -202,8 +202,10 @@ def prepare_side(
             modality = _modality(block.get("block_type"), tables)
             if md_types.get(block["block_id"]) == "TEXT":
                 modality = _modality("text", tables)
-            if not stamp_metadata and modality in {"TEXT", "TABLE"} and (block["block_id"] not in md or not body):
+            if not stamp_metadata and modality in {"TEXT", "TABLE"} and block["block_id"] not in md:
                 raise SourcePreparationError(f"{side} authoritative Markdown missing for block {block['block_id']}")
+            if not stamp_metadata and modality in {"TEXT", "TABLE"} and not body:
+                text_source = "STRUCTURED_MD_EMPTY"
             bbox = _block_bbox(block)
             crop_ref = ""
             if modality == "GRAPHIC":

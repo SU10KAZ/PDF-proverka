@@ -114,3 +114,26 @@ def test_stamp_without_separate_block_uses_md_metadata(synthetic_pair, monkeypat
     assert record['structured_md'] == expected
     assert record['text_source'] == origin
     assert record['graphic_crop_ref'] == ''
+
+
+def test_empty_authoritative_md_block_is_allowed_without_pdf_fallback(synthetic_pair, monkeypatch):
+    import fitz
+    monkeypatch.setattr(fitz.Page, 'get_text', lambda *a, **k: pytest.fail('PDF text extraction'))
+    paths = synthetic_pair['old']
+    blocks_path = paths['blocks']
+    data = json.loads(blocks_path.read_text())
+    empty_blk = dict(data['blocks'][0], block_id='empty-text-blk', block_type='text')
+    data['blocks'].append(empty_blk)
+    blocks_path.write_text(json.dumps(data))
+    md = paths.get('markdown') or paths.get('md')
+    md.write_text(
+        md.read_text()
+        + '\n### BLOCK #99 [TEXT]: empty-text-blk\n\n> **Stamp:** Code: TEST | Sheet: 1\n'
+    )
+    _prepare(synthetic_pair)
+    blocks = source_prep.load_page_record(synthetic_pair['work'], 'OLD', 1)['blocks']
+    record = next(b for b in blocks if b['block_id'] == 'empty-text-blk')
+    assert record['modality'] == 'TEXT'
+    assert record['structured_md'] == ''
+    assert record['text_source'] == 'STRUCTURED_MD_EMPTY'
+    assert record['graphic_crop_ref'] == ''
