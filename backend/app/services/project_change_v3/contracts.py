@@ -151,9 +151,9 @@ class ModelProfile:
 
 
 MODEL_PROFILES: dict[str, ModelProfile] = {
-    "mixed63": ModelProfile("mixed63", "Astra 6.3 + Sol 6.2 · основной", "codex",
+    "mixed63": ModelProfile("mixed63", "Codex · Стандартный", "codex",
                             "codex_cli_subscription", "gpt-6.3-astra", "ProjectChange V3 / Astra + Sol"),
-    "mixed63_eco": ModelProfile("mixed63_eco", "Astra 6.3 + Sol 6.2 · экономичный", "codex",
+    "mixed63_eco": ModelProfile("mixed63_eco", "Codex · Быстрый", "codex",
                                 "codex_cli_subscription", "gpt-6.3-astra", "ProjectChange V3 / Astra + Sol Eco"),
     # Current choices (19.11.2026): Astra 6.2, Sol 6.2, Opus 5.5, Sonnet 5.5.
     # gpt-6.2-* are listed only by codex-cli >= 0.169; claude-sonnet-5-5 is
@@ -236,6 +236,15 @@ def profile_reasoning(key: str, model: str) -> str:
         if str(model or "").endswith(f"-{suffix}"):
             return suffix
     return REASONING
+
+
+def _codex_choices(key: str) -> tuple[str, ...]:
+    # The same environment file is used by older releases during rollback.
+    if key == "sol62" and os.environ.get("PROJECT_COMPARISON_V3_CODEX_MODES", "").strip() == "1":
+        return ("mixed63", "mixed63_eco")
+    return (key,)
+
+
 def _startup_default_key() -> str:
     """The installation default: ``PROJECT_COMPARISON_V3_DEFAULT_PROFILE`` or the provider's legacy default.
 
@@ -246,7 +255,7 @@ def _startup_default_key() -> str:
         return "astra62" if PROVIDER_SELECTION == "codex" else "opus5"
     if raw not in MODEL_PROFILES:
         raise ValueError(f"PROJECT_COMPARISON_V3_DEFAULT_PROFILE: unknown profile {raw!r}")
-    return raw
+    return _codex_choices(raw)[0]
 
 
 DEFAULT_PROFILE_KEY = _startup_default_key()
@@ -263,7 +272,7 @@ def profile_choices() -> list[ModelProfile]:
     unknown = [key for key in keys if key not in MODEL_PROFILES]
     if unknown:
         raise ValueError(f"PROJECT_COMPARISON_V3_MODEL_CHOICES: unknown profiles {unknown}")
-    ordered = [DEFAULT_PROFILE_KEY, *[key for key in keys if key != DEFAULT_PROFILE_KEY]]
+    ordered = dict.fromkeys([DEFAULT_PROFILE_KEY, *(choice for key in keys for choice in _codex_choices(key))])
     return [MODEL_PROFILES[key] for key in ordered]
 
 

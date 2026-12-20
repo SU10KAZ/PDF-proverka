@@ -1081,7 +1081,9 @@ def _v3_model_choices() -> dict[str, Any]:
     for p in choices:
         item = {"code": p.key, "label": p.label, "model": p.model, "lane": p.lane}
         if p.key in mixed.KEYS:
-            item.update(comparison_modes=["standard"], stage_models=mixed.routes(p.key))
+            item.update(comparison_modes=["standard"], stage_models=mixed.routes(p.key),
+                        group="codex", group_label="Codex",
+                        mode_label="Стандартный" if p.key == mixed.MAIN else "Быстрый")
         meta = v3_contracts.PROFILE_THINKING_GROUPS.get(p.key)
         if meta:
             item["group"], item["group_label"], item["thinking_level"] = meta

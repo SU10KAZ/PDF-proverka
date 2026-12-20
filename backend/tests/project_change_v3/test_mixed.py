@@ -118,3 +118,19 @@ def test_usage_excludes_imports_and_marks_incomplete_calls():
 
 def test_distinct_buildings_trigger_review_even_when_confirmed():
     assert mixed.requires_review({}, dict(verdict="CONFIRMED", explanation="Корпус 4 и корпус №1"))
+
+
+def test_codex_menu_replaces_sol_and_keeps_donors(monkeypatch):
+    from backend.app.api.routers.stage_comparison import _v3_model_choices
+
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_CODEX_MODES", "1")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_DEFAULT_PROFILE", "sol62")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "sol62,opus55,agy_neon,agy_neon_m")
+    monkeypatch.setattr(contracts, "DEFAULT_PROFILE_KEY", contracts._startup_default_key())
+    menu = _v3_model_choices()
+    assert menu["default"] == mixed.MAIN
+    assert [p["code"] for p in menu["items"]] == [mixed.MAIN, mixed.ECONOMY, "opus55", "agy_neon", "agy_neon_m"]
+    assert [p["mode_label"] for p in menu["items"] if p.get("group_label") == "Codex"] == ["Стандартный", "Быстрый"]
+    assert contracts.resolve_profile("sol62", donor=True).key == "sol62"
+    with pytest.raises(ValueError):
+        contracts.resolve_profile("sol62")

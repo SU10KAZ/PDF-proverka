@@ -13533,7 +13533,7 @@ const app = createApp({
             const options = scV3ModelOptions.value || [];
             const current = options.find(item => item.code === scV3Model.value);
             if (!current || !current.group) return [];
-            return options.filter(item => item.group === current.group && item.thinking_level);
+            return options.filter(item => item.group === current.group && (item.thinking_level || item.mode_label));
         });
         const scResumeDialog = ref(null);
         const scV3Parallelism = ref(5);

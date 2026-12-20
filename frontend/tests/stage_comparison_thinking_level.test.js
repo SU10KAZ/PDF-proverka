@@ -50,6 +50,24 @@ const ALL_MODELS = [
     },
 ];
 
+it('Codex объединяет два режима и запоминает быстрый при переключении модели', () => {
+    const c = harness();
+    const codex = {lane: 'codex', group: 'codex', group_label: 'Codex', comparison_modes: ['standard']};
+    c.scV3ModelOptions.value = [
+        {...codex, code: 'mixed63', mode_label: 'Стандартный'},
+        {...codex, code: 'mixed63_eco', mode_label: 'Быстрый'},
+        ...ALL_MODELS.slice(1),
+    ];
+    c.scSelectV3Model('mixed63');
+    expect(c.scV3ModelChoices.value.map(x => x.label)).toEqual(['Codex', ALL_MODELS[1].label, ALL_MODELS[2].group_label]);
+    expect(c.scV3ThinkingOptions.value.map(x => x.mode_label)).toEqual(['Стандартный', 'Быстрый']);
+    c.scSelectV3Model('mixed63_eco');
+    expect(c.scComparisonLaunchModeVisible('HYBRID')).toBe(false);
+    c.scSelectV3Model('opus55');
+    expect(c.scV3ModelChoices.value[0].code).toBe('mixed63_eco');
+    expect(html).toContain('Режим Codex');
+});
+
 describe('выбор уровня мышления XHigh / Medium для Gemini 4 Neon', () => {
     it('сворачивает варианты Neon в одну строку модели и показывает переключатель уровня только при выборе Neon', () => {
         const c = harness();
@@ -99,7 +117,7 @@ describe('выбор уровня мышления XHigh / Medium для Gemini 
     it('рендерит блок «Уровень мышления» в окне запуска сравнения', () => {
         expect(html).toContain('v-for="option in scV3ModelChoices" :key="option.group || option.code"');
         expect(html).toContain('v-if="scV3ThinkingOptions.length > 1"');
-        expect(html).toContain('<legend>Уровень мышления</legend>');
-        expect(html).toContain('<span>{{ effort.thinking_level }}</span>');
+        expect(html).toContain('<legend v-else>Уровень мышления</legend>');
+        expect(html).toContain('<span>{{ effort.mode_label || effort.thinking_level }}</span>');
     });
 });

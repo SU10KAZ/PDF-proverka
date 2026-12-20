@@ -8181,13 +8181,14 @@
                     </label>
                 </fieldset>
                 <fieldset v-if="scV3ThinkingOptions.length > 1" class="sc-v3-model-choice">
-                    <legend>Уровень мышления</legend>
+                    <legend v-if="scV3ThinkingOptions[0].mode_label">Режим Codex</legend>
+                    <legend v-else>Уровень мышления</legend>
                     <label v-for="effort in scV3ThinkingOptions" :key="effort.code"
                            :class="{'is-selected': scV3Model === effort.code}">
                         <input type="radio" name="sc-v3-thinking" :value="effort.code"
                                :checked="scV3Model === effort.code" :disabled="scComparisonLaunchBusy"
                                @change="scSelectV3Model(effort.code)">
-                        <span>{{ effort.thinking_level }}</span>
+                        <span>{{ effort.mode_label || effort.thinking_level }}</span>
                     </label>
                 </fieldset>
                 <fieldset class="sc-v3-model-choice">
@@ -8206,7 +8207,7 @@
                             type="button" class="btn btn-secondary pause-modal__option"
                             :disabled="scComparisonLaunchBusy || !scComparisonLaunchModeAllowed(mode.code)"
                             @click="scStartComparisonLaunch(mode.code)">
-                        <strong>{{ mode.label }}</strong>
+                        <strong>{{ scV3ThinkingOptions[0]?.mode_label ? 'Запустить сравнение' : mode.label }}</strong>
                         <span v-if="mode.note">{{ mode.note }}</span>
                     </button>
                 </div>
