@@ -104,7 +104,9 @@ def test_profiles_pick_the_antigravity_transport(monkeypatch):
     for key, model in (("agy_neon", "gemini-4-neon-xhigh"), ("agy_neon_h", "gemini-4-neon-high"),
                        ("agy_neon_m", "gemini-4-neon-medium"), ("agy_neon_l", "gemini-4-neon-low"),
                        ("agy_carbon", "gemini-4-carbon-high"), ("agy_carbon_m", "gemini-4-carbon-medium"),
-                       ("agy_hydrogen", "gemini-4-hydrogen-xhigh")):
+                       ("agy_hydrogen", "gemini-4-hydrogen-xhigh"),
+                       ("agy_helium", "gemini-helium-xhigh"), ("agy_helium_h", "gemini-helium-high"),
+                       ("agy_helium_m", "gemini-helium-medium"), ("agy_helium_l", "gemini-helium-low")):
         with contracts.use_profile(contracts.MODEL_PROFILES[key]):
             chosen = provider_mod.get_provider()
         assert isinstance(chosen, ap.AntigravityProvider) and chosen.model == model
