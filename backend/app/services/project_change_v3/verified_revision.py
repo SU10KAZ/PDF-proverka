@@ -57,11 +57,13 @@ LIMITATION_RU = {
 
 
 def apply_enabled() -> bool:
-    return os.environ.get(APPLY_VERIFICATION_ENV, "0").strip() == "1"
+    from . import mixed
+    return os.environ.get(APPLY_VERIFICATION_ENV, "1" if mixed.enabled() else "0").strip() == "1"
 
 
 def verify_all_enabled() -> bool:
-    return os.environ.get(VERIFY_ALL_ENV, "0").strip() == "1"
+    from . import mixed
+    return os.environ.get(VERIFY_ALL_ENV, "1" if mixed.enabled() else "0").strip() == "1"
 
 
 def _norm(value: Any) -> str:

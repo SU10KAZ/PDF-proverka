@@ -122,8 +122,7 @@ THINKING = {"type": "reasoning" if PROVIDER_SELECTION == "codex" else "adaptive"
 
 # ---- Per-run model profile (3.9.0) --------------------------------------------
 # The constants above stay the STARTUP DEFAULT.  A run may pick another profile
-# from the allowlist; the choice holds for the whole run (every stage, the
-# readiness check and the provenance), never for part of it.
+# from the allowlist. Mixed profiles specify a fixed model for each stage.
 @dataclass(frozen=True)
 class ModelProfile:
     key: str
@@ -152,6 +151,10 @@ class ModelProfile:
 
 
 MODEL_PROFILES: dict[str, ModelProfile] = {
+    "mixed63": ModelProfile("mixed63", "Astra 6.3 + Sol 6.2 · основной", "codex",
+                            "codex_cli_subscription", "gpt-6.3-astra", "ProjectChange V3 / Astra + Sol"),
+    "mixed63_eco": ModelProfile("mixed63_eco", "Astra 6.3 + Sol 6.2 · экономичный", "codex",
+                                "codex_cli_subscription", "gpt-6.3-astra", "ProjectChange V3 / Astra + Sol Eco"),
     # Current choices (19.11.2026): Astra 6.2, Sol 6.2, Opus 5.5, Sonnet 5.5.
     # gpt-6.2-* are listed only by codex-cli >= 0.169; claude-sonnet-5-5 is
     # recognised by Claude Code >= 2.1.3xx (see claude_binary_for).

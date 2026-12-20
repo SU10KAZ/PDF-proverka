@@ -33,7 +33,8 @@ _CONFUSABLES = str.maketrans("ABCEHKMOPTXYaceopxyk", "АВСЕНКМОРТХУа
 
 
 def enabled() -> bool:
-    return os.environ.get(SHEET_IDENTITY_ENV, "0").strip() == "1"
+    from . import mixed
+    return not mixed.enabled() and os.environ.get(SHEET_IDENTITY_ENV, "0").strip() == "1"
 
 
 def norm(token: str) -> str:

@@ -5840,6 +5840,27 @@
                     <span v-if="pcPipelineDetail.duration">· Длительность: {{ pcPipelineDetail.duration }}</span>
                 </div>
                 <p v-if="pcRunBanner && !pcRunBanner.cancellable" class="pc-comparison-pipeline__note" role="status">{{ pcRunBanner.text }}</p>
+                <details v-if="scMixedUsage.length" class="pc-mixed-usage">
+                    <summary>Расход Codex по этапам</summary>
+                    <label>Оценочный недельный бюджет в кредитах
+                        <input type="number" min="0" step="any" v-model.number="scWeeklyCredits" placeholder="Не задан">
+                    </label>
+                    <div class="pc-mixed-usage__scroll">
+                        <table>
+                            <thead><tr><th>Этап</th><th>Модель</th><th>Вызовы</th><th>Вход</th><th>В т. ч. кэш</th>
+                                <th>Выход</th><th>Токены</th><th>Кредиты ≈</th><th>Неделя ≈</th></tr></thead>
+                            <tbody><tr v-for="row in scMixedUsage" :key="row.title">
+                                <th scope="row">{{ row.title }}</th><td>{{ row.model }}</td><td>{{ row.calls }}</td>
+                                <td>{{ row.input.toLocaleString('ru-RU') }}</td><td>{{ row.cached.toLocaleString('ru-RU') }}</td>
+                                <td>{{ row.output.toLocaleString('ru-RU') }}</td><td>{{ (row.input + row.output).toLocaleString('ru-RU') }}</td>
+                                <td>{{ row.credits.toFixed(2) }}</td>
+                                <td>{{ scWeeklyCredits > 0 ? (100 * row.credits / scWeeklyCredits).toFixed(3) + '%' : '—' }}</td>
+                            </tr></tbody>
+                        </table>
+                    </div>
+                    <p v-if="scMixedUsage.some(row => row.missing)">Для части вызовов расход неизвестен. Показана сумма по доступным данным.</p>
+                    <p>Оценка по стандартному тарифу. Доля недели рассчитывается по введённому бюджету. Точное списание подписки неизвестно.</p>
+                </details>
                 <p v-if="scProductionState?.provenance?.comparison_mode === 'hybrid'" class="pc-comparison-pipeline__note">
                     Метод: V2 — гибридный (текст потоком, чертежи по карте, сверка остатков).
                     <template v-if="scProductionState.provenance.hybrid_search">

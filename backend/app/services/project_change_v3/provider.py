@@ -344,10 +344,22 @@ class CodexProvider:
             plan = transport.plan(payload)
         except transport.TransportIntegrityError as exc:
             raise ProviderError("transport_integrity", str(exc)) from exc
+        from .contracts import active_profile
+        from . import mixed
+        route = mixed.routes(active_profile().key)
+        model = route.get(stage, self.model)
+        expanded = bool(route) and stage in ("MINING", "SOURCE_VERIFICATION", mixed.RECHECK)
         self.last_transport = {**plan.receipt(image_paths), "provider": self.provider,
-                               "model": self.model, "reasoning": self.reasoning,
+                               "model": model, "reasoning": self.reasoning,
                                **({"source_compaction": compaction} if compaction else {})}
-        if stage == "MAPPING":
+        if expanded:
+            measured = transport.measure_request(payload, image_paths, schema, selection="codex",
+                                                 stage="Miner", codex_budget=mixed.BUDGET)
+            if not measured["fits"] or plan.oversize:
+                raise ProviderError("mixed_budget_exceeded", "Пакет превышает бюджет Codex")
+            self.last_transport["context_budget"] = {k: v for k, v in measured.items() if k != "image_rows"}
+            self.last_transport["context_window"] = mixed.WINDOW
+        elif stage == "MAPPING":
             try:
                 self.last_transport["context_budget"] = transport.plan_codex_mapper(payload, image_paths, schema)
             except transport.TransportIntegrityError as exc:
@@ -363,7 +375,7 @@ class CodexProvider:
                 result, wire = call_codex_app_server(
                     plan.chunks[:-1],
                     plan.chunks[-1],
-                    model=self.model,
+                    model=model,
                     expected_text_sha256=plan.payload_sha256,
                     schema=schema,
                     reasoning_level=self.reasoning,
@@ -377,12 +389,13 @@ class CodexProvider:
             else:
                 result = call_codex(
                     payload,
-                    model=self.model,
+                    model=model,
                     schema=schema,
                     reasoning_level=self.reasoning,
                     timeout_s=self.timeout_s,
                     images=image_paths,
                     retries=0,
+                    **({"context_window": mixed.WINDOW} if expanded else {}),
                     run_id=call_id,
                     json_events=True,  # token usage for the receipt; answer only from -o
                     cancel=self.cancel_token,

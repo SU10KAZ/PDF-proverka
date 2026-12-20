@@ -6,6 +6,8 @@ def from_state(state):
     provenance = (state or {}).get('provenance') or {}
     matches = [p for p in MODEL_PROFILES.values()
                if p.model == provenance.get('model') and p.provider == provenance.get('provider')]
+    if len(matches) > 1:
+        matches = [p for p in matches if p.key == provenance.get('model_profile')]
     if len(matches) != 1:
         raise ValueError('Модель исходного прогона не определена; автоматическая подмена запрещена.')
     profile = matches[0]

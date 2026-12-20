@@ -422,3 +422,13 @@
 
 .pc-catalog__col-progress { width: 240px; }
 .pc-catalog__progress { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+
+.pc-mixed-usage { margin-top: 10px; font-size: 13px; color: var(--text2); min-width: 0; }
+.pc-mixed-usage summary { cursor: pointer; font-weight: 600; }
+.pc-mixed-usage label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.pc-mixed-usage input { max-width: 12em; padding: 4px 8px; }
+.pc-mixed-usage__scroll { overflow-x: auto; }
+.pc-mixed-usage table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+.pc-mixed-usage :is(th, td) { text-align: right; white-space: nowrap; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.pc-mixed-usage th:first-child { text-align: left; }
+.pc-mixed-usage tbody tr:last-child { font-weight: 600; }

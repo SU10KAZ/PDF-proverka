@@ -13448,6 +13448,31 @@ const app = createApp({
         // planning; all API and viewer effects stay in this setup scope.
         const SC_PRODUCTION_REVIEW = window.StageComparisonReview;
         const scProductionState = ref(null);
+        const scWeeklyCredits = ref('');
+        const scMixedUsage = computed(() => {
+            const state = scProductionState.value;
+            const models = state?.provenance?.stage_models;
+            if (!models) return [];
+            const counters = {...state.provenance.usage_by_stage, ...state.consolidation?.usage_by_stage};
+            const labels = {
+                MAPPING: 'Сопоставление', MINING: 'Поиск изменений', UNMATCHED_REVIEW: 'Остатки',
+                DEDUPE: 'Дубли', SOURCE_VERIFICATION: 'Проверка', SOURCE_RECHECK: 'Перепроверка',
+                CONSOLIDATE: 'Сведение',
+            };
+            const rows = [];
+            const total = {title: 'Всего', model: '', calls: 0, input: 0, cached: 0, output: 0, credits: 0, missing: 0};
+            for (const [key, title] of Object.entries(labels)) {
+                const usage = counters[key];
+                if (!usage) continue;
+                const row = {title, model: models[key], calls: usage.calls || 0, input: usage.input_tokens || 0,
+                    cached: usage.cached_input_tokens || 0, output: usage.output_tokens || 0,
+                    credits: usage.estimated_credits || 0, missing: usage.missing_usage || 0};
+                for (const field of ['calls', 'input', 'cached', 'output', 'credits', 'missing']) total[field] += row[field];
+                rows.push(row);
+            }
+            if (rows.length) rows.push(total);
+            return rows;
+        });
         const scProductionChanges = ref(null);
         const scProductionQuestions = ref(null);
         const scProductionPreliminaryReport = ref(null);
@@ -13541,9 +13566,10 @@ const app = createApp({
             const comparisonMode = scLaunchModeParams(code).comparisonMode;
             if (!scComparisonModesAvailable.value.includes(comparisonMode)) return false;
             const lanes = scComparisonModeLanes.value[comparisonMode];
-            if (!Array.isArray(lanes)) return true;
             const options = scV3ModelOptions.value || [];
             const model = options.find(item => item.code === scV3Model.value) || (options.length === 1 ? options[0] : null);
+            if (Array.isArray(model?.comparison_modes) && !model.comparison_modes.includes(comparisonMode)) return false;
+            if (!Array.isArray(lanes)) return true;
             return Boolean(model && lanes.includes(model.lane));
         }
         const scComparisonLaunchDialogOpen = ref(false);
@@ -22798,7 +22824,7 @@ const app = createApp({
             scActivePair, scPairData, scPairLoading, scCompositionCompleteness, scSaveCompositionCompleteness,
             scProcessing, scProcessingError,
             // Production atomic comparison/review (legacy refs stay exported below)
-            scProductionState, scProductionChanges, scProductionQuestions,
+            scProductionState, scMixedUsage, scWeeklyCredits, scProductionChanges, scProductionQuestions,
             scProductionPreliminaryReport, scProductionPreliminary,
             scProductionHumanReview, scHumanReview,
             scProductionPreliminaryOpened,

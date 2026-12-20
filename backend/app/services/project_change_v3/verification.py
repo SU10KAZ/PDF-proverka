@@ -155,14 +155,14 @@ def build_verification_batches(
                     break
         batches.append({"batch_id": f"VERIFY-B{len(batches) + 1:03d}", **batch})
 
-    if not legible or fits is None:
+    if fits is None:
         for offset in range(0, limit, max_items_per_batch):
             close(ordered[offset:offset + max_items_per_batch])
         return batches
     current: list[dict[str, Any]] = []
     for work in ordered:
         candidate = [*current, work]
-        probe = compose(candidate, "full")
+        probe = compose(candidate, "full" if legible else "none")
         if current and (len(candidate) > max_items_per_batch or not fits(probe["data"], probe["images"])):
             close(current)
             current = [work]

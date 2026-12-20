@@ -1053,6 +1053,9 @@ def _comparison_mode_choices() -> list[dict[str, str]]:
 def _require_comparison_mode_enabled(mode: str | None, model_profile: str | None = None) -> None:
     from backend.app.services.project_change_v3 import comparison_mode, hybrid_search
     from backend.app.services.project_change_v3.contracts import resolve_profile
+    from backend.app.services.project_change_v3 import contracts, mixed
+    if mode in ("subjects", "hybrid") and (model_profile or contracts.DEFAULT_PROFILE_KEY) in mixed.KEYS:
+        raise HTTPException(400, "Профиль Astra + Sol доступен только для стандартного сравнения")
     if mode == "subjects" and not comparison_mode.subjects_enabled():
         raise HTTPException(400, "Режим «По инженерным предметам» снят с портала")
     if mode != "hybrid":
@@ -1068,7 +1071,7 @@ def _require_comparison_mode_enabled(mode: str | None, model_profile: str | None
 
 
 def _v3_model_choices() -> dict[str, Any]:
-    from backend.app.services.project_change_v3 import contracts as v3_contracts
+    from backend.app.services.project_change_v3 import contracts as v3_contracts, mixed
     try:
         choices = v3_contracts.profile_choices()
     except ValueError:
@@ -1077,6 +1080,8 @@ def _v3_model_choices() -> dict[str, Any]:
     items = []
     for p in choices:
         item = {"code": p.key, "label": p.label, "model": p.model, "lane": p.lane}
+        if p.key in mixed.KEYS:
+            item.update(comparison_modes=["standard"], stage_models=mixed.routes(p.key))
         meta = v3_contracts.PROFILE_THINKING_GROUPS.get(p.key)
         if meta:
             item["group"], item["group_label"], item["thinking_level"] = meta

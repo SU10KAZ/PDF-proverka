@@ -128,6 +128,8 @@ def provenance_model_display(provenance: dict[str, Any]) -> str:
         source = model_display((handoff.get("source_model") or {}).get("model"))
         target = model_display((handoff.get("remaining_model") or {}).get("model"))
         return f"{source} → {target} (досборка)"
+    if provenance.get("stage_models"):
+        return provenance.get("engine_variant") or model_display(provenance.get("model"))
     return model_display(provenance.get("model"))
 
 

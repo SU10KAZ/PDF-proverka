@@ -95,6 +95,7 @@ from .hm_builder import build_human_mapping_ui_data, materialize_hm_assets, publ
 from .hint_identity import hint_identities
 from . import mapper_portions as mapper_portions_mod
 from . import parallel_calls
+from . import mixed
 from . import resume as resume_mod
 from . import miner_plan
 from .provenance import build_provenance
@@ -224,7 +225,7 @@ KILL_SWITCH_RU = (
 
 
 def v31_compact_miner_enabled() -> bool:
-    return os.environ.get(V31_COMPACT_MINER_ENV, "0").strip() == "1"
+    return not mixed.enabled() and os.environ.get(V31_COMPACT_MINER_ENV, "0").strip() == "1"
 
 
 def miner_contract(compact: bool) -> dict[str, Any]:
@@ -241,6 +242,9 @@ def miner_contract(compact: bool) -> dict[str, Any]:
             "prompt_sha256": MINER_PROMPT_V31_SHA256, "schema": MINER_SCHEMA_V31,
             "max_attempts": MINER_V31_MAX_ATTEMPTS, "retry_policy": MINER_V31_RETRY_POLICY}
     from .comparison_mode import current, SUBJECTS
+    if mixed.enabled():
+        result['prompt'] = Path(__file__).with_name("prompts").joinpath("MIXED_MINER_PROMPT.txt").read_text(encoding="utf-8")
+        result['prompt_sha256'] = sha256_text(result['prompt'])
     if current() == SUBJECTS:
         from .subject_contracts import AUTHORITY
         result['prompt'] += '\n' + AUTHORITY
@@ -273,7 +277,7 @@ def _base_miner_format_provenance(compact: bool) -> dict[str, Any]:
 def miner_format_provenance(compact: bool) -> dict[str, Any]:
     result = _base_miner_format_provenance(compact)
     from .comparison_mode import current, SUBJECTS
-    if current() == SUBJECTS:
+    if current() == SUBJECTS or mixed.enabled():
         sha = miner_contract(compact)['prompt_sha256']
         result.update(miner_prompt_sha256=sha, miner_prompt_version=sha)
         if 'miner_output' in result:
@@ -573,6 +577,8 @@ def run_v3_pipeline(**kwargs: Any) -> dict[str, Any]:
         profile = resolve_profile(requested, donor=True)
     else:
         profile = resolve_profile(requested)
+    if profile.key in mixed.KEYS and mode != comparison_mode.STANDARD:
+        raise ValueError("Профиль Astra + Sol доступен только для стандартного сравнения")
     with (use_profile(profile), parallel_calls.use_concurrency(parallelism),
           comparison_mode.selected(mode), parallel_calls.use_capacity_policy()):
         return _run_v3_pipeline_stored(**kwargs)
@@ -783,6 +789,12 @@ def _run_admitted(
     compact = v31_compact_miner_enabled()
     contract = miner_contract(compact)
     provenance = build_provenance(source_prep_version=SOURCE_PACKAGING_VERSION, **miner_format_provenance(compact))
+    mixed_run = provenance.get("model_profile") in mixed.KEYS
+    verify_prompt = mixed.verification_prompt() if mixed_run else VERIFY_PROMPT
+    verify_hash = sha256_text(verify_prompt + mixed.VERIFY_NOTE) if mixed_run else VERIFY_PROMPT_SHA256
+    if mixed_run:
+        provenance.update(verification_prompt_sha256=verify_hash,
+                          recheck_prompt_sha256=sha256_text(verify_prompt + mixed.VERIFY_NOTE + mixed.RECHECK_NOTE))
     transport_calls: list[dict[str, Any]] = []
     miner_attempts: list[dict[str, Any]] = []
     mapper_attempts: list[dict[str, Any]] = []
@@ -799,6 +811,7 @@ def _run_admitted(
             **({"mapper_attempts": list(mapper_attempts)} if mapper_attempts else {}),
             **({"review_attempts": list(review_attempts)} if review_attempts else {}),
             "usage_total": usage_total(transport_calls),
+            **({"usage_by_stage": mixed.usage_by_stage(transport_calls)} if mixed_run else {}),
             **({"miner_checkpoint": dict(checkpoint_ref)} if checkpoint_ref else {}),
             **({"miner_attempt_store": dict(attempts_ref)} if attempts_ref else {}),
         }
@@ -1666,7 +1679,7 @@ def _run_admitted(
                 "call_id": row["call_id"], "engine_version": ENGINE_VERSION,
                 "provider": receipt.get("provider", checkpoint["provider"]),
                 "model": receipt.get("model", model), "reasoning": receipt.get("reasoning", reasoning),
-                "mapper_prompt_sha256": MAPPER_PROMPT_SHA256, "miner_prompt_sha256": MINER_PROMPT_SHA256,
+                "mapper_prompt_sha256": MAPPER_PROMPT_SHA256, "miner_prompt_sha256": contract["prompt_sha256"],
                 "miner_schema_sha256": checkpoint["miner_schema_sha256"],
                 "semantic_map_sha256": checkpoint["semantic_map_sha256"],
                 "model_visible_input": first_input,
@@ -1757,14 +1770,15 @@ def _run_admitted(
                     prompt=contract["prompt"], data=data, schema=contract["schema"], images=images,
                 )
                 receipt = outcome.receipt
-                if receipt:
-                    transport_calls.append({"stage": "MINING", "call_id": call_id, **receipt})
+                counted = not receipt.get("packet_index")
+                if receipt and counted:
+                    transport_calls.append({"stage": "MINING", "call_id": receipt.get("packet_id", call_id), **receipt})
                 if outcome.error is not None:
-                    if not using_test_provider and receipt:
+                    if not using_test_provider and receipt and counted:
                         calls += 1
                     raise outcome.error
                 mined = outcome.response
-                calls += 0 if using_test_provider else 1
+                calls += int(counted and not using_test_provider)
             except ProviderError as exc:
                 row.update(transport=receipt.get("transport"), usage=receipt.get("usage"),
                            validation="PROVIDER_FAILED", rejection_kind=exc.code, rejection_reason=exc.message)
@@ -1940,9 +1954,11 @@ def _run_admitted(
 
         mining_progress()
         try:
+            remaining = ((i, region) for i, region in enumerate(regions, start=1)
+                         if region["region_id"] not in reused_ids)
             parallel_calls.run_items(
-                ((i, region) for i, region in enumerate(regions, start=1)
-                 if region["region_id"] not in reused_ids), start_item=mine_region, provider=provider,
+                mixed.group_regions(remaining, mine_region, cancelled) if mixed_run else remaining,
+                start_item=mixed.mine_group if mixed_run else mine_region, provider=provider,
                 workers=miner_workers, control=mining_control, cancelled=cancelled,
                 on_completed=mining_progress, thread_name="v3-miner",
             )
@@ -2489,12 +2505,23 @@ def _run_admitted(
     except Exception as exc:  # noqa: BLE001
         raise fail("quality_build_failed", "V3: реестр качества результата не построен", exc) from exc
 
+    from .transport import PlanningImageCache
+    verification_cache = PlanningImageCache()
+    verification_limit = 24 if mixed_run else 8
+    rechecks = []
+
+    def mixed_request(data, images, recheck=False):
+        return mixed.verification_request(dict(data=data, images=images), pair_id, verify_prompt,
+                                          VERIFICATION_SCHEMA, recheck=recheck)
+
     def measure_verification(batch_data: dict[str, Any], batch_images: list[dict[str, Any]]) -> dict[str, Any]:
         """Measure one verification call against the active provider's transport budget."""
         from . import transport as transport_mod
         from .contracts import active_profile as _active_profile
 
         profile = _active_profile()
+        if mixed_run:
+            return mixed.estimate(mixed_request(batch_data, batch_images), verification_cache)
         payload, image_paths, _labels = build_codex_payload(VERIFY_PROMPT, {"pair": pair_id, **batch_data}, batch_images)
         return transport_mod.measure_request(payload, image_paths, VERIFICATION_SCHEMA,
                                              selection=profile.selection, provider=profile.provider, stage="Miner")
@@ -2518,8 +2545,10 @@ def _run_admitted(
                 projectchanges=final_changes,
                 page_records=pages_by_key,
                 max_batches=verification_max_batches,
-                **({'context_pages': review_context, 'max_items_per_batch': 1} if subjects_mode else {}),
-                **({'legible': True, 'fits': verification_fits} if source_legibility.enabled() else {}),
+                max_items_per_batch=1 if subjects_mode else verification_limit,
+                **({'context_pages': review_context} if subjects_mode else {}),
+                legible=source_legibility.enabled(),
+                fits=verification_fits if source_legibility.enabled() or mixed_run else None,
             )
         except Exception as exc:  # noqa: BLE001
             raise fail("verification_planning_failed", f"V3: проверка параметров не спланирована: {exc}", exc) from exc
@@ -2543,7 +2572,7 @@ def _run_admitted(
         # 3.26.0: on the same model, a batch whose question is byte-identical to one
         # the donor had accepted takes the donor's answer, re-validated here.
         donor_verification = (
-            resume_mod.donor_review_answers(donor, "SOURCE_VERIFICATION", VERIFY_PROMPT_SHA256)
+            resume_mod.donor_review_answers(donor, "SOURCE_VERIFICATION", verify_hash)
             if donor is not None and resume_mod.same_model(donor, provenance, "SOURCE_VERIFICATION") else {})
 
         verification_notes: dict[str, dict[str, Any]] = {}
@@ -2569,19 +2598,20 @@ def _run_admitted(
                                     "donor_batch_id": saved["entry"].get("batch_id"),
                                     "resumed_from_run_id": donor.run_id})
             review_attempts.sort(key=lambda r: (r["stage"], r["batch_id"]))
-            return {"call_id": saved["record"].get("call_id"), "prompt_sha256": VERIFY_PROMPT_SHA256,
+            return {"call_id": saved["record"].get("call_id"), "prompt_sha256": verify_hash,
                     "status": "ACCEPTED", "result": answer, "error_code": None, "error_message": None,
                     "resumed_from_run_id": donor.run_id}
 
         def review_parameters(index, batch):
             data = {"pair": pair_id, **batch["data"]}
-            row = reuse_parameters(batch, data)
+            row = None if mixed_run else reuse_parameters(batch, data)
             if row is None:
+                request = (mixed_request(batch["data"], batch["images"]) if mixed_run else
+                           dict(prompt=VERIFY_PROMPT, data=data, schema=VERIFICATION_SCHEMA, images=batch["images"]))
                 row = yield from review_answer(
                     stage="SOURCE_VERIFICATION", batch_id=batch["batch_id"],
-                    call_id=f"{pair_id}_{batch['batch_id']}", prompt_sha256=VERIFY_PROMPT_SHA256,
-                    request={"prompt": VERIFY_PROMPT, "data": data,
-                             "schema": VERIFICATION_SCHEMA, "images": batch["images"]},
+                    call_id=f"{pair_id}_{batch['batch_id']}", prompt_sha256=sha256_text(request["prompt"]),
+                    request=request,
                     validate=lambda answer: check_parameters(batch, answer),
                     validation_code="verification_validation_failed",
                 )
@@ -2605,6 +2635,39 @@ def _run_admitted(
                 for work in quality["verification_work_items"]:
                     if work["work_item_id"] in row["work_item_ids"]:
                         work["status"] = "FAILED"
+        if mixed_run and verification_results and not review_capacity_pause:
+            by_id = {r["work_item_id"]: r for r in verification_results}
+            disputed = {item["work_item_id"] for batch in planned_verification for item in batch["data"]["items"]
+                        if item["work_item_id"] in by_id
+                        and mixed.requires_review(item, by_id[item["work_item_id"]])}
+            if disputed:
+                def recheck_fits(data, images):
+                    return mixed.estimate(mixed_request(data, images, True), verification_cache)["fits"]
+
+                planned_again = build_verification_batches(
+                    work_items=[w for w in quality["verification_work_items"] if w["work_item_id"] in disputed],
+                    projectchanges=final_changes, page_records=pages_by_key,
+                    max_batches=(None if verification_max_batches is None else
+                                 max(0, verification_max_batches - len(planned_verification))),
+                    max_items_per_batch=verification_limit, legible=source_legibility.enabled(), fits=recheck_fits)
+                checked = {}
+
+                def second_pass(index, batch):
+                    bid = f"RECHECK-{index:04d}"
+                    request = mixed_request(batch["data"], batch["images"], True)
+                    row = yield from review_answer(
+                        stage=mixed.RECHECK, batch_id=bid, call_id=f"{pair_id}_{bid}",
+                        prompt_sha256=sha256_text(request["prompt"]), request=request,
+                        validate=lambda answer: check_parameters(dict(batch, batch_id=bid), answer),
+                        validation_code="verification_validation_failed")
+                    checked[index] = dict(row, batch_id=bid, work_item_ids=batch["work_item_ids"],
+                                          legible_refs=verification_notes.get(bid, {}))
+
+                run_review_batches(planned_again, second_pass, verification_workers, "SOURCE_VERIFICATION",
+                                   "повторная проверка спорных параметров", checked)
+                rechecks = [checked[i] for i in sorted(checked)]
+                verification_results = mixed.merge_reviews(verification_results, disputed, rechecks,
+                                                           quality["verification_work_items"])
     apply_verification_results(quality, verification_results)
     # 3.30.0: verdicts become a new revision of every card (parameter by parameter, then the dependent
     # statements).  The untouched cards are kept in their own artifact; every edit is in the history.
@@ -2637,10 +2700,11 @@ def _run_admitted(
             "pair_id": pair_id,
             "run_id": run_id,
             "enabled": verification_enabled,
-            "prompt_sha256": VERIFY_PROMPT_SHA256,
+            "prompt_sha256": verify_hash,
             "batches": verification_batches,
+            **({"rechecks": rechecks} if mixed_run else {}),
             "limits": {"max_batches": verification_max_batches if verification_enabled else 0,
-                       "max_items_per_batch": 8, "concurrency": verification_workers},
+                       "max_items_per_batch": verification_limit, "concurrency": verification_workers},
             "summary": {
                 key: value for key, value in quality["summary"].items()
                 if key.startswith("source_verification_")
@@ -2732,7 +2796,7 @@ def _run_admitted(
             "batches": len(verification_batches),
             "accepted": sum(row["status"] == "ACCEPTED" for row in verification_batches),
             "failed": sum(row["status"] == "FAILED" for row in verification_batches),
-            "prompt_sha256": VERIFY_PROMPT_SHA256,
+            "prompt_sha256": verify_hash,
         },
     }
     if source_checks is not None:

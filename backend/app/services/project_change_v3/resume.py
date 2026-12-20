@@ -47,7 +47,7 @@ MODEL_KEYS = ("provider", "model", "reasoning", "model_profile",
 #: поэтому она сверяется по содержимому с поправкой на папку (``check_compatible``).
 SOURCE_KEYS = ("old_pdf_sha256", "new_pdf_sha256", "source_packaging_version")
 MODEL_IDENTITY_KEYS = ("provider", "model", "model_profile")
-TAIL_STAGES = frozenset({"DEDUPE", "SOURCE_VERIFICATION"})
+TAIL_STAGES = frozenset({"DEDUPE", "SOURCE_VERIFICATION", "SOURCE_RECHECK"})
 #: Завершённый прогон: досчитываются только его пробелы (см. ``completed_gaps``).
 COMPLETED_STATUSES = frozenset({"REVIEW", "COMPLETED"})
 POST_MAPPING_STAGES = TAIL_STAGES | {"MINING", "UNMATCHED_REVIEW"}
@@ -92,10 +92,17 @@ def mismatched_calls(calls: list[dict[str, Any]], provenance: dict[str, Any],
         # Cached subject answers retain their original receipts in the checkpoint;
         # this run's transport_calls contain only its own model's new requests.
         allowed = POST_MAPPING_STAGES | {'MAPPING'}
+    from .mixed import routes
+    route = routes(provenance.get("model_profile"))
     for call in calls:
         imported = call.get("resumed_from_run_id")
         original = originals.get(receipt_key(call)) if imported else None
         expected = original or provenance
+        if route and not imported:
+            expected = dict(provenance, model=route.get(call.get("stage")))
+            if not expected["model"] or not call.get("model"):
+                bad.append(str(call.get("call_id")))
+                continue
         if (imported and (donor is None or imported != donor.run_id or original is None)) or (
             handoff and not imported and call.get("stage") not in allowed
         ) or (call.get("model") and any(

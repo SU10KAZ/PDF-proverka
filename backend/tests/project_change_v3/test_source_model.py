@@ -6,7 +6,12 @@ from backend.app.services.project_change_v3 import source_model, contracts, run_
 def test_saved_identity_survives_default_changes(monkeypatch, key):
     p = contracts.MODEL_PROFILES[key]
     monkeypatch.setattr(contracts, 'DEFAULT_PROFILE_KEY', 'opus55')
-    assert source_model.from_state({'provenance': {'model': p.model, 'provider': p.provider}}) == p
+    provenance = {'model': p.model, 'provider': p.provider}
+    if key in ('mixed63', 'mixed63_eco'):
+        with pytest.raises(ValueError):
+            source_model.from_state({'provenance': provenance})
+        provenance['model_profile'] = p.key
+    assert source_model.from_state({'provenance': provenance}) == p
 
 
 @pytest.mark.parametrize('provenance', [{}, {'model': 'unknown'},

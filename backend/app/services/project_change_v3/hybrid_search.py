@@ -86,7 +86,8 @@ def lanes() -> tuple[str, ...]:
 
 
 def allows(profile) -> bool:
-    return profile.lane in lanes()
+    from . import mixed
+    return getattr(profile, "key", None) not in mixed.KEYS and profile.lane in lanes()
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:

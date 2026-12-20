@@ -35,7 +35,7 @@ function matchState({confidence = 'high', links = [], unmatched = false} = {}) {
 
 describe('единая кнопка запуска сравнения', () => {
   it('открывает выбор режимов, включая V2 — гибридный', () => {
-    expect(html).toContain('@click="scOpenComparisonLaunchDialog(row)">Запустить сравнение</button>');
+    expect(html).toContain('@click="scOpenComparisonLaunchDialog(row)">{{ scPairLaunchLabel(row) }}</button>');
     expect(html).not.toContain('Сопоставить листы');
     expect(html).toContain('v-for="mode in scComparisonLaunchModes"');
     const launchModes = app.slice(app.indexOf('const scComparisonLaunchModes = ['),
@@ -59,6 +59,21 @@ describe('единая кнопка запуска сравнения', () => {
     expect(html).not.toContain('Production-расхождения П ↔ РД');
     expect(html).not.toContain('Сравнение редакций: слева → справа');
     expect(html).not.toContain('Атомарные изменения: одна строка');
+  });
+
+  it('учитывает разрешённые алгоритмы конкретного профиля внутри очереди Codex', () => {
+    const source = app.slice(app.indexOf('function scLaunchModeParams('),
+        app.indexOf('const scComparisonLaunchDialogOpen'));
+    const selected = {value: 'mixed63'};
+    const options = {value: [{code: 'mixed63', lane: 'codex', comparison_modes: ['standard']},
+      {code: 'sol62', lane: 'codex'}]};
+    const visible = new Function('SC_LAUNCH_COMPARISON_MODES', 'scComparisonModesAvailable',
+        'scComparisonModeLanes', 'scV3ModelOptions', 'scV3Model', source + 'return scComparisonLaunchModeVisible;')(
+        {HYBRID: 'hybrid'}, {value: ['standard', 'hybrid']}, {value: {hybrid: ['codex']}}, options, selected);
+    expect(visible('STANDARD')).toBe(true);
+    expect(visible('HYBRID')).toBe(false);
+    selected.value = 'sol62';
+    expect(visible('HYBRID')).toBe(true);
   });
 
   it('передаёт выбранный ai_mode и запускает production pipeline', () => {

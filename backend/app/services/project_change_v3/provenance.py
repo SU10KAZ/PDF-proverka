@@ -21,6 +21,7 @@ from .contracts import (
     VERIFY_PROMPT_SHA256,
 )
 from .contracts import active_profile
+from .mixed import routes
 from .transport import provider_transport_version
 from .source_compaction import VERSION as SOURCE_COMPACTION_VERSION
 from .evidence_metadata import VERSION as EVIDENCE_METADATA_VERSION
@@ -52,6 +53,7 @@ def build_provenance(*, source_prep_version: str | None = None, **extra: Any) ->
         "provider": profile.provider,
         "model": profile.model,
         "model_profile": profile.key,
+        **({"stage_models": routes(profile.key), "mixed_version": 1} if routes(profile.key) else {}),
         "reasoning": profile.reasoning,
         "thinking": profile.thinking,
         "provider_transport_version": transport_version,
@@ -67,6 +69,8 @@ def build_provenance(*, source_prep_version: str | None = None, **extra: Any) ->
 def provenance_lines(prov: dict[str, Any]) -> list[str]:
     handoff = prov.get("model_handoff") or {}
     lines = []
+    if prov.get("stage_models"):
+        lines.extend(f"{stage} — {model}" for stage, model in prov["stage_models"].items())
     if handoff:
         mapping_only = handoff.get("reused_stages") == ["MAPPING"]
         if handoff.get('reused_stages') == ['SUBJECT_SEARCH_PARTIAL']:

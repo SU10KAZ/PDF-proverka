@@ -222,7 +222,7 @@ class PlanningImageCache:
 
 def measure_request(payload: str, image_paths: Sequence[str], schema: dict[str, Any] | None = None, *,
                     selection: str, provider: str | None = None, stage: str = "Mapper",
-                    read_image: Callable = image_info) -> dict[str, Any]:
+                    read_image: Callable = image_info, codex_budget: int | None = None) -> dict[str, Any]:
     """One local estimator for planning, admission and reporting. Never calls a provider.
 
     Paths must already be deduplicated by the shared payload builder. Token
@@ -249,6 +249,9 @@ def measure_request(payload: str, image_paths: Sequence[str], schema: dict[str, 
                            for w, h in (row["px"] for row in rows))
         budget = CODEX_MAPPER_INPUT_TOKENS if stage == "Mapper" else CODEX_MINER_INPUT_TOKENS
         version = CODEX_MAPPER_BUDGET_VERSION if stage == "Mapper" else CODEX_MINER_BUDGET_VERSION
+        if codex_budget is not None:
+            budget = codex_budget
+            version += f"/{budget}"
         image_estimator = "original_32px_patches_times_1.2_plus_256"
         if text_tokens + image_tokens > budget:
             errors.append(f"вход {stage} превышает бюджет контекста Codex: оценка {text_tokens + image_tokens} "

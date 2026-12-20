@@ -553,6 +553,7 @@ def call_codex(
     cancel: CancelToken | None = None,
     run_id: str = "",
     json_events: bool = False,
+    context_window: int | None = None,
 ) -> CallResult:
     """Один изолированный вызов Codex. Песочница только на чтение.
 
@@ -579,6 +580,8 @@ def call_codex(
             "-C", str(workdir),          # пустой временный каталог, не репозиторий
             "-o", str(out_file),
         ]
+        if context_window is not None:
+            command += ["-c", f"model_context_window={int(context_window)}"]
         if json_events:
             command.append("--json")
         for feature in CODEX_DISABLED_FEATURES:

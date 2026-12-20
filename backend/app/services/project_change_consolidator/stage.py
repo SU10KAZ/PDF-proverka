@@ -200,6 +200,9 @@ def run(session_id: str, pair_id: str, v3_state: Any, *, cancel_token: Any = Non
                 from backend.app.services.project_change_v3 import source_model
                 from backend.app.services.project_change_v3.contracts import use_profile
                 profile = source_model.from_state(v3_state)
+                from backend.app.services.project_change_v3 import mixed, contracts
+                if profile.key == mixed.ECONOMY:
+                    profile = contracts.MODEL_PROFILES["sol62"]
                 profile_context.enter_context(use_profile(profile))
                 provider = v3_provider.get_provider()
             except ValueError as exc:
@@ -251,6 +254,12 @@ def run(session_id: str, pair_id: str, v3_state: Any, *, cancel_token: Any = Non
                               should_stop=cancelled, on_event=on_event)
         done = {"consolidator_run_id": manifest.get("consolidator_run_id"), "stats": manifest.get("stats"),
                 "calls_done": manifest.get("calls_made", base["calls_done"])}
+        if (v3_state.get("provenance") or {}).get("stage_models") and manifest.get("usage_total"):
+            from backend.app.services.project_change_v3 import mixed
+            usage = mixed.usage_by_stage([dict(stage="CONSOLIDATE", model=base["model"],
+                                                usage=manifest["usage_total"])])
+            usage["CONSOLIDATE"]["calls"] = manifest.get("calls_sent", 0)
+            done["usage_by_stage"] = usage
         if cancelled():
             return finish("CANCELLED", "cancelled", "Сведение дублей остановлено.", **done)
         if manifest.get("state") != "COMPLETED":

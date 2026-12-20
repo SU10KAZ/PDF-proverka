@@ -38,7 +38,8 @@ LEVEL_NAMES = {LEVEL_FULL: "tiles+layer_with_coordinates", LEVEL_LAYER_TEXT: "ti
 
 
 def enabled() -> bool:
-    return os.environ.get(LEGIBLE_SOURCES_ENV, "0").strip() == "1"
+    from . import mixed
+    return os.environ.get(LEGIBLE_SOURCES_ENV, "1" if mixed.enabled() else "0").strip() == "1"
 
 
 @dataclass(frozen=True)
@@ -287,7 +288,8 @@ def prepare_page(page: Any, side: str, page_no: int, record: dict[str, Any], pag
     from .source_prep import sha256_file
 
     pol = pol or policy()
-    layer = text_layer(page, side, page_no, pol)
+    from . import mixed
+    layer = None if mixed.enabled() else text_layer(page, side, page_no, pol)
     assessment = assess(page, record["blocks"], layer is not None, pol)
     tiles: list[dict[str, Any]] = []
     if assessment["needs_tiles"]:
