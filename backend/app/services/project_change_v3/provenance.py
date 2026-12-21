@@ -63,6 +63,8 @@ def build_provenance(*, source_prep_version: str | None = None, **extra: Any) ->
         out["prompt_set"] = PROMPT_SET
     out.update(extra)
     out.update(mode_provenance())
+    from .claude_pack import provenance as pack_provenance
+    out.update(pack_provenance(profile))  # empty unless a Claude packing flag is active
     return out
 
 

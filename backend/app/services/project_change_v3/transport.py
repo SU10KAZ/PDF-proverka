@@ -222,7 +222,8 @@ class PlanningImageCache:
 
 def measure_request(payload: str, image_paths: Sequence[str], schema: dict[str, Any] | None = None, *,
                     selection: str, provider: str | None = None, stage: str = "Mapper",
-                    read_image: Callable = image_info, codex_budget: int | None = None) -> dict[str, Any]:
+                    read_image: Callable = image_info, codex_budget: int | None = None,
+                    claude_budget: int | None = None) -> dict[str, Any]:
     """One local estimator for planning, admission and reporting. Never calls a provider.
 
     Paths must already be deduplicated by the shared payload builder. Token
@@ -269,6 +270,10 @@ def measure_request(payload: str, image_paths: Sequence[str], schema: dict[str, 
     else:
         image_tokens = sum((row["px"][0] * row["px"][1] + 749) // 750 + 256 for row in rows)
         budget, version = CLAUDE_INPUT_BUDGET_TOKENS, CLAUDE_CONTEXT_BUDGET_VERSION
+        if claude_budget is not None:
+            # A tighter local cap (claude_pack.py); the CLI envelope below is unchanged.
+            budget = min(claude_budget, CLAUDE_INPUT_BUDGET_TOKENS)
+            version += f"/{budget}"
         image_estimator = "w_times_h_div_750_plus_256"
         for index, row in enumerate(rows, 1):
             if max(row["px"]) > CLAUDE_IMAGE_MAX_PX:

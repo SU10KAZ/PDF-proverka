@@ -117,7 +117,7 @@ from .validate import (EvidenceTraceabilityError, MapperEmptyAnswerError, MinerS
                        validate_miner)
 from .verification import (apply_verification_results, build_verification_batches, reconcile_legible_refs,
                            validate_verification_answer)
-from . import claim_guards, source_legibility, toc_register
+from . import claim_guards, claude_pack, source_legibility, toc_register
 from . import verified_revision as verified_revision_mod
 
 logger = logging.getLogger(__name__)
@@ -790,8 +790,13 @@ def _run_admitted(
     contract = miner_contract(compact)
     provenance = build_provenance(source_prep_version=SOURCE_PACKAGING_VERSION, **miner_format_provenance(compact))
     mixed_run = provenance.get("model_profile") in mixed.KEYS
+    # Experimental Claude packing (claude_pack.py): never together with a mixed Codex profile.
+    claude_pack_settings = provenance.get("claude_pack") or {}
+    miner_pack = bool(claude_pack_settings.get("miner")) and not mixed_run
+    verify_pack = bool(claude_pack_settings.get("verification")) and not mixed_run
     verify_prompt = mixed.verification_prompt() if mixed_run else VERIFY_PROMPT
-    verify_hash = sha256_text(verify_prompt + mixed.VERIFY_NOTE) if mixed_run else VERIFY_PROMPT_SHA256
+    verify_hash = (sha256_text(verify_prompt + mixed.VERIFY_NOTE) if mixed_run else
+                   claude_pack.verify_prompt_sha256() if verify_pack else VERIFY_PROMPT_SHA256)
     if mixed_run:
         provenance.update(verification_prompt_sha256=verify_hash,
                           recheck_prompt_sha256=sha256_text(verify_prompt + mixed.VERIFY_NOTE + mixed.RECHECK_NOTE))
@@ -1957,8 +1962,10 @@ def _run_admitted(
             remaining = ((i, region) for i, region in enumerate(regions, start=1)
                          if region["region_id"] not in reused_ids)
             parallel_calls.run_items(
-                mixed.group_regions(remaining, mine_region, cancelled) if mixed_run else remaining,
-                start_item=mixed.mine_group if mixed_run else mine_region, provider=provider,
+                mixed.group_regions(remaining, mine_region, cancelled) if mixed_run else
+                mixed.group_regions(remaining, mine_region, cancelled, estimator=claude_pack.estimate_miner)
+                if miner_pack else remaining,
+                start_item=mixed.mine_group if (mixed_run or miner_pack) else mine_region, provider=provider,
                 workers=miner_workers, control=mining_control, cancelled=cancelled,
                 on_completed=mining_progress, thread_name="v3-miner",
             )
@@ -2507,7 +2514,7 @@ def _run_admitted(
 
     from .transport import PlanningImageCache
     verification_cache = PlanningImageCache()
-    verification_limit = 24 if mixed_run else 8
+    verification_limit = 24 if mixed_run else claude_pack.VERIFY_LIMIT if verify_pack else 8
     rechecks = []
 
     def mixed_request(data, images, recheck=False):
@@ -2522,6 +2529,9 @@ def _run_admitted(
         profile = _active_profile()
         if mixed_run:
             return mixed.estimate(mixed_request(batch_data, batch_images), verification_cache)
+        if verify_pack:
+            return claude_pack.measure(claude_pack.verification_request(
+                batch_data, batch_images, pair_id, VERIFICATION_SCHEMA), verification_cache)
         payload, image_paths, _labels = build_codex_payload(VERIFY_PROMPT, {"pair": pair_id, **batch_data}, batch_images)
         return transport_mod.measure_request(payload, image_paths, VERIFICATION_SCHEMA,
                                              selection=profile.selection, provider=profile.provider, stage="Miner")
@@ -2548,7 +2558,7 @@ def _run_admitted(
                 max_items_per_batch=1 if subjects_mode else verification_limit,
                 **({'context_pages': review_context} if subjects_mode else {}),
                 legible=source_legibility.enabled(),
-                fits=verification_fits if source_legibility.enabled() or mixed_run else None,
+                fits=verification_fits if source_legibility.enabled() or mixed_run or verify_pack else None,
             )
         except Exception as exc:  # noqa: BLE001
             raise fail("verification_planning_failed", f"V3: проверка параметров не спланирована: {exc}", exc) from exc
@@ -2604,9 +2614,12 @@ def _run_admitted(
 
         def review_parameters(index, batch):
             data = {"pair": pair_id, **batch["data"]}
-            row = None if mixed_run else reuse_parameters(batch, data)
+            packed = (claude_pack.verification_request(batch["data"], batch["images"], pair_id, VERIFICATION_SCHEMA)
+                      if verify_pack else None)
+            # A packed question is keyed by its shared-source data, exactly as it was sent.
+            row = None if mixed_run else reuse_parameters(batch, packed["data"] if packed else data)
             if row is None:
-                request = (mixed_request(batch["data"], batch["images"]) if mixed_run else
+                request = (mixed_request(batch["data"], batch["images"]) if mixed_run else packed if packed else
                            dict(prompt=VERIFY_PROMPT, data=data, schema=VERIFICATION_SCHEMA, images=batch["images"]))
                 row = yield from review_answer(
                     stage="SOURCE_VERIFICATION", batch_id=batch["batch_id"],

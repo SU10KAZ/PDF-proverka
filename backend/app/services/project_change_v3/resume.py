@@ -352,6 +352,11 @@ def check_compatible(
             raise ResumeRefused(f"другая методика сравнения: {key}")
     if model_policy not in {"same_model", "remaining_stages"}:
         raise ResumeRefused("неизвестная политика модели досборки")
+    # Packed Claude calls (claude_pack.py) answer other questions than single calls:
+    # a donor and its continuation must use the same packing, or nothing is reused.
+    if donor.provenance.get("claude_pack") != provenance.get("claude_pack"):
+        raise ResumeRefused("у досборки другая упаковка вызовов Claude (claude_pack): "
+                            f"{donor.provenance.get('claude_pack')!r} → {provenance.get('claude_pack')!r}")
     if (donor.partial_mining and not (donor.before_mining and model_policy == "remaining_stages")
             and model_identity(donor.provenance) != model_identity(provenance)):
         raise ResumeRefused("частичный Miner можно продолжить только той же моделью и с тем же усилием")

@@ -132,10 +132,15 @@ def combine(requests):
                 images=images, schema=schema, data={"tasks": [compact(r["data"])[0] for r in requests]})
 
 
-def group_regions(items, start, cancelled):
-    """Prefer shared sheets. Limit the number of independent outputs in each call."""
+def group_regions(items, start, cancelled, estimator=None):
+    """Prefer shared sheets. Limit the number of independent outputs in each call.
+
+    ``estimator`` measures a candidate packet; the default is the Codex budget of
+    this profile, Claude packets pass ``claude_pack.estimate_miner``.
+    """
     from .transport import PlanningImageCache
 
+    estimate_packet = estimator or estimate
     cache = PlanningImageCache()
     groups = []
     for i, region in items:
@@ -149,7 +154,7 @@ def group_regions(items, start, cancelled):
         choices = sorted((g for g in groups if len(g[0]) < 5 and pages & g[1]),
                          key=lambda g: -len(pages & g[1]))
         for members, existing in choices:
-            if estimate(combine([m[1] for m in members] + [req]), cache)["fits"]:
+            if estimate_packet(combine([m[1] for m in members] + [req]), cache)["fits"]:
                 existing.update(pages)
                 members.append((task, req, region["region_id"]))
                 break

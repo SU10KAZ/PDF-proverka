@@ -236,6 +236,16 @@ class ClaudeOpusProvider:
             "reasoning": self.reasoning,
             **({"source_compaction": compaction} if compaction else {}),
         }
+        from . import claude_pack
+        if claude_pack.is_miner_packet(stage, data):
+            # A packet of Miner regions (claude_pack.py) is capped below the call budget.
+            measured = transport.measure_request(payload, image_paths, schema, selection="claude",
+                                                 provider=self.provider, stage="Miner",
+                                                 claude_budget=claude_pack.MINER_BUDGET)
+            self.last_transport["packet_budget"] = {k: v for k, v in measured.items() if k != "image_rows"}
+            if not measured["fits"]:
+                raise ProviderError("claude_pack_budget_exceeded",
+                                    "Пакет Miner превышает бюджет пакета Claude: " + "; ".join(measured["errors"]))
         try:
             result, wire = call_claude_multimodal(
                 payload,
