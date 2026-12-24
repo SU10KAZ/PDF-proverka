@@ -543,6 +543,86 @@ def test_second_resume_in_a_row_accepts_the_identity_adopted_from_the_first_dono
     assert search("THIRD", saved, ["SECOND", "FIRST"]).identity == legacy
 
 
+def _limit_search(monkeypatch, tmp_path):
+    def record(work_dir, side, page):
+        run = work_dir.parent.name
+        return {"side": side, "physical_page": page, "full_page_ref": f"/r/runs/{run}/full.png",
+                "blocks": [{"block_id": "b1", "modality": "GRAPHIC"}],
+                "legible_tiles": [{"ref": f"/r/runs/{run}/t.png", "block_id": "b1", "sha256": "a" * 64}]}
+
+    monkeypatch.setattr(hs, "load_page_record", record)
+
+    def search(run_id, donor=None, lineage=(), limits=(), **settings):
+        return hs.HybridSearch(
+            pair_id="P", run_id=run_id, structure=[{"side": "NEW", "physical_page": 1}],
+            work_dir=tmp_path / run_id / "project_change_v3", source_manifest={},
+            profile=hs.contracts.MODEL_PROFILES["opus55"], provider=None, on_outcome=None, workers=1,
+            save=lambda *a: None, progress=lambda *a, **k: None, donor_checkpoint=donor,
+            settings=hs.Settings(**settings), donor_lineage=lineage, donor_text_limits=limits)
+    return search
+
+
+def _identity_with_limit(search, run_id, limit, monkeypatch, legacy_paths=False):
+    """Отпечаток прежней формулы (до 24.12.2026): предел запросов внутри контракта."""
+    seen = []
+    digest = hs.digest
+
+    def spy(value):
+        if isinstance(value, dict) and "contract" in value and "source_packaging" in value:
+            contract = {**value["contract"], "hybrid_settings": {
+                **value["contract"]["hybrid_settings"], "max_text_requests": limit}}
+            seen.append(digest({**value, "contract": contract}))
+        return digest(value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hs, "digest", spy)
+        if legacy_paths:
+            patch.setattr(hs, "_without_paths", lambda r: hs._legacy_without_paths(r, "-", "-"))
+        search(run_id)
+    return seen[0]
+
+
+def test_text_request_limit_is_not_part_of_the_identity(monkeypatch, tmp_path):
+    """24.12.2026: предел подняли с 300 до 600, и «Досчитать» отказал при 188 целых ответах."""
+    search = _limit_search(monkeypatch, tmp_path)
+    assert search("A", max_text_requests=300).identity == search("B", max_text_requests=600).identity
+    # остальные настройки меняют сами запросы и остаются в отпечатке
+    base = search("A").identity
+    for changed in ({"text_budget": 40_000}, {"graphic_cap": 100_000}, {"sweep": False}):
+        assert search("A", **changed).identity != base
+        with pytest.raises(hs.HybridRecoveryError):
+            search("NEW", {"identity": base, "run_id": "A", "entries": []}, ["A"], [300], **changed)
+
+
+@pytest.mark.parametrize("legacy_paths", [False, True])
+def test_resume_accepts_a_checkpoint_saved_with_another_limit(monkeypatch, tmp_path, legacy_paths):
+    search = _limit_search(monkeypatch, tmp_path)
+    saved = _identity_with_limit(search, "FIRST", 300, monkeypatch, legacy_paths)
+    assert saved != search("FIRST").identity
+    donor = {"identity": saved, "run_id": "FIRST", "entries": []}
+    with pytest.raises(hs.HybridRecoveryError):
+        search("SECOND", donor, ["FIRST"], [], max_text_requests=600)  # предел донора неизвестен
+    second = search("SECOND", donor, ["FIRST"], [300], max_text_requests=600)
+    assert second.identity == saved  # ключи сохранённых ответов совпадут
+    # второй досчёт подряд: SECOND записал свой предел 600, отпечаток остался от FIRST
+    third = search("THIRD", {"identity": saved, "run_id": "SECOND", "entries": []},
+                   ["SECOND", "FIRST"], [600, 300], max_text_requests=900)
+    assert third.identity == saved
+    # другие настройки по-прежнему не принимаются
+    with pytest.raises(hs.HybridRecoveryError):
+        search("SECOND", donor, ["FIRST"], [300], text_budget=40_000)
+
+
+def test_checkpoint_text_limits_come_from_the_recorded_settings(monkeypatch, tmp_path):
+    import json
+    monkeypatch.setattr(run_storage, "run_dir", lambda s, p, r: tmp_path / r)
+    for run, prov in (("C", {"hybrid_settings": {"max_text_requests": 600}}),
+                      ("B", {"hybrid_settings": {"max_text_requests": 300}}), ("A", {})):
+        (tmp_path / run).mkdir()
+        (tmp_path / run / "state.json").write_text(json.dumps({"provenance": prov}), encoding="utf-8")
+    assert hs.checkpoint_text_limits("S", "P", ["C", "B", "A", "GONE"]) == [600, 300]
+
+
 def test_checkpoint_lineage_follows_resumed_from(monkeypatch, tmp_path):
     import json
     monkeypatch.setattr(run_storage, "run_dir", lambda s, p, r: tmp_path / r)

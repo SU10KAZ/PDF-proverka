@@ -296,7 +296,8 @@ class HybridSearch:
                  source_manifest: dict[str, Any], profile: contracts.ModelProfile, provider: Any,
                  on_outcome: Callable, workers: int, save: Callable, progress: Callable,
                  cancelled: Callable[[], bool] = lambda: False, donor_checkpoint: dict[str, Any] | None = None,
-                 settings: Settings | None = None, donor_lineage: Sequence[str] = ()):
+                 settings: Settings | None = None, donor_lineage: Sequence[str] = (),
+                 donor_text_limits: Sequence[int] = ()):
         self.pair_id, self.run_id = pair_id, run_id
         self.work_dir, self.source = Path(work_dir), Path(work_dir) / "source"
         self.structure, self.profile, self.provider = structure, profile, provider
@@ -307,12 +308,20 @@ class HybridSearch:
         self.records = {key: load_page_record(self.work_dir, *key) for key in keys}
         self.expected_pdf = {"OLD": source_manifest.get("old_pdf_sha256"), "NEW": source_manifest.get("new_pdf_sha256")}
         self.images = transport.PlanningImageCache()
-        def identity_of(page_value: Callable[[dict[str, Any]], Any]) -> str:
+        def identity_of(page_value: Callable[[dict[str, Any]], Any], text_limit: int | None = None) -> str:
+            # ``max_text_requests`` only refuses a pair before its first call and never changes a request,
+            # so it is not part of the identity.  24.12.2026: raising it 300 → 600 refused the resume of
+            # 188 intact answers.  ``text_limit`` reproduces an identity saved with the limit inside.
+            contract = contract_provenance(self.settings)
+            if text_limit is None:
+                del contract["hybrid_settings"]["max_text_requests"]
+            else:
+                contract["hybrid_settings"]["max_text_requests"] = int(text_limit)
             return digest({
                 "version": VERSION, "pdf": self.expected_pdf,
                 "pages": {f"{s}:{p}": digest(page_value(r)) for (s, p), r in self.records.items()},
                 "profile": asdict(profile), "reasoning": contracts.REASONING,
-                "contract": contract_provenance(self.settings),
+                "contract": contract,
                 "source_packaging": contracts.SOURCE_PACKAGING_VERSION,
             })
 
@@ -324,13 +333,14 @@ class HybridSearch:
             # had adopted its own donor's identity, a run further up the resume chain (10.12.2026: the
             # second resume in a row was refused).
             candidates = dict.fromkeys(str(r) for r in (donor_checkpoint.get("run_id"), *donor_lineage) if r)
-            for donor_run_id in candidates:
-                if donor_identity == self.identity:
-                    break
-                if donor_run_id != run_id and donor_identity == identity_of(
-                        lambda r, d=donor_run_id: _legacy_without_paths(r, run_id, d)):
-                    # Same sources saved under the old identity: keep it, so the saved answers' keys match.
-                    self.identity = donor_identity
+            page_values = [_without_paths, *(
+                lambda r, d=donor_run_id: _legacy_without_paths(r, run_id, d)
+                for donor_run_id in candidates if donor_run_id != run_id)]
+            limits = [None, *dict.fromkeys(int(n) for n in (*donor_text_limits, self.settings.max_text_requests))]
+            if donor_identity != self.identity and any(
+                    donor_identity == identity_of(value, limit) for limit in limits for value in page_values):
+                # Same sources and requests saved under an old identity: keep it, so the saved keys match.
+                self.identity = donor_identity
             if donor_identity != self.identity:
                 raise HybridRecoveryError("источники, модель или настройки гибридного режима изменились")
             for row in donor_checkpoint.get("entries") or []:
@@ -864,6 +874,18 @@ def checkpoint_lineage(session_id: str, pair_id: str, run_id: str) -> list[str]:
         parent = (state.get("provenance") or {}).get("resumed_from") or {}
         current = str(parent.get("run_id") or "") if parent.get("mode") == "hybrid_search" else ""
     return chain
+
+
+def checkpoint_text_limits(session_id: str, pair_id: str, lineage: Sequence[str]) -> list[int]:
+    """Text request limits the runs of ``lineage`` recorded; identities before 24.12.2026 contained them."""
+    from . import run_storage
+    limits: list[int] = []
+    for run_id in lineage:
+        state = run_storage.read(run_storage.run_dir(session_id, pair_id, run_id) / "state.json") or {}
+        value = ((state.get("provenance") or {}).get("hybrid_settings") or {}).get("max_text_requests")
+        if isinstance(value, int) and value not in limits:
+            limits.append(value)
+    return limits
 
 
 def load_checkpoint(session_id: str, pair_id: str, run_id: str, *,
