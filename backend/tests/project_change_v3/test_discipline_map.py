@@ -6,11 +6,24 @@ from copy import deepcopy
 import pytest
 
 from backend.app.services.project_change_v3 import discipline_map as dm
-from backend.app.services.project_change_v3 import run_storage
+from backend.app.services.project_change_v3 import engine, run_storage
+from backend.app.services.project_change_v3.provider import set_test_provider
 from backend.tests.project_change_v3 import generic_fixture as gf
-from backend.tests.project_change_v3.test_discipline_scope import eom, run  # noqa: F401
 from backend.tests.project_change_v3.test_failure_states import env  # noqa: F401
 from backend.tests.project_change_v3.test_prelinks_never_reach_mapper import RecordingProvider
+
+
+@pytest.fixture
+def eom(monkeypatch, request):
+    original = gf.build_stage
+    monkeypatch.setattr(gf, "build_stage", lambda root, side, _: original(root, side, f"GEN-ЭОМ-{side}"))
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "0")
+    return request.getfixturevalue("env")
+
+
+def run(built, fake, **kwargs):
+    set_test_provider(fake)
+    return engine.run_v3_pipeline(session_id=built["session_id"], pair_id=gf.PAIR_ID, **kwargs)
 
 
 def page(side, n, text):
