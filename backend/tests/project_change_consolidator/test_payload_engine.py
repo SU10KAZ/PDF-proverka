@@ -74,6 +74,16 @@ def test_repeated_hint_id_from_two_regions_is_two_hints():
     assert set(call.hint_refs) >= {"R-OTHER/H001", "R-9/H001"}
 
 
+def test_deduplicated_hint_id_of_the_hybrid_search_does_not_stop_the_cluster():
+    """24.12.2026, ИОС5.4: «T-O1N5-H012~908» в hint_ref — две группы не ушли в свод (INPUT_SCHEMA_INVALID)."""
+    blk = syn.building_card("A1", 7, 11)["evidence_items"][1]
+    hint = syn.hint("H012~908", "Трубопроводы В5 под потолком коридоров", "Противоречие прокладки 44,5 в стяжке", [blk])
+    prepared = E.prepare(_three_buildings_and_pump({"R-9": [hint]}))
+    call = next(c for c in prepared.calls if c.mode == C.MODE_CLUSTER)
+    assert (call.status, call.reason) == (E.READY, "")
+    assert "R-9/H012~908" in [h["hint_ref"] for h in call.payload["hints"]]
+
+
 def test_fragments_are_truncated():
     long = syn.building_card("A1", 7, 11)
     long["evidence_items"][0]["relevant_fragment"] = "Примечание " + "очень длинный текст " * 60

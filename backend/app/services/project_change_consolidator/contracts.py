@@ -135,7 +135,7 @@ INPUT_SCHEMA: dict[str, Any] = {
         hints={"type": "array", "items": _obj(
             ["hint_key", "hint_ref", "kind", "subject", "suspected", "conflict_or_missing", "evidence",
              "attached_to_cards"],
-            hint_key=_HINT_KEY_IN, hint_ref={"type": "string", "pattern": r"^[A-Za-z0-9_.:-]+/[A-Za-z0-9_.:-]+$"},
+            hint_key=_HINT_KEY_IN, hint_ref={"type": "string", "pattern": rf"^{_ID_CHARS}/{_ID_CHARS}$"},
             kind={"enum": ["UNRESOLVED_HINT", "SOURCE_CONFLICT"]}, subject=S,
             suspected={"type": "string", "maxLength": HINT_TEXT_CHARS},
             conflict_or_missing={"type": "string", "maxLength": HINT_TEXT_CHARS},
