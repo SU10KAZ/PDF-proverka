@@ -333,14 +333,15 @@ def consolidated_view(session_id: str, pair_id: str, source_run_id: str, consoli
         from backend.app.services.project_change_v3 import discipline_map
         from backend.app.services.stage_comparison import store
 
-        from . import discipline_report
+        from . import discipline_report, discipline_review
 
         if source.kind != PRODUCTION_RUN:
             raise ViewUnavailable("discipline preview requires a bound V3 run")
         mapping = discipline_map.for_report(
             store.get_pair_for_production(session_id, pair_id), source.package_dir.parent.parent,
             source.result["source_manifest"], source.artifact_hashes or {})
-        view["discipline_preview"] = discipline_report.build(mapping, view["original"], items)
+        preview = discipline_report.build(mapping, view["original"], items)
+        view["discipline_preview"] = discipline_review.apply(view, preview)
     return view
 
 

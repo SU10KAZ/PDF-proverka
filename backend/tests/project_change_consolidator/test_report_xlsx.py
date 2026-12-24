@@ -288,3 +288,35 @@ def test_optional_discipline_export_preserves_classic_report(env, monkeypatch, e
             xlsx, = [name for name in archive.namelist() if name.endswith(".xlsx")]
             assert "по_разделам" in xlsx
             assert _book(archive.read(xlsx)).sheetnames == preview.sheetnames
+
+
+def test_optional_snapshot_is_local_and_bound_to_the_export(env, monkeypatch, tmp_path):
+    from backend.app.services.project_change_consolidator import discipline_review as review, view
+    from backend.tests.project_change_v3 import generic_fixture as gf
+
+    monkeypatch.delenv(review.ENV, raising=False)
+    run = _production_run(env)
+    consolidation = _shadow(env, run)["consolidator_run_id"]
+    url = _base(env) + f"/consolidated/{run}/{consolidation}/report.xlsx"
+    client = env["client"]
+    base = view.consolidated_view(env["session_id"], gf.PAIR_ID, run, consolidation, discipline_preview=True)
+    preview = base["discipline_preview"]
+    rows = [{"id": c["id"], "ordinal": p["ordinal"], "action": "KEEP",
+             "note": "Сохранить оборудование", "evidence": ["a" * 64]}
+            for c in preview["cards"] for p in c["parameters"]]
+    assert rows
+    file = tmp_path / review.filename(base)
+    file.write_text(json.dumps(review.make_artifact(base, preview, rows)), encoding="utf-8")
+    monkeypatch.setenv(review.ENV, str(tmp_path))
+    original = _book(client.get(url).content)
+    assert "По разделам" not in original.sheetnames
+    for valid in (True, False):
+        if not valid:
+            file.write_text("{}", encoding="utf-8")
+        result = _book(client.get(url + "?discipline_preview=true").content)
+        for name in original.sheetnames:
+            assert list(result[name].values) == list(original[name].values)
+        projected = list(result["По разделам"].iter_rows(min_row=2, values_only=True))
+        assert len(projected) == len(rows) and result["Исключения"].max_row == 1
+        expected = ("Оставить", rows[0]["note"]) if valid else ("Проверить", review.UNAVAILABLE_NOTE)
+        assert all(row[-2:] == expected for row in projected)
