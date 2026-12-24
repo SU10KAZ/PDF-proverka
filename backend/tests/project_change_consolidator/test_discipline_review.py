@@ -6,6 +6,7 @@ import re
 import pytest
 
 from backend.app.services.project_change_consolidator import discipline_review as review
+from backend.app.services.project_change_consolidator import discipline_review_policy as policy
 
 HASHES = ["a" * 64, "b" * 64]
 
@@ -90,6 +91,19 @@ def test_mixed_card_hides_only_the_minor_parameter_and_keeps_inputs(root):
     assert shown(result, "note") == [r["note"] for r in rows]
     assert shown(result, "refs") == shown(preview, "refs")
     assert (view, preview, rows) == before
+
+
+def test_approved_conditions_are_bound_to_the_review_and_invalidate_earlier_decisions(root, monkeypatch):
+    view, preview = make([param("Материал перегородки", "120 мм", "Кирпич 120 мм")])
+    assert len(policy.APPROVED_RULES) == 8
+    for number, (title, condition) in enumerate(policy.APPROVED_RULES, 1):
+        assert f"{number}. {title}. {condition}" in review.POLICY
+
+    with monkeypatch.context() as previous:
+        previous.setattr(review, "POLICY", policy._GENERAL)
+        save(root, view, review.make_artifact(view, preview, rows_for(preview, "EXCLUDE")))
+        assert shown(review.apply(view, preview)) == ["EXCLUDE"]
+    assert_unavailable(view, preview)
 
 
 def test_disputed_repeat_returns_as_check(root):
