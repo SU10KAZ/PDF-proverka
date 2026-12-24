@@ -275,6 +275,48 @@ def test_placeholder_only_for_consistent_parameters(fx):
     assert failed(run(prepared, call, resp)) == []
 
 
+def _conflict_on_parameter(call, *, unconfirmed, label):
+    """A merge whose open conflict touches P1; ``unconfirmed`` — a member has a parameter the verification rejected."""
+    import copy
+
+    call = copy.deepcopy(call)
+    cards = {c["card_ref"]: c for c in call.payload["cards"]}
+    cards["P2"]["parameters"][0].update(new_value="20,0")
+    cards["P1"]["verification"] = {"state": "PARTIALLY_VERIFIED", "unconfirmed_parameters":
+                                   [{"name": "Напор", "status": "CONFLICT"}] if unconfirmed else []}
+    resp = R.merge(call.payload)
+    rec = resp["recompositions"][0]
+    rec["parameters"] = [{"param_key": "P1", "name": "Подача", "sources": ["P1#p1", "P2#p1"], "status": "CONFLICT",
+                          "applies_to_location_ids": []}]
+    for m in rec["manifestations"]:
+        m["local_param_keys"] = ["P1"]
+    rec["change_summary"] = "Подача насосных установок изменена."
+    rec["open_conflicts"] = [{"source": "MEMBER_DISAGREEMENT", "hint_key": {"region_id": "", "hint_id": ""},
+                              "member_param_refs": ["P1#p1", "P2#p1"], "statement": "Значения подачи расходятся.",
+                              "affected_param_keys": ["P1"]}]
+    rec["claim_status"] = label
+    return call, resp
+
+
+def test_status_required_by_the_addendum_does_not_break_a_merge_with_a_conflict(fx):
+    prepared, _, pumps, _ = fx
+    call, resp = _conflict_on_parameter(pumps, unconfirmed=True, label="PARTIALLY_SUPPORTED_BY_MEMBERS")
+    before = C.sha256_json(resp)
+    out = run(prepared, call, resp)
+    assert failed(out) == [] and out.rollbacks == []
+    # the stronger warning is published, and the saved model answer is not rewritten
+    assert out.consolidated[0]["claim_status"] == "CONTAINS_UNRESOLVED_CONFLICT"
+    assert C.sha256_json(resp) == before
+
+
+@pytest.mark.parametrize("unconfirmed,label", [(True, "SUPPORTED_BY_MEMBERS"), (False, "SUPPORTED_BY_MEMBERS"),
+                                               (False, "PARTIALLY_SUPPORTED_BY_MEMBERS")])
+def test_other_undeclared_conflicts_still_fall_back(fx, unconfirmed, label):
+    prepared, _, pumps, _ = fx
+    call, resp = _conflict_on_parameter(pumps, unconfirmed=unconfirmed, label=label)
+    assert failed(run(prepared, call, resp)) == ["K3"]
+
+
 def test_system_wide_by_all_units_requires_every_unit(fx):
     prepared, bld, _, _ = fx
     units = bld.payload["location_units"]["units"]

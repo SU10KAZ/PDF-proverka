@@ -480,10 +480,11 @@ def validate_call(prepared: Any, call: Any, record: dict[str, Any] | None, *, co
                 decision = UNCERTAIN
             card = None
             if decision == MERGE:
-                _recomposition(g, recs[g["group_id"]], ctx, payload, resp, ids)
+                rec = verification_gate.with_declared_conflict(recs[g["group_id"]], [ctx.cards[m] for m in members])
+                _recomposition(g, rec, ctx, payload, resp, ids)
                 _r8(prepared.bundle, cards, members)
                 card = expand_merge(cards=cards, hints=prepared.hints.by_key, catalog=catalog, group=g,
-                                    rec=recs[g["group_id"]], dispositions=mine,
+                                    rec=rec, dispositions=mine,
                                     lineage={"consolidator_run_id": consolidator_run_id,
                                              "cluster_id": call.cluster_id, "group_id": g["group_id"],
                                              "input_cluster_sha256": call.payload_sha256,
@@ -494,7 +495,7 @@ def validate_call(prepared: Any, call: Any, record: dict[str, Any] | None, *, co
                 if union != expected:
                     raise GroupInvalid("C3", "consolidated evidence is not the union of the members")
                 # 1.2.0: the text of a merged card never asserts a value the verification did not confirm.
-                problem = verification_gate.merged_text_problem(card, recs[g["group_id"]])
+                problem = verification_gate.merged_text_problem(card, rec)
                 if problem:
                     raise GroupInvalid("V1", problem)
             add(g["group_id"], "GROUP", True)

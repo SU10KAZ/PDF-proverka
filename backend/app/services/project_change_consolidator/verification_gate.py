@@ -170,6 +170,21 @@ def merged_text_problem(card: dict[str, Any], rec: dict[str, Any]) -> str:
     return ""
 
 
+def with_declared_conflict(rec: dict[str, Any], member_cards: list[dict[str, Any]]) -> dict[str, Any]:
+    """``PROMPT_ADDENDUM`` asks for PARTIALLY_SUPPORTED_BY_MEMBERS whenever a member has unconfirmed parameters, while
+    K3 asks for CONTAINS_UNRESOLVED_CONFLICT whenever a conflict touches a parameter.  A group with both cannot satisfy
+    the two rules with one label: 123 merges that followed the addendum were rolled back.  For exactly that case the
+    stronger warning is published; the unconfirmed parameters stay visible through ``verification``.  Any other
+    mismatch is left for K3.  The model answer itself is not modified."""
+    if rec["claim_status"] != "PARTIALLY_SUPPORTED_BY_MEMBERS":
+        return rec
+    if not any((card.get("verification") or {}).get("unconfirmed_parameters") for card in member_cards):
+        return rec
+    if not any(c["affected_param_keys"] or c["source"] == "MEMBER_DISAGREEMENT" for c in rec["open_conflicts"]):
+        return rec
+    return {**rec, "claim_status": "CONTAINS_UNRESOLVED_CONFLICT"}
+
+
 def gate_flags(card: dict[str, Any]) -> list[str]:
     state = (revision(card) or {}).get("publication_state")
     return [FLAG_WITHDRAWN] if state == "WITHDRAWN" else [FLAG_NOT_CONFIRMED]
