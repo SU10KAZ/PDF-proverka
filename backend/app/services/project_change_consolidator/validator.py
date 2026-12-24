@@ -26,7 +26,10 @@ from .features import HOMO, NUM_RE, designations, norm
 # 1.1.0: every DEV5 rollback of 1.0.0 on length was a correct merge — limits raised by half.
 PROSE_LIMITS = {"engineering_subject": 300, "change_summary": 1050, "old_state": 1500, "new_state": 1500,
                 "why_one_event": 900}
-LOCAL_NOTE_LIMIT, STATEMENT_LIMIT = 360, 750
+# 24.12.2026: a note of 360+ characters rolled back 32 merges (129 cards) of 15 saved runs. The model is never told
+# the limit and nothing downstream depends on it, so a note gets the room of a change_summary; the bound only stops
+# runaway text. The longest note of 7 941 saved ones is 738 characters.
+LOCAL_NOTE_LIMIT, STATEMENT_LIMIT = 1050, 750
 BLOCK_ID_RE = re.compile(r"blk_[0-9a-fA-F]{6,}")
 
 

@@ -224,6 +224,19 @@ def test_group_failures_fall_back_to_original_cards(fx, mutate, code):
                for p in out.pass_through)
 
 
+def test_long_local_note_keeps_the_merge_whole(fx):
+    """A readable note over the former 360-character limit is kept in full; runaway text still falls back."""
+    prepared, bld, _, _ = fx
+    note = ("Щит насосов коридора получил выход для связи с диспетчерской. " * 12)[:738]
+    out = run(prepared, bld, R.edit(R.merge(bld.payload),
+                                    _rec(lambda x: x["manifestations"][0].update(local_note=note))))
+    assert failed(out) == [] and out.rollbacks == [] and out.pass_through == []
+    assert out.consolidated[0]["manifestations"][0]["local_note"] == note
+    out = run(prepared, bld, R.edit(R.merge(bld.payload),
+                                    _rec(lambda x: x["manifestations"][0].update(local_note="а" * 1051))))
+    assert failed(out) == ["C7"] and len(out.pass_through) == 3
+
+
 def test_c2_and_c4b_on_parameter_status(fx):
     prepared, _, pumps, _ = fx
     resp = R.merge(pumps.payload)
