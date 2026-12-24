@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import (
+    PROJECTCHANGE,
     DEDUPE_PROMPT,
     DEDUPE_PROMPT_SHA256,
     DEDUPE_SCHEMA,
@@ -2491,6 +2492,29 @@ def _run_admitted(
 
     verify_call_models()
 
+    document_regions = {}
+    from . import document_status
+    if document_status.claude_enabled():
+
+        def prepared_markdown(paths):
+            path = paths.get("markdown") or paths.get("md")
+            return Path(path).read_text(encoding="utf-8-sig") if path else ""
+
+        try:
+            recovered = document_status.recover(
+                pages_by_key, prepared_markdown(old_paths), prepared_markdown(new_paths), final_changes)
+            for card in recovered:
+                _validate_json_schema({k: card[k] for k in PROJECTCHANGE["properties"]}, PROJECTCHANGE)
+        except Exception as exc:  # noqa: BLE001
+            # An additional local check must not cost a paid run; the failure is recorded.
+            recovered = []
+            provenance["contents_status_error"] = f"{type(exc).__name__}: {exc}"[:300]
+            logger.warning("V3 contents status check failed: session=%s pair=%s run=%s: %s", session_id, pair_id, run_id, exc)
+        for card in recovered:
+            document_regions[card["projectchange_id"]] = "DOC-CONTENTS"
+        final_changes.extend(recovered)
+        provenance["contents_status_cards"] = list(document_regions)
+
     miner_result_artifact = {
         "run_id": run_id,
         "regions": mined_regions,
@@ -2830,7 +2854,7 @@ def _run_admitted(
         },
         "source_identity": source_identity,
         "projectchanges": final_changes,
-        "projectchange_regions": _region_of_changes(mined_regions),
+        "projectchange_regions": {**_region_of_changes(mined_regions), **document_regions},
         "unresolved_hints": all_hints,
         "dedupe": dedupe_raw,
         "model_calls": calls,
