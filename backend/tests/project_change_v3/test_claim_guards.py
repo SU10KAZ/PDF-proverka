@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend.app.services.project_change_v3 import claim_guards as cg
+from backend.app.services.project_change_v3 import verified_revision as vr
 from backend.app.services.project_change_v3.verified_revision import build_verified_revision
 
 
@@ -174,3 +175,70 @@ def test_a_word_is_matched_from_its_beginning_and_a_disclaimed_conclusion_is_not
     # Оговорка в одном предложении не снимает вывод, сделанный в другом.
     both = {**SHEET_GONE, "change_summary": "Доказано исчезновение листа из состава тома. Демонтаж решений эти страницы не доказывают."}
     assert any(r["check"] == "CONTENTS_CLAIM_NOT_SUPPORTED" for r in cg.findings(projectchanges=[both], page_records={}, registers=TWO_PAGE_CONTENTS))
+
+
+def _shield_card(parameters):
+    return {"projectchange_id": "PC-9", "engineering_subject": "Щит ЩД-7", "change_summary": "Исходный текст.",
+            "old_state": "", "new_state": "", "changed_parameters": [
+                {"name": n, "old_value": o, "new_value": w, "unit": "", "location": ""} for n, o, w in parameters],
+            "old_pages": [5], "new_pages": [3],
+            "evidence_items": [ev("OLD", 5, "og", "GRAPHIC"), ev("NEW", 3, "ng", "GRAPHIC")]}
+
+
+def _scoped_revision(card, verdict="CONFIRMED"):
+    pages = {("OLD", 5): {"blocks": [block("og", "GRAPHIC", "ЩД-7 существует")]}, ("NEW", 3): {"blocks": []}}
+    holds = cg.blocking_by_card(cg.findings(projectchanges=[card], page_records=pages))
+    work = [{"projectchange_id": "PC-9", "parameter_ordinal": i, "work_item_id": f"W{i}", "status": verdict, "result": {}}
+            for i, _ in enumerate(card["changed_parameters"], start=1)]
+    scoped = cg.scope_to_parameters(holds, [card])
+    return holds, scoped, build_verified_revision(card, work, holds["PC-9"]), build_verified_revision(card, work, scoped["PC-9"])
+
+
+def test_parameter_finding_holds_what_rests_on_the_same_empty_side_and_keeps_the_rest():
+    """24.12.2026, ИОС5.4: девять карточек задержаны целиком, хотя подтверждены 55 параметров из 60."""
+    card = _shield_card([("Щит", "не показан", "ЩД-7"), ("Мощность щита", "щита на схеме нет", "5,5 кВт"),
+                         ("Насос", "0 шт.", "1 шт."), ("Кабель", "3х2,5", "5х4"), ("Реле", "РТ-10", "отсутствует")])
+    holds, scoped, whole, partial = _scoped_revision(card)
+    assert whole["verification_revision"]["publication_state"] == "REVIEW"      # без новой области — как раньше
+    assert [(r["parameter_ordinal"], r["check"]) for r in scoped["PC-9"]] == [
+        (1, "PRESENT_ON_THE_OTHER_SIDE"), (2, "SAME_SIDE_CLAIMED_EMPTY"), (3, "SAME_SIDE_CLAIMED_EMPTY")]
+    revision = partial["verification_revision"]
+    assert revision["publication_state"] == "PARTIALLY_VERIFIED"
+    assert revision["confirmed_parameter_ordinals"] == [4, 5]                   # «убрано из NEW» сторону OLD не оспаривает
+    assert [(s["verification"], s.get("verifier_verdict")) for s in revision["parameter_status"][:2]] == [
+        ("CONFLICT", "CONFIRMED")] * 2
+    assert "ЩД-7" not in partial["change_summary"] and "5,5" not in partial["change_summary"]
+    assert "5х4" in partial["change_summary"]
+    assert any("«Щит»" in text and "OLD5" in text for text in revision["visible_limitations"])
+    assert vr.check_application(partial, card) == []
+    assert "scope" not in holds["PC-9"][0]                                      # исходные сигналы не меняются
+
+
+def test_card_stays_with_the_engineer_when_nothing_independent_is_left_or_the_value_leaks():
+    only = _shield_card([("Щит", "не показан", "ЩД-7"), ("Мощность", "нет", "5,5 кВт")])
+    assert _scoped_revision(only)[3]["verification_revision"]["publication_state"] == "REVIEW"
+    leak = _shield_card([("Щит", "не показан", "ЩД-7"), ("Питание", "от ВРУ-1", "от ВРУ-2 через ЩД-7")])
+    revision = _scoped_revision(leak)[3]["verification_revision"]
+    assert revision["publication_state"] == "REVIEW" and "задержана целиком" in revision["visible_limitations"][-1]
+
+
+def test_finding_about_the_whole_card_still_holds_the_card():
+    card = _shield_card([("Щит", "не показан", "ЩД-7"), ("Кабель", "3х2,5", "5х4")])
+    row = {"check": "EXCLUSION_BEYOND_THE_SHEET", "projectchange_id": "PC-9", "parameter_ordinal": None,
+           "blocking": True, "message_ru": "Вывод об исключении не доказан.", "finding_id": "CG-9"}
+    scoped = cg.scope_to_parameters({"PC-9": [row]}, [card])["PC-9"]
+    assert scoped == [row]
+    work = [{"projectchange_id": "PC-9", "parameter_ordinal": i, "work_item_id": f"W{i}", "status": "CONFIRMED", "result": {}}
+            for i in (1, 2)]
+    assert build_verified_revision(card, work, scoped)["verification_revision"]["publication_state"] == "REVIEW"
+
+
+def test_summary_counts_cards_held_whole_and_parameters_held(monkeypatch):
+    card = _shield_card([("Щит", "не показан", "ЩД-7"), ("Кабель", "3х2,5", "5х4")])
+    _h, _s, whole, partial = _scoped_revision(card)
+    assert vr.application_summary([whole])["cards_held_by_guards"] == 1
+    assert "parameters_held_by_guards" not in vr.application_summary([whole])
+    summary = vr.application_summary([partial])
+    assert (summary["cards_held_by_guards"], summary["parameters_held_by_guards"]) == (0, 1)
+    monkeypatch.delenv(cg.PARAMETER_SCOPE_ENV, raising=False)
+    assert not cg.parameter_scope_enabled()

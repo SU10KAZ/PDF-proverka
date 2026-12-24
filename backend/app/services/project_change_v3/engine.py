@@ -2764,8 +2764,12 @@ def _run_admitted(
     verification_application: dict[str, Any] | None = None
     if verification_applied:
         try:
+            guard_holds = claim_guards.blocking_by_card(guard_findings)
+            if claim_guards.enabled() and claim_guards.parameter_scope_enabled():
+                guard_holds = claim_guards.scope_to_parameters(guard_holds, final_changes)
+                provenance["claim_guard_scope"] = "parameter"
             final_changes, verification_originals = verified_revision_mod.apply_verified_revisions(
-                final_changes, quality, claim_guards.blocking_by_card(guard_findings))
+                final_changes, quality, guard_holds)
             verified_revision_mod.sync_quality_claims(quality, final_changes)
             verification_application = verified_revision_mod.application_summary(final_changes)
             _save_artifact(session_id, pair_id, "project_change_v3_verified_revision", {

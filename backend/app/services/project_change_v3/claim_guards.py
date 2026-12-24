@@ -32,10 +32,17 @@ from typing import Any
 from .toc_register import topic_stems
 
 CLAIM_GUARDS_ENV = "PROJECT_COMPARISON_V3_CLAIM_GUARDS"
+# Off by default: a finding about ONE parameter holds that parameter (and what depends on it), not the card.
+PARAMETER_SCOPE_ENV = "PROJECT_COMPARISON_V3_GUARD_HOLD_PARAMETER"
+PARAMETER_SCOPE = "PARAMETER"
 GUARDS_VERSION = "projectchange_v3_claim_guards/3"
 ABSENT = re.compile(
     r"не\s+(?:указ|предусм|показ|зада|обознач|примен|выполн|нормир|был|бы[лт]и|существ|приведен|определ)"
     r"|отсутств|^\s*(?:нет|—|-|–)?\s*$", re.I)
+# Wider reading of «this side is empty», used only to hold more next to a finding, never to raise one:
+# «нет (там приямок …)», «венткамеры на схеме нет», «0 шт.», «без насоса», «только приямок».
+EMPTY_SIDE = re.compile(ABSENT.pattern + r"|(?<![a-zа-яё])(?:нет|без|только)(?![a-zа-яё])|(?<![a-zа-яё])не\s"
+                        r"|^\s*0(?![.,]?\d)", re.I)
 # A word is matched from its beginning: «дымоудаления» is not «удалён» (measured on real answers, where every
 # card about smoke exhaust was taken for a claim of removal).
 EXCLUSION = re.compile(r"(?<![a-zа-яё])(?:исключ[её]н|исключен|исключа|удал[её]н|удален|демонтир|демонтаж|отмен[её]н"
@@ -64,6 +71,10 @@ def enabled() -> bool:
 
 def _norm(text: Any) -> str:
     return str(text or "").translate(_LOOKALIKES).casefold().replace(",", ".").replace("ё", "е")
+
+
+def parameter_scope_enabled() -> bool:
+    return os.environ.get(PARAMETER_SCOPE_ENV, "0").strip() == "1"
 
 
 def value_tokens(text: Any) -> dict[str, str]:
@@ -262,4 +273,38 @@ def blocking_by_card(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any
     for row in rows:
         if row.get("blocking"):
             out.setdefault(str(row["projectchange_id"]), []).append(row)
+    return out
+
+
+def scope_to_parameters(holds: dict[str, list[dict[str, Any]]],
+                        projectchanges: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Holds of a parameter finding limited to the parameters it puts in doubt.
+
+    24.12.2026: nine cards of one pair were held whole for one designation of one parameter; the independent
+    verification had confirmed 55 of their 60 parameters.  The finding says «this side is not empty», so it
+    doubts every parameter of the card that claims the SAME side empty («щит появился» and «мощность щита:
+    не было → 5 кВт» stand or fall together); those are held with it.  A parameter with a value read on both
+    sides does not rest on that claim and keeps its own verdict.  A finding about the whole card (exclusion,
+    contents) still holds the card.
+    """
+    cards = {str(c.get("projectchange_id") or ""): c for c in projectchanges}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for cid, rows in holds.items():
+        card = cards.get(cid) or {}
+        claims = {ordinal: (side, wording) for ordinal, side, _value, wording in _absence_claims(card)}
+        scoped = [{**row, "scope": PARAMETER_SCOPE} if row.get("parameter_ordinal") in claims else row for row in rows]
+        direct = {row["parameter_ordinal"]: row for row in scoped if row.get("scope") == PARAMETER_SCOPE}
+        doubted = {claims[ordinal][0]: row for ordinal, row in reversed(direct.items())}
+        for ordinal, p in enumerate(card.get("changed_parameters") or [], start=1):
+            side = next((s for s in doubted if EMPTY_SIDE.search(str(p.get(s.lower() + "_value") or ""))), None)
+            if ordinal in direct or side is None:
+                continue
+            cause = doubted[side]
+            wording = f"{p.get('name')}: {p.get('old_value') or '(пусто)'} → {p.get('new_value') or '(пусто)'}"
+            scoped.append({"check": "SAME_SIDE_CLAIMED_EMPTY", "projectchange_id": cid, "parameter_ordinal": ordinal,
+                           "blocking": True, "claim": wording[:300], "source": cause.get("source") or [],
+                           "finding_id": cause.get("finding_id"), "version": GUARDS_VERSION, "scope": PARAMETER_SCOPE,
+                           "message_ru": f"Параметр тоже опирается на отсутствие данных на стороне {side}, а оно "
+                                         "поставлено под сомнение для этой карточки. Проверьте сторону " + side + "."})
+        out[cid] = scoped
     return out

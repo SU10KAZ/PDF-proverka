@@ -205,7 +205,8 @@ def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any
     """A new revision of one card from its verification work items.  The input card is not modified.
 
     ``holds`` — blocking findings of the claim guards for this card (claim_guards.py): a card that would
-    be published goes to the engineer instead, with the concrete reason of every finding.
+    be published goes to the engineer instead, with the concrete reason of every finding.  A hold with
+    ``scope`` PARAMETER doubts one parameter: it is published as not confirmed, the rest of the card stays.
     """
     revised = copy.deepcopy(card)
     revised.pop("verification_revision", None)
@@ -262,6 +263,21 @@ def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any
             row["verification"] = verdict if verdict in LIMITED_STATES else "PENDING"
             limitations.append(f"«{name}»: {LIMITATION_RU[row['verification']]}.")
         statuses.append(row)
+
+    parameter_holds: dict[int, list[dict[str, Any]]] = {}
+    for hold in holds or []:
+        if hold.get("scope") == "PARAMETER":
+            parameter_holds.setdefault(int(hold["parameter_ordinal"]), []).append(hold)
+    for row in statuses:
+        own = parameter_holds.get(row["parameter_ordinal"])
+        if not own:
+            continue
+        row["held_by_guard"] = [hold.get("finding_id") for hold in own]
+        if row["verification"] in CONFIRMED_STATES:
+            # The contract of the consumers has a closed list of statuses; «источники противоречат» is what
+            # the guard found.  The verdict of the verifier itself is kept next to it.
+            row["verifier_verdict"], row["verification"] = row["verification"], "CONFLICT"
+        limitations += [f"«{row['name']}»: {hold.get('message_ru') or hold.get('check')}" for hold in own]
 
     verdicts = [s["verification"] for s in statuses]
     confirmed = [s["parameter_ordinal"] for s in statuses if s["verification"] in CONFIRMED_STATES]
@@ -326,13 +342,15 @@ def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any
         state = "REVIEW"
 
     held = list(holds or [])
-    if held:
-        limitations += [str(row.get("message_ru") or row.get("check")) for row in held]
+    whole = [row for row in held if row.get("scope") != "PARAMETER"]
+    if whole:
+        limitations += [str(row.get("message_ru") or row.get("check")) for row in whole]
         if state in PUBLISHABLE_STATES:
             state = "REVIEW"
     revised["verification_revision"] = {
         **({"held_by_guards": [{"finding_id": row.get("finding_id"), "check": row.get("check"),
-                                "parameter_ordinal": row.get("parameter_ordinal")} for row in held]} if held else {}),
+                                "parameter_ordinal": row.get("parameter_ordinal"),
+                                **({"scope": row["scope"]} if row.get("scope") else {})} for row in held]} if held else {}),
         "schema": REVISION_SCHEMA, "revision": 2 if history else 1, "publication_state": state,
         "parameter_status": statuses, **({"statement_status": statement} if statement is not None else {}),
         "confirmed_parameter_ordinals": confirmed, "withdrawn_parameter_ordinals": withdrawn,
@@ -340,6 +358,11 @@ def build_verified_revision(card: dict[str, Any], work_items: list[dict[str, Any
         "dependent_statements": dependents, "prose": prose, "manual_review": manual_review,
         "visible_limitations": limitations, "history": history, "original_sha256": original_sha256(card),
     }
+    if parameter_holds and state in PUBLISHABLE_STATES and check_application(revised, card):
+        # A confirmed parameter repeats the doubted value inside its own: the card cannot be published in part.
+        revised["verification_revision"]["publication_state"] = "REVIEW"
+        limitations.append("Сомнительное значение повторяется в подтверждённых параметрах, поэтому карточка "
+                           "задержана целиком.")
     return revised
 
 
@@ -383,8 +406,14 @@ def application_summary(revised: list[dict[str, Any]]) -> dict[str, Any]:
         manual += bool(revision["manual_review"])
         if revision["publication_state"] not in PUBLISHABLE_STATES:
             confirmed_outside += len(revision["confirmed_parameter_ordinals"])
+    held_parameters = sum(1 for card in revised for row in card["verification_revision"]["parameter_status"]
+                          if row.get("held_by_guard"))
     return {"schema": REVISION_SCHEMA, "cards": len(revised), "publication_states": states,
-            "cards_held_by_guards": sum(1 for card in revised if card["verification_revision"].get("held_by_guards")),
+            "cards_held_by_guards": sum(
+                1 for card in revised if card["verification_revision"].get("held_by_guards")
+                and (card["verification_revision"]["publication_state"] not in PUBLISHABLE_STATES
+                     or any(not row.get("scope") for row in card["verification_revision"]["held_by_guards"]))),
+            **({"parameters_held_by_guards": held_parameters} if held_parameters else {}),
             "parameters": parameters, "cards_with_text_for_manual_review": manual,
             "cards_not_publishable": states["REVIEW"] + states["WITHDRAWN"],
             "confirmed_parameters_in_not_publishable_cards": confirmed_outside}
