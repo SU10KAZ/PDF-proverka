@@ -1,7 +1,8 @@
 """Пакеты вызовов на Claude по образцу Codex (эксперимент 21.12.2026), версия 1.
 
 Два флага, оба по умолчанию выключены; действуют только на профилях Claude Code
-(не Codex «Стандартный/Быстрый», не Antigravity) и только в стандартном режиме:
+(не Codex «Стандартный/Быстрый», не Antigravity). Пакеты Miner — только в стандартном
+режиме, пакеты проверки — в стандартном и гибридном (этап проверки у них общий):
 
 * ``PROJECT_COMPARISON_V3_CLAUDE_MINER_PACK=1`` — Miner объединяет до пяти областей
   с общими страницами в один вызов (тот же механизм, что у Codex: ``mixed.group_regions``,
@@ -33,14 +34,14 @@ def _on(name: str) -> bool:
     return os.environ.get(name, "0").strip() == "1"
 
 
-def applicable(profile=None) -> bool:
-    """Профиль Claude Code, не смешанный Codex, стандартный режим."""
+def applicable(profile=None, modes=None) -> bool:
+    """Профиль Claude Code, не смешанный Codex, режим из ``modes`` (по умолчанию — стандартный)."""
     from . import comparison_mode, mixed
     from .contracts import active_profile
 
     profile = profile or active_profile()
     return (profile.provider == PROVIDER and profile.key not in mixed.KEYS
-            and comparison_mode.current() == comparison_mode.STANDARD)
+            and comparison_mode.current() in (modes or (comparison_mode.STANDARD,)))
 
 
 def miner_enabled(profile=None) -> bool:
@@ -48,7 +49,9 @@ def miner_enabled(profile=None) -> bool:
 
 
 def verify_enabled(profile=None) -> bool:
-    return _on(VERIFY_ENV) and applicable(profile)
+    from .comparison_mode import HYBRID, STANDARD
+
+    return _on(VERIFY_ENV) and applicable(profile, (STANDARD, HYBRID))
 
 
 def verify_prompt_sha256() -> str:

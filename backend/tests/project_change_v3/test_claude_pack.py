@@ -55,11 +55,20 @@ def test_flags_ignored_outside_claude_code(monkeypatch, key):
         assert "claude_pack" not in build_provenance()
 
 
-def test_flags_ignored_in_hybrid_mode(monkeypatch):
+def test_hybrid_mode_packs_verification_only(monkeypatch):
     _flags(monkeypatch)
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "1")
     with contracts.use_profile(OPUS), comparison_mode.selected(comparison_mode.HYBRID):
-        assert not claude_pack.miner_enabled() and not claude_pack.verify_enabled()
-        assert "claude_pack" not in build_provenance()
+        assert claude_pack.verify_enabled() and not claude_pack.miner_enabled()
+        prov = build_provenance()
+    assert prov["claude_pack"]["verification"] is True and prov["claude_pack"]["miner"] is False
+    assert prov["verification_prompt_sha256"] == claude_pack.verify_prompt_sha256()
+
+
+def test_subjects_mode_is_never_packed(monkeypatch):
+    _flags(monkeypatch)
+    with contracts.use_profile(OPUS), comparison_mode.selected(comparison_mode.SUBJECTS):
+        assert not claude_pack.verify_enabled() and not claude_pack.miner_enabled()
 
 
 def test_measure_refuses_claude_image_cap_and_budget(tmp_path):

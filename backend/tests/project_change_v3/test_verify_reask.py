@@ -133,3 +133,48 @@ def test_large_claude_packet_is_reasked_by_up_to_eight(env, monkeypatch):  # noq
     assert [(r["batch_id"], len(r["work_item_ids"])) for r in rows] == [
         ("VERIFY-B001", 7), ("VERIFY-B001-R1", 8), ("VERIFY-B001-R2", 8), ("VERIFY-B001-R3", 1)]
     assert state["quality_source_verification_pending"] == 0 and state["quality_independently_verified"] == 24
+
+
+def test_safeguard_refusal_stays_a_visible_gap(env, monkeypatch):  # noqa: F811
+    """Отказ защиты провайдера не дробится и не переспрашивается: параметры остаются без вердикта, пробел виден."""
+    from backend.app.services.project_change_v3.provider import ProviderError
+
+    def wrap(good):
+        def wrapped(**kwargs):
+            if kwargs["call_id"].endswith("VERIFY-B001"):
+                raise ProviderError("PROVIDER_ERROR", "API Error: safeguards flagged this message")
+            return good(**kwargs)
+        return wrapped
+
+    state, fake, rows = _start(env, monkeypatch, wrap)
+    assert sorted(_verify_calls(fake)) == ["VERIFY-B001", "VERIFY-B002"]
+    assert rows[0]["status"] == "FAILED" and state["quality_source_verification_pending"] == 8
+
+
+def test_hybrid_mode_packs_and_reasks_on_claude(env, monkeypatch):  # noqa: F811
+    from backend.tests.project_change_v3 import test_hybrid_mode as hybrid
+
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_MODEL_CHOICES", "opus55")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_HYBRID_ENABLED", "1")
+    monkeypatch.setenv(engine.SOURCE_VERIFICATION_ENV, "1")
+    monkeypatch.setenv("PROJECT_COMPARISON_V3_VERIFY_ALL", "1")
+    monkeypatch.setenv(claude_pack.VERIFY_ENV, "1")
+    monkeypatch.setenv(verification.REASK_ENV, "1")
+    seen = []
+
+    def verify(**kwargs):
+        data = kwargs["data"]
+        seen.append((kwargs["call_id"], len(data["items"]), "sources" in data))
+        results = [{"work_item_id": item["work_item_id"], "verdict": "CONFIRMED", "old_value": "1000", "new_value": "1200",
+                    "unit": "", "explanation": "", "evidence_refs": [
+                        {k: data["sources"][i][k] for k in ("side", "physical_page", "block_id")} for i in item["source_ids"]]}
+                   for item in data["items"]]
+        return {"pair": gf.PAIR_ID, "results": results[:1] if kwargs["call_id"].endswith("B001") else results}
+
+    set_test_provider(hybrid.HybridFake({**hybrid.handlers(), "SOURCE_VERIFICATION": verify}))
+    state = _run(env["session_id"], model_profile="opus55", comparison_mode="hybrid")
+    assert state["reason_code"] == "v3_completed", state.get("message")
+    assert all(shared for _, _, shared in seen) and seen[0][1] == 2
+    assert [c.removeprefix(gf.PAIR_ID + "_") for c, _, _ in seen] == ["VERIFY-B001", "VERIFY-B001-R1"]
+    assert state["quality_source_verification_pending"] == 0
+    assert state["provenance"]["claude_pack"]["verification"] is True
