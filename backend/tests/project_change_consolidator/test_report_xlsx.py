@@ -275,10 +275,12 @@ def test_optional_discipline_export_preserves_classic_report(env, monkeypatch, e
     url = _base(env) + f"/consolidated/{run_id}/{manifest['consolidator_run_id']}"
     original = _book(client.get(url + "/report.xlsx").content)
     preview = _book(client.get(url + "/report.xlsx?discipline_preview=true").content)
-    assert preview.sheetnames == original.sheetnames + ["По разделам", "Исключения", "Карта П и РД"]
-    assert preview.active.title == "По разделам"
-    assert preview["Карта П и РД"].max_row == 3 and preview["По разделам"].max_row > 1
+    assert preview.sheetnames == original.sheetnames + [
+        "Основной отчёт", "Требует проверки", "Исключённые", "Карта П и РД"]
+    assert preview.active.title == next(name for name in preview.sheetnames[3:6] if preview[name].max_row > 1)
+    assert preview["Карта П и РД"].max_row == 3 and sum(preview[name].max_row - 1 for name in preview.sheetnames[3:6]) > 0
     for name in original.sheetnames:
+        assert preview[name].sheet_state == "hidden" and original[name].sheet_state == "visible"
         assert list(preview[name].values) == list(original[name].values)
     assert "discipline_preview" not in client.get(url).json()
     if early == "1":
@@ -309,14 +311,16 @@ def test_optional_snapshot_is_local_and_bound_to_the_export(env, monkeypatch, tm
     file.write_text(json.dumps(review.make_artifact(base, preview, rows)), encoding="utf-8")
     monkeypatch.setenv(review.ENV, str(tmp_path))
     original = _book(client.get(url).content)
-    assert "По разделам" not in original.sheetnames
+    assert "Основной отчёт" not in original.sheetnames
     for valid in (True, False):
         if not valid:
             file.write_text("{}", encoding="utf-8")
         result = _book(client.get(url + "?discipline_preview=true").content)
         for name in original.sheetnames:
             assert list(result[name].values) == list(original[name].values)
-        projected = list(result["По разделам"].iter_rows(min_row=2, values_only=True))
-        assert len(projected) == len(rows) and result["Исключения"].max_row == 1
+        assert result.active.title == ("Основной отчёт" if valid else "Требует проверки")
+        assert result["Требует проверки" if valid else "Основной отчёт"].max_row == 1
+        projected = list(result.active.iter_rows(min_row=2, values_only=True))
+        assert len(projected) == len(rows) and result["Исключённые"].max_row == 1
         expected = ("Оставить", rows[0]["note"]) if valid else ("Проверить", review.UNAVAILABLE_NOTE)
         assert all(row[-2:] == expected for row in projected)

@@ -129,6 +129,7 @@ VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pai
 VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/consolidated
 VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/evidence/{evidence_id}/crop
 VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}
+VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/discipline-report
 VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/it-analysis
 VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/it-analysis/model-run
 VIEW:stage_comparison	GET	/api/stage-comparison/sessions/{session_id}/pairs/{pair_id}/graphic-comparison

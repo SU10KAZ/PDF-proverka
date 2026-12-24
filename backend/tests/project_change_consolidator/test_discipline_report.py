@@ -44,7 +44,7 @@ def test_mixed_card_keeps_equipment_and_original_ids_and_text():
     view = {"consolidated": [c], "discipline_preview": dr.build(mapping(), [], [c])}
     book = Workbook()
     report_xlsx._discipline_sheets(book, view)
-    kept, log = book["По разделам"], book["Исключения"]
+    kept, log = book["Основной отчёт"], book["Исключённые"]
     assert kept.max_row == log.max_row == 2
     assert kept["A2"].value == log["A2"].value == "ИТ-001"
     assert kept["D2"].value == "Количество светильников" and kept["H2"].data_type == "s"

@@ -1328,6 +1328,43 @@ def get_consolidated_report_bundle(session_id: str, pair_id: str, source_run_id:
                         background=BackgroundTask(path.unlink, missing_ok=True))
 
 
+class DisciplineReturnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    binding: str = Field(pattern=r"^[a-f0-9]{64}$")
+    revision: int = Field(ge=0)
+    card_id: str = Field(min_length=1, max_length=512)
+    ordinal: int = Field(ge=0)
+    restored: bool
+
+
+@router.get('/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/discipline-report')
+def discipline_report(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str, response: Response):
+    from backend.app.services.project_change_consolidator import discipline_levels
+
+    data = _consolidated_or_404(session_id, pair_id, source_run_id, consolidator_run_id, discipline_preview=True)
+    response.headers["Cache-Control"] = "no-store"
+    return discipline_levels.presentation(data)
+
+
+@router.post('/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/discipline-report')
+def change_discipline_report(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str,
+                             body: DisciplineReturnRequest, request: Request, response: Response):
+    from backend.app.services.project_change_consolidator import discipline_levels
+
+    data = _consolidated_or_404(session_id, pair_id, source_run_id, consolidator_run_id, discipline_preview=True)
+    try:
+        data["discipline_returns"] = discipline_levels.change(
+            data, **body.model_dump(), author=_engineer_author(request))
+    except discipline_levels.Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, "Не удалось сохранить решение инженера") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return discipline_levels.presentation(data)
+
+
 @router.get('/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/it-analysis')
 def get_it_analysis_status(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str):
     from backend.app.services.project_change_consolidator import it_analysis

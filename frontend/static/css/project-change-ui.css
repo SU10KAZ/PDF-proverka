@@ -228,6 +228,16 @@
 .pcc { margin-bottom: 10px; display: grid; gap: 8px; }
 .pcc-bar select { font-size: 12px; }
 .pcc-report { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pcc-levels { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.pcc-levels .pcc-report input, .pcc-levels .pcc-report select {
+    min-width: 0; max-width: 100%; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border2);
+    color: var(--text); background: var(--card-bg); font: inherit; font-size: 13px;
+}
+.pcc-levels .pcc-report input { width: 310px; }
+.pcc-levels .pcc-report select { width: 430px; }
+.pcc-levels .pcc-params td { overflow-wrap: anywhere; white-space: pre-line; }
+.pcc-levels .pcc-params button { white-space: nowrap; }
+.pcc-levels .pcc-params td:first-child { width: 90px; }
 .pcc-report label.btn { cursor: pointer; margin: 0; }
 .pcc-report label.is-disabled { opacity: .6; pointer-events: none; }
 .pcc-card { display: grid; gap: 6px; }

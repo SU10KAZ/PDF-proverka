@@ -209,10 +209,85 @@ describe('component', () => {
             expect(context.location.href).toBe('/api/stage-comparison/sessions/s1/pairs/pair-1/consolidated/src1/c1/report.zip');
             v.download();
             expect(context.location.href).toBe('/api/stage-comparison/sessions/s1/pairs/pair-1/consolidated/src1/c1/report.xlsx');
+            v.download('disciplineZip');
+            expect(context.location.href).toBe(v.reportBase.value + '/report.zip?discipline_preview=true');
             v.download('discipline');
             expect(context.location.href).toBe('/api/stage-comparison/sessions/s1/pairs/pair-1/consolidated/src1/c1/report.xlsx?discipline_preview=true');
         }
         expect(requests).toEqual([]);
+    });
+    it('opens three parameter lists on demand and uses the verified revision to return and undo one row', async () => {
+        const {context, vm: v} = harness(url => url.endsWith('/consolidated')
+            ? {schema: 'projectchange-consolidations/1', consolidations: [entry()]} : view());
+        await settle();
+        expect(v.levelOpen.value).toBe(false);
+        const rows = ['KEEP', 'CHECK', 'EXCLUDE', 'CHECK'].map((action, i) => ({
+            id: 'ИТ-001', card_id: 'id', ordinal: i + 1, action, source_action: action, restored: false,
+            note: action === 'CHECK' ? 'Сверить расчёт' : 'Причина', name: i === 2 ? 'Площадь' : 'Оборудование',
+        }));
+        const body = {rows, revision: 0, binding: 'b'.repeat(64), warning: ''};
+        const calls = [];
+        context.fetch = async (url, options) => {
+            expect(url).toBe(v.reportBase.value + '/discipline-report');
+            if (options.method === 'POST') {
+                const change = JSON.parse(options.body);
+                calls.push(change);
+                rows[2] = {...rows[2], action: change.restored ? 'KEEP' : 'EXCLUDE', restored: change.restored};
+                body.revision++;
+            }
+            return {ok: true, json: async () => structuredClone(body)};
+        };
+        await v.loadLevels();
+        expect(v.levelLists.value.CHECK).toHaveLength(2);
+        expect(v.levelGroups.value).toEqual([['Сверить расчёт', 2]]);
+        expect(v.levelRows.value.map(r => r.ordinal)).toEqual([1]);
+        v.levelTab.value = 'EXCLUDE';
+        v.levelQuery.value = 'пЛОЩаДЬ';
+        await settle();
+        expect(v.levelRows.value.map(r => r.ordinal)).toEqual([3]);
+        await v.loadLevels(v.levelRows.value[0]);
+        expect(v.levelLists.value.EXCLUDE).toHaveLength(0);
+        expect(v.levelLists.value.KEEP).toHaveLength(2);
+        v.levelTab.value = 'KEEP';
+        await settle();
+        expect(v.levelRows.value[0].restored).toBe(true);
+        await v.loadLevels(v.levelRows.value[0]);
+        expect(v.levelLists.value.EXCLUDE).toHaveLength(1);
+        expect(calls).toEqual([true, false].map((restored, revision) => ({
+            restored, revision, binding: body.binding, card_id: 'id', ordinal: 3})));
+        expect(v.cards.value[0].id).toBe('pcc:1');
+    });
+    it('keeps unavailable results on review and refuses an outdated edit or late answer for another pair', async () => {
+        const {context, props, vm: v} = harness(url => url.endsWith('/consolidated')
+            ? {schema: 'projectchange-consolidations/1', consolidations: [entry()]} : view());
+        await settle();
+        const rows = Array.from({length: 51}, (_, i) => ({action: 'CHECK', card_id: 'c' + i, ordinal: 1, note: 'Сверка'}));
+        const data = {rows, revision: 0, binding: null, warning: 'Снимок недоступен'};
+        let calls = 0;
+        context.fetch = async () => { calls++; return {ok: true, json: async () => ({...data})}; };
+        await v.loadLevels();
+        expect(v.levelTab.value).toBe('CHECK');
+        expect(v.levelPages.value).toBe(2);
+        expect(v.levelRows.value).toHaveLength(50);
+        await v.loadLevels(rows[0]);
+        expect(calls).toBe(1);
+        data.warning = ''; data.binding = 'a'.repeat(64);
+        await v.loadLevels();
+        context.fetch = async () => ({ok: false, status: 409, json: async () => ({})});
+        await v.loadLevels(rows[0]);
+        expect(v.canReturn.value).toBe(false);
+        expect(v.levelError.value).toContain('Обновите список');
+        expect(v.levelLists.value.CHECK).toHaveLength(51);
+        let finish;
+        context.fetch = async url => url.endsWith('/discipline-report')
+            ? new Promise(resolve => { finish = resolve; }) : {ok: false};
+        const pending = v.loadLevels();
+        props.pairId = 'other';
+        await settle();
+        finish({ok: true, json: async () => data});
+        await pending;
+        expect(v.levelOpen.value).toBe(false);
+        expect(v.levelData.value).toBeNull();
     });
     it('uploads the filled analysis and lists legend violations', async () => {
         const calls = [];

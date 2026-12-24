@@ -342,6 +342,87 @@
             </article>`,
     };
 
+    // Open on demand. The original cards stay read-only, including after a manual return.
+    function useDisciplineReport(reportBase, selected, canOperate) {
+        const {ref, computed, watch} = root.Vue;
+        const levelLabels = {KEEP: 'Основной отчёт', CHECK: 'Требует проверки', EXCLUDE: 'Исключённые'};
+        const levelOpen = ref(false), levelBusy = ref(false), levelData = ref(null);
+        const levelError = ref(''), levelNotice = ref(''), levelTab = ref('KEEP');
+        const levelQuery = ref(''), levelGroup = ref(''), levelPage = ref(1);
+        const pageSize = 50;
+        let token = 0;
+        function reset() {
+            token++;
+            levelOpen.value = levelBusy.value = false;
+            levelData.value = null;
+            levelError.value = levelNotice.value = levelQuery.value = levelGroup.value = '';
+            levelTab.value = 'KEEP';
+            levelPage.value = 1;
+        }
+        watch(reportBase, reset);
+        if (root.Vue.getCurrentInstance?.()) root.Vue.onBeforeUnmount(reset);
+        const levelLists = computed(() => {
+            const lists = {KEEP: [], CHECK: [], EXCLUDE: []};
+            for (const row of arr(levelData.value?.rows)) lists[row.action].push(row);
+            return lists;
+        });
+        const levelGroups = computed(() => {
+            const counts = new Map();
+            for (const row of levelLists.value.CHECK) counts.set(row.note, (counts.get(row.note) || 0) + 1);
+            return [...counts].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]);
+        });
+        const filtered = computed(() => {
+            const query = levelQuery.value.trim().toLowerCase();
+            return levelLists.value[levelTab.value].filter(r =>
+                (!levelGroup.value || r.note === levelGroup.value) &&
+                (!query || [r.id, r.name, r.title, r.before, r.after, r.unit, r.location, r.profiles,
+                    r.old, r.new, r.note, r.topics].join(' ').toLowerCase().includes(query)));
+        });
+        const levelPages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
+        const levelRows = computed(() => filtered.value.slice((levelPage.value - 1) * pageSize, levelPage.value * pageSize));
+        watch(levelTab, () => { levelGroup.value = ''; levelPage.value = 1; });
+        watch([levelQuery, levelGroup], () => { levelPage.value = 1; });
+        const levelActions = computed(() => canOperate && !levelData.value?.warning
+            && levelRows.value.some(r => r.action !== 'KEEP' || r.restored));
+        const canReturn = computed(() => canOperate && !!levelData.value?.binding && !levelData.value.warning
+            && !levelBusy.value && !levelError.value);
+        async function loadLevels(row = null) {
+            const base = reportBase.value;
+            if (!base || selected.value?.source_kind !== 'PRODUCTION_RUN' || levelBusy.value) return;
+            if (row && (!canReturn.value || (row.action === 'KEEP' && !row.restored))) return;
+            const my = ++token;
+            levelOpen.value = levelBusy.value = true;
+            levelError.value = levelNotice.value = '';
+            const options = row ? {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({binding: levelData.value.binding, revision: levelData.value.revision,
+                    card_id: row.card_id, ordinal: row.ordinal, restored: !row.restored})} : {cache: 'no-store'};
+            try {
+                const response = await fetch(base + '/discipline-report', options);
+                const data = await response.json();
+                if (my !== token || base !== reportBase.value) return;
+                if (!response.ok || !Array.isArray(data?.rows)) {
+                    levelError.value = response.status === 409 ? 'Отчёт изменился. Обновите список и проверьте решение ещё раз.'
+                        : row ? 'Не удалось сохранить решение. Обновите список.' : 'Отчёт по разделам недоступен.';
+                    return;
+                }
+                const first = !levelData.value;
+                levelData.value = data;
+                if (data.warning) levelTab.value = 'CHECK';
+                else if (first) levelTab.value = Object.keys(levelLabels).find(k => levelLists.value[k].length) || 'KEEP';
+                if (levelGroup.value && !levelGroups.value.some(([note]) => note === levelGroup.value)) levelGroup.value = '';
+                levelPage.value = Math.min(levelPage.value, levelPages.value);
+                if (row) levelNotice.value = row.id + (row.n ? ' · № ' + row.n : '') +
+                    (row.restored ? ' — возврат отменён.' : ' — возвращено в основной отчёт.');
+            } catch (_) {
+                if (my === token) levelError.value = 'Нет ответа от сервера. Обновите список, чтобы проверить результат.';
+            } finally {
+                if (my === token) levelBusy.value = false;
+            }
+        }
+        return {levelOpen, levelBusy, levelData, levelError, levelNotice, levelLabels, levelTab, levelLists,
+            levelQuery, levelGroup, levelGroups, levelPage, levelPages, levelRows, levelActions, canReturn, loadLevels};
+    }
+
     function register(app) {
         app.component('pcc-evidence-sheet', SheetView);
         app.component('project-change-consolidation', {
@@ -432,8 +513,9 @@
                 // kind 'zip' — «Классический отчёт»: Excel + папки «Было»/«Стало» с PDF и MD;
                 // the AI report flow keeps downloading the bare Excel.
                 function download(kind = 'xlsx') {
-                    const url = reportBase.value + (kind === 'zip' ? '/report.zip' : '/report.xlsx')
-                        + (kind === 'discipline' ? '?discipline_preview=true' : '');
+                    if (!canDownload || !reportBase.value) return;
+                    const url = reportBase.value + (['zip', 'disciplineZip'].includes(kind) ? '/report.zip' : '/report.xlsx')
+                        + (['discipline', 'disciplineZip'].includes(kind) ? '?discipline_preview=true' : '');
                     if (root.document?.createElement) {
                         const a = root.document.createElement('a');
                         a.href = url; a.download = ''; root.document.body.appendChild(a); a.click(); a.remove();
@@ -559,14 +641,25 @@
                 function toggle(c) { expandedId.value = expandedId.value === c.id ? '' : c.id; }
                 function open(c, e) { const t = destination(c, e); if (t) emit('open-evidence', t); }
                 const sides = c => ['OLD', 'NEW'].map(side => ({side, items: arr(c.evidence).filter(e => e.side === side)}));
+                const rowId = (c, i) => 'ИТ-' + String(i + 1).padStart(3, '0');
+                function goToRow(label) {
+                    const card = cards.value.find((c, i) => rowId(c, i) === label);
+                    if (!card) return;
+                    expandedId.value = card.id;
+                    root.Vue.nextTick(() => {
+                        const row = root.document?.getElementById('pcc-' + card.id);
+                        row?.scrollIntoView({block: 'center'});
+                        row?.querySelector('.pc-expand')?.focus({preventScroll: true});
+                    });
+                }
                 return {list, selectedKey, selected, view, error, loading, expandedId, failedImages, cards, counts,
                     ownList, toggle, open, sides, key, title, destination,
                     parameterRows: c => parameterTableRows(c, view.value?.original),
                     evidenceSheets, evidenceOpen, sheetRef, stepSheet,
                     reportBase, analysis, uploading, uploadMessage, uploadErrors, uploadAnalysis,
                     modelRun, running, starting, ready, download, makeReport, recompute, cancelRun, elapsed, pollRun,
-                    canOperate, canDownload,
-                    rowId: (c, i) => 'ИТ-' + String(i + 1).padStart(3, '0'),
+                    canOperate, canDownload, ...useDisciplineReport(reportBase, selected, canOperate),
+                    rowId, goToRow,
                     presentSources: c => [...new Set(arr(c.evidence).map(e => e.source_type).filter(Boolean))],
                     channels: CHANNELS, scopes: SCOPES, bases: BASES, paramStatus: PARAM_STATUS, decisions: DECISIONS,
                     claims: CLAIMS, paramVerification: PARAM_VERIFICATION};
@@ -575,7 +668,7 @@
             <section v-if="list.length" class="pcc" aria-label="Итоговые карточки Консолидатора">
                 <div class="pc-run-banner pcc-bar" role="group" aria-label="Итоговые карточки">
                     <strong>Итоговые карточки</strong>
-                    <span>Консолидатор (теневой режим, только просмотр) · прогон-источник {{ selected?.source_run_id?.slice(0, 8) }}
+                    <span>Консолидатор (исходные карточки доступны только для чтения) · прогон-источник {{ selected?.source_run_id?.slice(0, 8) }}
                         <template v-if="selected?.source_label"> · {{ selected.source_label }}</template>
                         <template v-if="selected && !selected.source_is_current_run"> · не текущий прогон пары</template>
                         · {{ selected?.model }} {{ selected?.reasoning }}</span>
@@ -585,10 +678,9 @@
                     <div v-if="reportBase" class="pcc-report" role="group" aria-label="Отчёт Excel">
                         <button v-if="canDownload" type="button" class="btn btn-sm btn-primary" @click="download('zip')"
                             title="Архив: Excel с готовыми результатами + папки «Было» и «Стало» с PDF и MD каждого документа, без запуска модели">Классический отчёт</button>
-                        <button v-if="canDownload && selected?.source_kind === 'PRODUCTION_RUN'" type="button"
-                            class="btn btn-sm btn-secondary" @click="download('discipline')"
-                            title="Excel с картой П и РД, пробной выдачей и журналом исключений. Полный отчёт сохранён.">
-                            По разделам · проба</button>
+                        <button v-if="selected?.source_kind === 'PRODUCTION_RUN'" type="button"
+                            class="btn btn-sm btn-secondary" :aria-expanded="levelOpen" :disabled="levelBusy"
+                            @click="levelOpen ? levelOpen = false : loadLevels()">{{ levelOpen ? 'Все карточки' : 'По разделам' }}</button>
                         <button v-if="canOperate || canDownload" type="button" class="btn btn-sm btn-secondary" :disabled="running || starting" @click="makeReport"
                             :title="ready ? 'Скачать заполненный отчёт' : 'Разбор по корзинам моделью, выбранной при запуске сравнения, затем отчёт'">
                             {{ running || starting ? 'ИИ-разбор выполняется…' : 'Отчёт с ИИ-разбором' }}</button>
@@ -622,7 +714,60 @@
                     Замечания к разбору: {{ analysis.warnings.join('; ') }}</p>
                 <p v-if="error" class="sc-shell-error" role="alert">{{ error }}</p>
                 <p v-if="loading" class="pc-notice" role="status">Загрузка итогового результата…</p>
-                <template v-if="ownList && view">
+                <section v-if="levelOpen" class="pcc-levels" aria-label="Изменения по разделам" :aria-busy="levelBusy">
+                    <div class="pcc-report">
+                        <button v-for="(label, action) in levelLabels" :key="action" type="button"
+                            class="btn btn-sm" :class="levelTab === action ? 'btn-primary' : 'btn-secondary'"
+                            :aria-pressed="levelTab === action" @click="levelTab = action">
+                            {{ label }} · {{ levelLists[action].length }}</button>
+                        <button class="btn btn-sm btn-secondary" type="button" :disabled="levelBusy" @click="loadLevels()">Обновить</button>
+                        <template v-if="canDownload && levelData">
+                            <button class="btn btn-sm btn-secondary" type="button" :disabled="levelBusy" @click="download('discipline')">Excel по разделам</button>
+                            <button class="btn btn-sm btn-secondary" type="button" :disabled="levelBusy" @click="download('disciplineZip')">ZIP с документами</button>
+                        </template>
+                    </div>
+                    <p v-if="levelError || levelData?.warning" class="sc-shell-error" role="alert">{{ levelError || levelData.warning }}</p>
+                    <p v-if="levelBusy || levelNotice" class="pc-notice" role="status">{{ levelBusy ? 'Обновление отчёта…' : levelNotice }}</p>
+                    <template v-if="levelData">
+                        <p class="pc-meta">Числа на вкладках показывают количество параметров. Номер ИТ открывает исходную карточку.
+                            <template v-if="!levelData.warning">{{ levelData.review === 'applied' ? 'Учтены решения Claude.' : 'Применены правила по разделам.' }}</template>
+                            <template v-if="canOperate && !levelData.warning"> Возврат меняет отчёт по разделам для всех пользователей этого сравнения.</template></p>
+                        <div class="pcc-report">
+                            <input type="search" v-model="levelQuery" placeholder="Найти ИТ, параметр, шифр или причину" aria-label="Поиск по параметрам">
+                            <select v-if="levelTab === 'CHECK' && levelGroups.length" v-model="levelGroup" aria-label="Повторяющиеся причины проверки">
+                                <option value="">Все причины проверки</option>
+                                <option v-for="[note, count] in levelGroups" :key="note" :value="note">{{ count }} · {{ note }}</option>
+                            </select>
+                            <template v-if="levelPages > 1">
+                                <button type="button" class="btn btn-sm btn-secondary" :disabled="levelPage <= 1" @click="levelPage--">Назад</button>
+                                <span class="pc-meta">{{ levelPage }} из {{ levelPages }}</span>
+                                <button type="button" class="btn btn-sm btn-secondary" :disabled="levelPage >= levelPages" @click="levelPage++">Далее</button>
+                            </template>
+                        </div>
+                        <p v-if="!levelRows.length" class="pc-meta">{{ levelQuery || levelGroup ? 'Совпадений нет.' : 'В этом списке нет параметров.' }}</p>
+                        <div v-else class="pcc-params-wrap">
+                            <table class="pcc-params" :aria-label="levelLabels[levelTab]">
+                                <thead><tr><th scope="col">ИТ / №</th><th scope="col">Параметр и место</th>
+                                    <th scope="col" class="pcc-side--old">П · было</th><th scope="col" class="pcc-side--new">РД · стало</th>
+                                    <th scope="col">Разделы РД</th><th scope="col">Причина</th><th v-if="levelActions" scope="col">Действие</th></tr></thead>
+                                <tbody><tr v-for="r in levelRows" :key="r.card_id + '/' + r.ordinal">
+                                    <td><button type="button" class="btn btn-sm btn-secondary" :disabled="!view || levelBusy"
+                                        @click="levelOpen = false; goToRow(r.id)">{{ r.id }}</button><div v-if="r.n">№ {{ r.n }}</div></td>
+                                    <td class="pcc-param-name">{{ r.name || r.title }} <span v-if="r.unit">({{ r.unit }})</span>
+                                        <div v-if="r.name && r.title" class="pc-meta">{{ r.title }}</div><div>{{ r.location }}</div></td>
+                                    <td class="pcc-col-value pcc-side--old">{{ r.before }}<div class="pc-meta">{{ r.old }}</div></td>
+                                    <td class="pcc-col-value pcc-side--new">{{ r.after }}<div class="pc-meta">{{ r.new }}</div></td>
+                                    <td>{{ r.profiles }}<div v-if="r.topics" class="pc-meta">П · {{ r.topics }}</div></td>
+                                    <td>{{ r.note }}</td>
+                                    <td v-if="levelActions"><button v-if="r.action !== 'KEEP' || r.restored" type="button"
+                                        class="btn btn-sm btn-secondary" :disabled="!canReturn" @click="loadLevels(r)">
+                                        {{ r.restored ? 'Отменить возврат' : 'Вернуть в отчёт' }}</button></td>
+                                </tr></tbody>
+                            </table>
+                        </div>
+                    </template>
+                </section>
+                <template v-else-if="ownList && view">
                     <div class="pc-table-scroll pcc-table-scroll" aria-label="Таблица итоговых изменений">
                     <table class="pc-table">
                         <colgroup><col class="pc-col-id"><col class="pc-col-summary"><col class="pc-col-old">
