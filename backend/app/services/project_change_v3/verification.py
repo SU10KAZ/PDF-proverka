@@ -1,7 +1,19 @@
 """Bounded independent source-verification batches for changed parameters."""
 from __future__ import annotations
 
+import copy
+import os
+from collections import Counter
 from typing import Any, Callable
+
+#: A rejected answer keeps its own correct results; the missing ones are asked again (off by default).
+REASK_ENV = "PROJECT_COMPARISON_V3_VERIFY_REASK"
+REASK_VERSION = "projectchange_v3_verify_reask/1"
+REASK_LIMIT = 8
+
+
+def reask_enabled() -> bool:
+    return os.environ.get(REASK_ENV, "0").strip() == "1"
 
 
 def statement_parameter(change: dict[str, Any]) -> dict[str, Any]:
@@ -303,3 +315,43 @@ def apply_verification_results(
     })
     quality["summary"]["quality_complete"] = quality["summary"]["source_verification_pending"] == 0
     return quality
+
+
+def salvage_answer(*, pair_id: str, batch: dict[str, Any], answer: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """(results of a rejected answer that are valid on their own, work items to ask again).
+
+    Measured on Opus 5.5 (24.12.2026): a batch of 24 answered only for its 7 items with a drawing, the 17
+    text ones silently left out — three times out of six.  Every result is checked by the same validators
+    against its own item: an unknown id is ignored; a repeated id, a foreign source or an unbound result
+    is not trusted and the item is asked again.
+    """
+    wanted = [str(x) for x in batch["work_item_ids"]]
+    if not isinstance(answer, dict) or str(answer.get("pair")) != str(pair_id):
+        return [], wanted
+    rows = [row for row in answer.get("results") or [] if isinstance(row, dict)]
+    counts = Counter(str(row.get("work_item_id") or "") for row in rows)
+    by_id = {str(row.get("work_item_id") or ""): row for row in rows}
+    items = {str(item["work_item_id"]): item for item in batch["data"]["items"]}
+    kept, missing = [], []
+    for work_id in wanted:
+        if counts[work_id] == 1:
+            single = {**batch, "work_item_ids": [work_id], "data": {**batch["data"], "items": [items[work_id]]}}
+            one = {"pair": pair_id, "results": [copy.deepcopy(by_id[work_id])]}
+            try:
+                notes = reconcile_legible_refs(single, one)
+                validate_verification_answer(pair_id=pair_id, batch=single, answer=one, unbound=set(notes["unbound"]))
+                if not notes["unbound"]:
+                    kept.extend(one["results"])
+                    continue
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+        missing.append(work_id)
+    return kept, missing
+
+
+def reask_batches(batch_id: str, missing: list[str], **build: Any) -> list[dict[str, Any]]:
+    """Small batches (up to REASK_LIMIT items) of the items an answer left out; asked once, never again."""
+    wanted = set(missing)
+    work_items = [work for work in build.pop("work_items") if str(work["work_item_id"]) in wanted]
+    batches = build_verification_batches(work_items=work_items, max_items_per_batch=REASK_LIMIT, max_batches=None, **build)
+    return [{**batch, "batch_id": f"{batch_id}-R{number}"} for number, batch in enumerate(batches, start=1)]

@@ -41,6 +41,7 @@ CLI session.  Neither touches what the model sees.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -115,7 +116,8 @@ from .transport import (TransportIntegrityError, plan_antigravity, plan_claude, 
                         plan_codex_miner, sha256_text)
 from .validate import (EvidenceTraceabilityError, MapperEmptyAnswerError, MinerStructuralError, validate_map,
                        validate_miner)
-from .verification import (apply_verification_results, build_verification_batches, reconcile_legible_refs,
+from .verification import (REASK_LIMIT, REASK_VERSION, apply_verification_results, build_verification_batches,
+                           reask_batches, reask_enabled, reconcile_legible_refs, salvage_answer,
                            validate_verification_answer)
 from . import claim_guards, claude_pack, source_legibility, toc_register
 from . import verified_revision as verified_revision_mod
@@ -2612,7 +2614,12 @@ def _run_admitted(
                     "status": "ACCEPTED", "result": answer, "error_code": None, "error_message": None,
                     "resumed_from_run_id": donor.run_id}
 
-        def review_parameters(index, batch):
+        reask = reask_enabled() and not mixed_run and not subjects_mode
+        if reask:
+            provenance["verify_reask"] = {"version": REASK_VERSION, "max_items": REASK_LIMIT, "batches": []}
+
+        def ask_parameters(batch, answers=None):
+            """One verification call; ``answers`` receives the answer as given, before any judgement."""
             data = {"pair": pair_id, **batch["data"]}
             packed = (claude_pack.verification_request(batch["data"], batch["images"], pair_id, VERIFICATION_SCHEMA)
                       if verify_pack else None)
@@ -2621,19 +2628,53 @@ def _run_admitted(
             if row is None:
                 request = (mixed_request(batch["data"], batch["images"]) if mixed_run else packed if packed else
                            dict(prompt=VERIFY_PROMPT, data=data, schema=VERIFICATION_SCHEMA, images=batch["images"]))
+
+                def validate(answer):
+                    if answers is not None:
+                        answers.append(copy.deepcopy(answer))
+                    check_parameters(batch, answer)
+
                 row = yield from review_answer(
                     stage="SOURCE_VERIFICATION", batch_id=batch["batch_id"],
                     call_id=f"{pair_id}_{batch['batch_id']}", prompt_sha256=sha256_text(request["prompt"]),
-                    request=request,
-                    validate=lambda answer: check_parameters(batch, answer),
+                    request=request, validate=validate,
                     validation_code="verification_validation_failed",
                 )
-            verification_by_index[index] = {"batch_id": batch["batch_id"],
-                                            "work_item_ids": batch["work_item_ids"], **row}
+            return row
+
+        def review_parameters(index, batch):
+            answers = []
+            row = yield from ask_parameters(batch, answers if reask else None)
+            entry = {"batch_id": batch["batch_id"], "work_item_ids": batch["work_item_ids"], **row}
+            if reask and row["error_code"] == "verification_validation_failed" and answers:
+                # The answer came but does not cover its batch: keep what is valid, ask the rest once more.
+                kept, missing = salvage_answer(pair_id=pair_id, batch=batch, answer=answers[-1])
+                again = []
+                for small in reask_batches(batch["batch_id"], missing, work_items=quality["verification_work_items"],
+                                           projectchanges=final_changes, page_records=pages_by_key,
+                                           legible=source_legibility.enabled(), fits=verification_fits):
+                    answer = yield from ask_parameters(small)
+                    again.append({"batch_id": small["batch_id"], "work_item_ids": small["work_item_ids"], **answer})
+                provenance["verify_reask"]["batches"].append({
+                    "batch_id": batch["batch_id"], "error": row["error_message"], "kept": len(kept),
+                    "asked_again": missing, "failed_again": [r["batch_id"] for r in again if r["status"] != "ACCEPTED"]})
+                if kept:
+                    entry.update(status="ACCEPTED", work_item_ids=[r["work_item_id"] for r in kept],
+                                 result={"pair": pair_id, "results": kept}, error_code=None, error_message=None,
+                                 partial_answer=row["error_message"])
+                    entry["asked_again"] = again
+                else:
+                    # Nothing of the first answer is used: the small batches stand for the whole batch.
+                    entry = {**again[0], "asked_again": again[1:]}
+            verification_by_index[index] = entry
 
         run_review_batches(planned_verification, review_parameters, verification_workers, "SOURCE_VERIFICATION",
                            "независимая проверка параметров", verification_by_index)
-        verification_batches = [verification_by_index[i] for i in sorted(verification_by_index)]
+        verification_batches = []
+        for i in sorted(verification_by_index):
+            row = verification_by_index[i]
+            again = row.pop("asked_again", [])
+            verification_batches.extend([row, *again])
         for row in verification_batches:
             notes = verification_notes.get(row["batch_id"])
             if notes:
