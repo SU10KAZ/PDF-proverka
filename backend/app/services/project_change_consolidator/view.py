@@ -72,6 +72,7 @@ class Source:
     page_sha256: dict[str, str] | None
     label: str
     engine: dict[str, Any]
+    artifact_hashes: dict[str, str] | None = None
 
 
 def _pdf_binding_ok(session_id: str, pair_id: str, result: dict[str, Any]) -> bool:
@@ -107,7 +108,8 @@ def load_source(session_id: str, pair_id: str, source_run_id: str) -> Source:
                       [i["key"] for i in hint_identities(result, miner)], run_dir / "project_change_v3" / "source",
                       None, f"Прогон V3 {source_run_id[:8]}",
                       {"engine_version": prov.get("engine_version"), "model": prov.get("model"),
-                       "reasoning": prov.get("reasoning")})
+                       "reasoning": prov.get("reasoning")},
+                      artifact_hashes={name: a["sha256"] for name, a in manifest["artifacts"].items()})
     base = shadow_root(session_id, pair_id) / source_run_id / IMPORT_DIR
     try:
         receipt = json.loads((base / IMPORT_RECEIPT).read_bytes())
