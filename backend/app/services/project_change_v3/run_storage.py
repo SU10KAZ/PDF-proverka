@@ -182,7 +182,7 @@ def finalize(session_id, pair_id, run_id, state):
     ]
     if (directory / 'project_change_v3_mapper_portions.json').is_file():
         artifact_names.append('project_change_v3_mapper_portions')
-    for name in ('project_change_v3_mapper_plan', 'project_change_v3_miner_plan',
+    for name in ('project_change_v3_discipline_map', 'project_change_v3_mapper_plan', 'project_change_v3_miner_plan',
                  'project_change_v3_subject_search', 'project_change_v3_subject_checkpoint'):
         if (directory / (name + '.json')).is_file():
             artifact_names.append(name)

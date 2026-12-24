@@ -95,6 +95,7 @@ from .source_checks import enabled_checks, run_source_checks
 from .coverage import build_page_coverage, validate_page_coverage
 from .hm_builder import build_human_mapping_ui_data, materialize_hm_assets, publish_view_file
 from .hint_identity import hint_identities
+from . import discipline_map
 from . import mapper_portions as mapper_portions_mod
 from . import parallel_calls
 from . import mixed
@@ -984,6 +985,10 @@ def _run_admitted(
     ))
     try:
         _save_artifact(session_id, pair_id, "project_change_v3_source_manifest", prepared["manifest"])
+        if discipline_map.enabled():
+            # Inventory only. Do not narrow the mapping or change a search prompt.
+            _save_artifact(session_id, pair_id, discipline_map.ARTIFACT, discipline_map.build(
+                _pair, prepared["structure"], prepared["manifest"]))
     except Exception as exc:  # noqa: BLE001
         raise fail("result_persistence_failed", "V3: манифест источников не сохранён", exc) from exc
 
