@@ -516,6 +516,78 @@ _LARGE_REPORT_ITEMS = 100
 _large_export = threading.Lock()
 
 
+def _discipline_sheets(wb, view):
+    """An optional reading copy. The three original sheets and IT ids are intact."""
+    from .discipline_report import profile_names
+
+    preview = view["discipline_preview"]
+    columns = (("id", "ИТ", 13), ("n", "№", 8), ("title", "Изменение", 40),
+               ("name", "Параметр", 34), ("before", "П", 26), ("after", "РД", 26),
+               ("unit", "Ед.", 10), ("location", "Место", 28), ("profiles", "Разделы РД", 22),
+               ("old", "П · шифр и страницы", 34), ("new", "РД · шифр и страницы", 36),
+               ("topics", "Темы страниц П", 26), ("action", "Решение", 18), ("note", "Причина", 40))
+    index = (("stage", "Стадия", 12), ("code", "Документ", 48), ("version", "Версия", 14),
+             ("pages", "Стр. сборки", 18), ("profiles", "Признаки разделов", 36), ("group", "Группа ПД", 18))
+    documents = preview["documents"]
+
+    def source(refs, side):
+        lines = []
+        for ref in refs[side]:
+            doc = documents[side][ref["doc"]]
+            pages = ", ".join(str(local) for _, local in ref["pages"])
+            lines.append(f"{doc['code']} [{doc['version']}] · {pages}")
+        return "\n".join(lines)
+
+    row_numbers = defaultdict(lambda: 1)
+
+    def add(ws, cols, values):
+        row_numbers[ws] += 1
+        row = row_numbers[ws]
+        _table_row(ws, row, cols, values, ("id", "action"))
+        # Treat all content supplied by the documents as plain text.
+        for col in range(1, len(cols) + 1):
+            cell = ws.cell(row, col)
+            if cell.data_type == "f":
+                cell.data_type = "s"
+
+    visible = wb.create_sheet("По разделам")
+    log = wb.create_sheet("Исключения")
+    inventory = wb.create_sheet("Карта П и РД")
+    for ws, cols in ((visible, columns), (log, columns), (inventory, index)):
+        _table_head(ws, 1, cols)
+        ws.freeze_panes = "C2"
+        _landscape(ws)
+    for side, docs in documents.items():
+        if not docs:
+            add(inventory, index, {"stage": "П" if side == "OLD" else "РД",
+                                   "code": "Не подтверждены состав, версия или границы сборки"})
+        for doc in docs:
+            add(inventory, index, {"stage": "П" if side == "OLD" else "РД", "code": doc["code"],
+                                   "version": doc["version"], "pages": f"{doc['start']}–{doc['end']}",
+                                   "profiles": profile_names(doc["profiles"]), "group": ", ".join(doc["families"])})
+    labels = {"CHECK": "Проверить", "KEEP": "Оставить", "EXCLUDE": "Исключено"}
+    for i, (card, route) in enumerate(zip(view["consolidated"], preview["cards"], strict=True)):
+        if route["id"] != card["id"]:
+            raise ValueError("discipline preview order mismatch")
+        split = any(p["action"] == "EXCLUDE" for p in route["parameters"])
+        for row in route["parameters"]:
+            n = row["ordinal"]
+            p = card["parameters"][n - 1] if n else {}
+            removed = row["action"] == "EXCLUDE"
+            title = "Часть параметров в журнале" if split and not removed else card.get("title")
+            add(log if removed else visible, columns, {
+                "id": it_id(i), "n": str(n) if n else "", "title": title, "name": p.get("name"),
+                "before": p.get("old") if n else card.get("old_state"),
+                "after": p.get("new") if n else card.get("new_state"), "unit": p.get("unit"),
+                "location": row["location"], "profiles": profile_names(row["profiles"]),
+                "old": source(row["refs"], "OLD"), "new": source(row["refs"], "NEW"),
+                "topics": profile_names(row["topics"]) if row["topics"] else "",
+                "action": labels[row["action"]], "note": row["note"]})
+    for ws in (visible, log, inventory):
+        ws.auto_filter.ref = ws.dimensions
+    wb.active = visible
+
+
 def build_report(view: dict[str, Any], *, document_code: str, object_label: str,
                  analysis: dict[str, Any] | None = None, base_url: str = "",
                  exported_at: datetime | None = None) -> bytes:
@@ -526,7 +598,8 @@ def build_report(view: dict[str, Any], *, document_code: str, object_label: str,
         return _build_workbook(view, **options)
     # Keep CPU-heavy spreadsheet formatting out of the web interpreter. A
     # short-lived worker releases the full workbook even after a failed export.
-    payload = {key: view.get(key) for key in ("original", "consolidated", "source_run_id", "consolidator_run_id")}
+    payload = {key: view.get(key) for key in (
+        "original", "consolidated", "source_run_id", "consolidator_run_id", "discipline_preview")}
     with _large_export, ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
         return pool.submit(_build_workbook, payload, **options).result()
 
@@ -544,6 +617,8 @@ def _build_workbook(view: dict[str, Any], *, document_code: str, object_label: s
     _write_cards(wb.create_sheet(SHEETS[1]), rows, filled=bool(analysis))
     _write_summary(wb.create_sheet(SHEETS[2]), rows, document_code=document_code,
                    n_items=len(view.get("consolidated") or []))
+    if view.get("discipline_preview"):
+        _discipline_sheets(wb, view)
     wb.properties.creator = "AuditManager"
     wb.properties.title = f"{document_code} — итоговые изменения и разбор ИТ"
     out = io.BytesIO()

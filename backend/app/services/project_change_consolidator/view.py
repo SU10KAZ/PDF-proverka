@@ -241,7 +241,7 @@ def _hint_view(hint: dict[str, Any], key: str, ev: _Evidence) -> dict[str, Any]:
 
 
 def consolidated_view(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str, *,
-                      object_id: str | None = None) -> dict[str, Any]:
+                      object_id: str | None = None, discipline_preview: bool = False) -> dict[str, Any]:
     source = load_source(session_id, pair_id, source_run_id)
     try:
         run = ShadowStore(shadow_root(session_id, pair_id)).load_completed(
@@ -316,7 +316,7 @@ def consolidated_view(session_id: str, pair_id: str, source_run_id: str, consoli
                     "related_engineering_card_ref": x.get("related_engineering_card_ref") or "",
                     "fallback": x.get("fallback"),
                 })
-    return {
+    view = {
         "schema": "projectchange-consolidated-view/1", "available": True,
         "session_id": session_id, "pair_id": pair_id, "source_run_id": source_run_id,
         "consolidator_run_id": consolidator_run_id, "source_kind": source.kind, "source_label": source.label,
@@ -329,6 +329,19 @@ def consolidated_view(session_id: str, pair_id: str, source_run_id: str, consoli
         "unresolved_hints": list(hints.values()),
         "relations": shadow["relations"],
     }
+    if discipline_preview:
+        from backend.app.services.project_change_v3 import discipline_map
+        from backend.app.services.stage_comparison import store
+
+        from . import discipline_report
+
+        if source.kind != PRODUCTION_RUN:
+            raise ViewUnavailable("discipline preview requires a bound V3 run")
+        mapping = discipline_map.for_report(
+            store.get_pair_for_production(session_id, pair_id), source.package_dir.parent.parent,
+            source.result["source_manifest"], source.artifact_hashes or {})
+        view["discipline_preview"] = discipline_report.build(mapping, view["original"], items)
+    return view
 
 
 def evidence_crop(session_id: str, pair_id: str, source_run_id: str, evidence_id: str) -> bytes:

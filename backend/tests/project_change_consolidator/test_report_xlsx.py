@@ -263,3 +263,28 @@ def test_isolated_export_preserves_sheet_content(monkeypatch):
         for name in a.namelist():
             if name.startswith('xl/'):
                 assert a.read(name) == b.read(name), name
+
+
+@pytest.mark.parametrize("early", ["off", "1"])
+def test_optional_discipline_export_preserves_classic_report(env, monkeypatch, early):
+    from backend.app.services.project_change_v3 import discipline_map
+    monkeypatch.setenv(discipline_map.ENV, early)
+    client = env["client"]
+    run_id = _production_run(env)
+    manifest = _shadow(env, run_id)
+    url = _base(env) + f"/consolidated/{run_id}/{manifest['consolidator_run_id']}"
+    original = _book(client.get(url + "/report.xlsx").content)
+    preview = _book(client.get(url + "/report.xlsx?discipline_preview=true").content)
+    assert preview.sheetnames == original.sheetnames + ["По разделам", "Исключения", "Карта П и РД"]
+    assert preview.active.title == "По разделам"
+    assert preview["Карта П и РД"].max_row == 3 and preview["По разделам"].max_row > 1
+    for name in original.sheetnames:
+        assert list(preview[name].values) == list(original[name].values)
+    assert "discipline_preview" not in client.get(url).json()
+    if early == "1":
+        import zipfile
+        bundle = client.get(url + "/report.zip?discipline_preview=true")
+        with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
+            xlsx, = [name for name in archive.namelist() if name.endswith(".xlsx")]
+            assert "по_разделам" in xlsx
+            assert _book(archive.read(xlsx)).sheetnames == preview.sheetnames

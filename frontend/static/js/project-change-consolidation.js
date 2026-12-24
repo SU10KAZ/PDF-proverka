@@ -432,7 +432,8 @@
                 // kind 'zip' — «Классический отчёт»: Excel + папки «Было»/«Стало» с PDF и MD;
                 // the AI report flow keeps downloading the bare Excel.
                 function download(kind = 'xlsx') {
-                    const url = reportBase.value + (kind === 'zip' ? '/report.zip' : '/report.xlsx');
+                    const url = reportBase.value + (kind === 'zip' ? '/report.zip' : '/report.xlsx')
+                        + (kind === 'discipline' ? '?discipline_preview=true' : '');
                     if (root.document?.createElement) {
                         const a = root.document.createElement('a');
                         a.href = url; a.download = ''; root.document.body.appendChild(a); a.click(); a.remove();
@@ -584,6 +585,10 @@
                     <div v-if="reportBase" class="pcc-report" role="group" aria-label="Отчёт Excel">
                         <button v-if="canDownload" type="button" class="btn btn-sm btn-primary" @click="download('zip')"
                             title="Архив: Excel с готовыми результатами + папки «Было» и «Стало» с PDF и MD каждого документа, без запуска модели">Классический отчёт</button>
+                        <button v-if="canDownload && selected?.source_kind === 'PRODUCTION_RUN'" type="button"
+                            class="btn btn-sm btn-secondary" @click="download('discipline')"
+                            title="Excel с картой П и РД, пробной выдачей и журналом исключений. Полный отчёт сохранён.">
+                            По разделам · проба</button>
                         <button v-if="canOperate || canDownload" type="button" class="btn btn-sm btn-secondary" :disabled="running || starting" @click="makeReport"
                             :title="ready ? 'Скачать заполненный отчёт' : 'Разбор по корзинам моделью, выбранной при запуске сравнения, затем отчёт'">
                             {{ running || starting ? 'ИИ-разбор выполняется…' : 'Отчёт с ИИ-разбором' }}</button>

@@ -1243,10 +1243,12 @@ def get_consolidated_view(session_id: str, pair_id: str, source_run_id: str, con
 
 # Excel-отчёт «Итоговые · Карточки ИТ · Краткая сводка»: «Итоговые» — из той же итоговой сводки,
 # разбор по корзинам — загруженный инженером (иначе шаблон). 0 вызовов моделей.
-def _consolidated_or_404(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str) -> dict:
+def _consolidated_or_404(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str,
+                         *, discipline_preview: bool = False) -> dict:
     from backend.app.services.project_change_consolidator import view
     try:
-        return view.consolidated_view(session_id, pair_id, source_run_id, consolidator_run_id)
+        return view.consolidated_view(session_id, pair_id, source_run_id, consolidator_run_id,
+                                      discipline_preview=discipline_preview)
     except (view.ViewUnavailable, ValueError, KeyError, OSError) as exc:
         raise HTTPException(404, 'Consolidated result unavailable') from exc
 
@@ -1278,16 +1280,19 @@ def _report_labels(session_id: str, pair_id: str) -> tuple[str, str]:
 
 
 @router.get('/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/report.xlsx')
-def get_consolidated_report(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str, request: Request):
+def get_consolidated_report(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str,
+                            request: Request, discipline_preview: bool = False):
     from urllib.parse import quote
 
     from backend.app.services.project_change_consolidator import it_analysis, report_xlsx
-    data = _consolidated_or_404(session_id, pair_id, source_run_id, consolidator_run_id)
+    data = _consolidated_or_404(session_id, pair_id, source_run_id, consolidator_run_id,
+                                discipline_preview=discipline_preview)
     code, label = _report_labels(session_id, pair_id)
     analysis = it_analysis.load(session_id, pair_id, data)
     body = report_xlsx.build_report(data, document_code=code, object_label=label, analysis=analysis,
                                     base_url=str(request.base_url))
-    name = f"{report_xlsx.short_code(code)}_ИТ_{'четыре_корзины' if analysis else 'шаблон'}.xlsx"
+    suffix = 'по_разделам' if discipline_preview else ('четыре_корзины' if analysis else 'шаблон')
+    name = f"{report_xlsx.short_code(code)}_ИТ_{suffix}.xlsx"
     return Response(body, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     headers={'Content-Disposition': f"attachment; filename=\"report.xlsx\"; filename*=UTF-8''{quote(name)}",
                              'Cache-Control': 'no-store'})
@@ -1295,7 +1300,7 @@ def get_consolidated_report(session_id: str, pair_id: str, source_run_id: str, c
 
 @router.get('/sessions/{session_id}/pairs/{pair_id}/consolidated/{source_run_id}/{consolidator_run_id}/report.zip')
 def get_consolidated_report_bundle(session_id: str, pair_id: str, source_run_id: str, consolidator_run_id: str,
-                                   request: Request):
+                                   request: Request, discipline_preview: bool = False):
     """«Классический отчёт»: архив с Excel и папками «Было»/«Стало» (каждый документ — PDF и MD)."""
     from urllib.parse import quote
 
@@ -1303,18 +1308,20 @@ def get_consolidated_report_bundle(session_id: str, pair_id: str, source_run_id:
     from fastapi.responses import FileResponse
 
     from backend.app.services.project_change_consolidator import it_analysis, report_bundle, report_xlsx
-    data = _consolidated_or_404(session_id, pair_id, source_run_id, consolidator_run_id)
+    data = _consolidated_or_404(session_id, pair_id, source_run_id, consolidator_run_id,
+                                discipline_preview=discipline_preview)
     code, label = _report_labels(session_id, pair_id)
     analysis = it_analysis.load(session_id, pair_id, data)
     body = report_xlsx.build_report(data, document_code=code, object_label=label, analysis=analysis,
                                     base_url=str(request.base_url))
     short = report_xlsx.short_code(code)
-    xlsx_name = f"{short}_ИТ_{'четыре_корзины' if analysis else 'шаблон'}.xlsx"
+    suffix = 'по_разделам' if discipline_preview else ('четыре_корзины' if analysis else 'шаблон')
+    xlsx_name = f"{short}_ИТ_{suffix}.xlsx"
     pair = store._load_pair(session_id, pair_id)
     if pair is None:
         raise HTTPException(404, 'Pair unavailable')
     path = report_bundle.build_bundle(body, xlsx_name, pair)
-    name = f"{short}_классический_отчёт.zip"
+    name = f"{short}_по_разделам.zip" if discipline_preview else f"{short}_классический_отчёт.zip"
     return FileResponse(path, media_type='application/zip',
                         headers={'Content-Disposition': f"attachment; filename=\"report.zip\"; filename*=UTF-8''{quote(name)}",
                                  'Cache-Control': 'no-store'},

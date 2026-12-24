@@ -209,6 +209,8 @@ describe('component', () => {
             expect(context.location.href).toBe('/api/stage-comparison/sessions/s1/pairs/pair-1/consolidated/src1/c1/report.zip');
             v.download();
             expect(context.location.href).toBe('/api/stage-comparison/sessions/s1/pairs/pair-1/consolidated/src1/c1/report.xlsx');
+            v.download('discipline');
+            expect(context.location.href).toBe('/api/stage-comparison/sessions/s1/pairs/pair-1/consolidated/src1/c1/report.xlsx?discipline_preview=true');
         }
         expect(requests).toEqual([]);
     });
