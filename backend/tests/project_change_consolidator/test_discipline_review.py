@@ -106,6 +106,21 @@ def test_approved_conditions_are_bound_to_the_review_and_invalidate_earlier_deci
     assert_unavailable(view, preview)
 
 
+def test_clarifications_are_in_the_review_and_require_a_fresh_snapshot(root, monkeypatch):
+    assert len(policy.APPROVED_CLARIFICATIONS) == 10
+    for number, (title, condition) in enumerate(policy.APPROVED_CLARIFICATIONS, 1):
+        assert f"У{number}. {title}. {condition}" in review.POLICY
+
+    view, preview = make([param("Индекс блескости GR", "30", "29,7"),
+                          param("Мощность прожекторов", "104", "112", "кВт")])
+    with monkeypatch.context() as previous:
+        previous.setattr(review, "POLICY", policy._BASE_POLICY)
+        save(root, view, review.make_artifact(view, preview, rows_for(preview, "CHECK", "KEEP")))
+    assert_unavailable(view, preview)
+    save(root, view, review.make_artifact(view, preview, rows_for(preview, "EXCLUDE", "KEEP")))
+    assert shown(review.apply(view, preview)) == ["EXCLUDE", "KEEP"]
+
+
 def test_disputed_repeat_returns_as_check(root):
     view, preview = make([param("Площадь ПУИ", "12,0", "13", "м²")], [param("Площадь ПУИ", "12", "13,0", "м²")])
     for actions, expected in ((("EXCLUDE", "KEEP"), ["CHECK", "KEEP"]), (("EXCLUDE",) * 2, ["EXCLUDE"] * 2)):
