@@ -54,7 +54,16 @@ async def _ask_model(messages: list[dict], model: str, on_output=None) -> str:
     """Один вызов модели. Провайдер выбирается так же, как в остальных этапах."""
     from backend.app.services.llm.claude_runner import _run_cli
     from backend.app.services.llm.codex_runner import run_codex_json_messages
-    from backend.app.core.config import is_codex_model
+    from backend.app.core.config import is_antigravity_model, is_codex_model
+
+    if is_antigravity_model(model):
+        from backend.app.services.llm.agy_runner import run_agy_json_messages
+
+        result = await run_agy_json_messages(
+            messages, timeout=CLAUSE_BINDING_TIMEOUT, on_output=on_output,
+            stage="clause_binding", model=model,
+        )
+        return result.text or ""
 
     if is_codex_model(model):
         bare = model.split("/", 1)[1] if "/" in model else model

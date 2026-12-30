@@ -39,8 +39,12 @@ PROVIDER_CODEX = "codex"
 #: бы получить воркер, который «совместим» с пресетом, не имея ни ключа, ни
 #: канала — и узнать об этом уже в середине оплаченного прогона.
 PROVIDER_OPENROUTER = "openrouter"
+#: Клиент подписки Antigravity (`agy` CLI).
+PROVIDER_ANTIGRAVITY = "antigravity"
 
-KNOWN_PROVIDERS: tuple[str, ...] = (PROVIDER_CLAUDE, PROVIDER_CODEX, PROVIDER_OPENROUTER)
+KNOWN_PROVIDERS: tuple[str, ...] = (
+    PROVIDER_CLAUDE, PROVIDER_CODEX, PROVIDER_OPENROUTER, PROVIDER_ANTIGRAVITY,
+)
 
 # ─── Способности (логические классы моделей) ─────────────────────────────────
 #: Сильная модель общего аудита: текст, свод, привязка норм, пересмотр,
@@ -113,6 +117,13 @@ PROVIDER_CAPABILITIES: dict[str, tuple[str, ...]] = {
         CAP_STRONG_AUDIT,
         CAP_CHEAP_REVIEW,
         CAP_BLOCK_DETECTOR,
+    ),
+    PROVIDER_ANTIGRAVITY: (
+        CAP_STRONG_AUDIT,
+        CAP_CHEAP_REVIEW,
+        CAP_BLOCK_DETECTOR,
+        CAP_BLOCK_JUDGE,
+        CAP_VISUAL_REASONING,
     ),
 }
 
@@ -202,7 +213,9 @@ KNOWN_EFFORTS: tuple[str, ...] = (EFFORT_LOW, EFFORT_MEDIUM, EFFORT_HIGH, EFFORT
 #: Claude CLI такого параметра не имеет: попытка передать его означала бы либо
 #: молчаливое игнорирование (и тогда план врёт о том, что произойдёт), либо
 #: мусор в argv. Валидатор отвергает effort у Claude-действия.
-EFFORT_CAPABLE_PROVIDERS: tuple[str, ...] = (PROVIDER_CODEX, PROVIDER_OPENROUTER)
+EFFORT_CAPABLE_PROVIDERS: tuple[str, ...] = (
+    PROVIDER_CODEX, PROVIDER_OPENROUTER, PROVIDER_ANTIGRAVITY,
+)
 
 # ─── Мультипликативность ─────────────────────────────────────────────────────
 #: Один вызов на весь документ.

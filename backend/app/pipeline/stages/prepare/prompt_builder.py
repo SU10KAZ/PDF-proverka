@@ -833,7 +833,7 @@ def build_findings_merge_messages(
     # findings/severity/category/norm/value_found/highlight_regions и привязку к
     # листу (для 133-23-ГК-АИ1: 1.59М → 0.49М симв., полный промпт ~0.51М).
     codex_compacted = False
-    if is_codex_model(merge_model):
+    if is_codex_model(merge_model) or str(merge_model or "").strip().startswith("agy/"):
         approx_chars = (
             len(system_prompt) + len(str(text_analysis)) + len(blocks_analysis) + 256
         )

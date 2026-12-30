@@ -3223,6 +3223,10 @@ const app = createApp({
         // судья gpt-6.1-sol; OPT — ветки gpt-6.1-sol high + gpt-6-sol xhigh.
         const BLOCK_CODEX_ONLY_MODEL = "ensemble/codex-only";
         const OPT_CODEX_ONLY_MODEL = "ensemble/codex-codex-opt";
+        // Режим «только Antigravity» (docs/antigravity_only_mode.md): этап 01 —
+        // Gemini Helium High + судья Helium Medium; OPT — Neon Medium + Helium High.
+        const BLOCK_ANTIGRAVITY_ONLY_MODEL = "ensemble/antigravity-only";
+        const OPT_ANTIGRAVITY_ONLY_MODEL = "ensemble/antigravity-opt";
         const BASE_STAGE_MODEL_CONFIG = {
             text_analysis:          "claude-opus-5-5",
             block_batch:            "openai/gpt-5.4",
@@ -3273,7 +3277,59 @@ const app = createApp({
                 },
                 batchModes: { block_batch: "findings_only_block_context" },
             },
+            antigravity_only: {
+                label: "Только Antigravity",
+                hint: "100% внутри подписки Antigravity (agy CLI), с антишумом и калибровкой критичности. Блоки — Helium High + судья Helium Medium (parallelism=3, проверка полноты обязательна); текст и нормы — Neon Medium; свод, страж и пересмотр норм — Helium Medium; оптимизация — Neon Medium + Helium High; критик — Neon Low. Только на центре. Точный состав — в колонке «Фактически работает».",
+                config: {
+                    text_analysis:          "agy/gemini-4-neon-medium",
+                    block_batch:            BLOCK_ANTIGRAVITY_ONLY_MODEL,
+                    findings_merge:         "agy/gemini-helium-medium",
+                    findings_critic:        "agy/gemini-helium-medium",
+                    findings_corrector:     "agy/gemini-helium-medium",
+                    norm_verify:            "agy/gemini-4-neon-medium",
+                    norm_fix:               "agy/gemini-helium-medium",
+                    norm_requote:           "agy/gemini-helium-medium",
+                    optimization:           OPT_ANTIGRAVITY_ONLY_MODEL,
+                    optimization_critic:    "agy/gemini-4-neon-low",
+                    optimization_corrector: "agy/gemini-4-neon-low",
+                },
+                batchModes: { block_batch: "findings_only_block_context" },
+            },
         };
+        const antigravityStatus = ref(null);
+        const isAntigravitySelected = computed(() => (
+            activePreset.value === 'antigravity_only'
+            || Object.values(stageModelConfig.value || {}).some(v => (
+                String(v || '').startsWith('agy/')
+                || v === BLOCK_ANTIGRAVITY_ONLY_MODEL
+                || v === OPT_ANTIGRAVITY_ONLY_MODEL
+            ))
+        ));
+        const antigravityQuotaSummary = computed(() => {
+            const b = antigravityStatus.value?.buckets || {};
+            const parts = [];
+            if (b['gemini-5h']?.remaining_fraction != null) {
+                parts.push(`Gemini 5ч: ${(b['gemini-5h'].remaining_fraction * 100).toFixed(1)}%`);
+            }
+            if (b['gemini-weekly']?.remaining_fraction != null) {
+                parts.push(`неделя: ${(b['gemini-weekly'].remaining_fraction * 100).toFixed(1)}%`);
+            }
+            return parts.join(', ');
+        });
+        async function loadAntigravityStatus() {
+            if (!(typeof window === 'undefined' || !window.portalCan || window.portalCan.operate())) return;
+            try {
+                antigravityStatus.value = await api('/audit/antigravity/status');
+            } catch (e) {
+                antigravityStatus.value = {
+                    authenticated: false,
+                    cli_found: false,
+                    error: e?.message || 'не удалось проверить статус agy CLI',
+                    login_command: '',
+                    buckets: {},
+                };
+            }
+        }
         const activePreset = ref(null);
         // Сохранённый конфиг может не совпасть ни с одним пресетом: раскладку задали
         // вручную или пресет поменяли уже после сохранения (тогда конфиг «осиротел»).
@@ -3299,6 +3355,7 @@ const app = createApp({
         // Astra instead of advertising GPT-5.4 as a selectable column.
         const visibleStageModels = computed(() => availableModels.value.filter(model => (
             model?.provider !== 'codex_cli'
+            && model?.provider !== 'antigravity_cli'
             && model?.provider !== 'ensemble'
             && model?.provider !== 'optimization_ensemble'
             && model?.id !== 'openai/gpt-5.4'
@@ -3336,6 +3393,7 @@ const app = createApp({
             'ensemble/gpt-codex',
             BLOCK_CLAUDE_ONLY_MODEL,
             BLOCK_CODEX_ONLY_MODEL,
+            BLOCK_ANTIGRAVITY_ONLY_MODEL,
         ];
 
         function isFindingsOnlyMode() {
@@ -3382,6 +3440,9 @@ const app = createApp({
             stageModelConfig.value = { ...stageModelConfig.value, ...resolvePresetConfig(preset) };
             stageBatchModes.value = { ...(preset.batchModes || { block_batch: 'findings_only_block_context' }) };
             activePreset.value = presetKey;
+            if (presetKey === 'antigravity_only') {
+                loadAntigravityStatus();
+            }
         }
 
         function isModelAllowed(stageKey, modelId) {
@@ -3482,6 +3543,9 @@ const app = createApp({
                     stageBatchModeChoices.value = {};
                 }
                 activePreset.value = getMatchingPresetKey(stageModelConfig.value, stageBatchModes.value);
+                if (isAntigravitySelected.value) {
+                    loadAntigravityStatus();
+                }
             } catch (e) {
                 console.error('Failed to load stage models:', e);
             }
@@ -22537,6 +22601,7 @@ const app = createApp({
             codexStageModelsLabel, selectBaseStageModel, toggleStageCodex,
             stageRouting, investigationFeature, investigationRequested, investigationApplicable, routingStage, routingEffortLabel, routingEffortTitle, routingLegsBadge,
             modelPresets, activePreset, activePresetHint, isCustomStageConfig, applyPreset,
+            antigravityStatus, isAntigravitySelected, antigravityQuotaSummary, loadAntigravityStatus,
             stageBatchModes, isFindingsOnlyMode,
             loadStageModels, saveStageModels, openModelConfig, saveAndStartAudit,
             startAuditDirect,

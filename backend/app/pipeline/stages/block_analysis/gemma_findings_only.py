@@ -72,6 +72,11 @@ from backend.app.core.config import (
     CODEX_STAGE_MODEL_ID,
     PROMPTS_DIR as _PROMPTS_DIR,
     STAGE01_ABORT_ON_LEG_FAILURE_ENABLED,
+    STAGE01_ANTIGRAVITY_ONLY_JUDGE_EFFORT,
+    STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL,
+    STAGE01_ANTIGRAVITY_ONLY_LEG_EFFORT,
+    STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL,
+    STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
     STAGE01_CLAUDE_ONLY_JUDGE_EFFORT,
     STAGE01_CLAUDE_ONLY_JUDGE_MODEL,
     STAGE01_CLAUDE_ONLY_LEG_EFFORT,
@@ -2077,6 +2082,84 @@ async def call_claude_for_block(
     }
 
 
+async def call_agy_for_block(
+    block: dict,
+    enrichment: dict,
+    page_text: str,
+    blocks_dir: Path,
+    *,
+    model: str,
+    system_prompt: str,
+    timeout: int,
+    reasoning_effort: str = "",
+    project_id: str = "",
+    output_dir: Optional[Path] = None,
+    routed_context: Optional[tuple[str, str]] = None,
+    document_context: str = "",
+    document_type: str = "",
+    page_neighbors: str = "",
+    include_absence_caveat: bool = False,
+    section: str = "",
+) -> dict:
+    """Block detector call through standalone Antigravity CLI (`agy`)."""
+    png_path = blocks_dir / block["file"]
+    if not png_path.exists():
+        return {"ok": False, "error": f"PNG missing: {png_path.name}", "elapsed_ms": 0}
+
+    from backend.app.pipeline.stages.prepare.antinoise_prompts import (
+        ANTINOISE_S01_VENDOR_DIAMETER_HINT,
+    )
+    from backend.app.services.llm.agy_runner import run_agy_json_messages
+
+    effective_system = system_prompt
+    if str(section or "").strip().upper() in ("VK", "OV", "ВК", "ОВ"):
+        effective_system = system_prompt.rstrip() + "\n\n" + ANTINOISE_S01_VENDOR_DIAMETER_HINT
+
+    user_text, context_source = build_effective_block_context(
+        block,
+        enrichment,
+        page_text,
+        output_dir=output_dir,
+        routed_context=routed_context,
+        document_context=document_context,
+        document_type=document_type,
+        page_neighbors=page_neighbors,
+        include_absence_caveat=include_absence_caveat,
+    )
+    result = await run_agy_json_messages(
+        [
+            {"role": "system", "content": effective_system},
+            {"role": "user", "content": user_text},
+        ],
+        timeout=timeout,
+        stage="block_analysis",
+        project_id=project_id,
+        model=model,
+        image_paths=[png_path],
+        reasoning_effort=reasoning_effort,
+        output_schema=RESPONSE_SCHEMA["schema"],
+    )
+    parsed = result.json_data if isinstance(result.json_data, dict) else None
+    findings = parsed.get("findings") if parsed else None
+    ok = not result.is_error and isinstance(findings, list)
+    return {
+        "ok": ok,
+        "error": result.error_message or (None if ok else "agy_findings_missing"),
+        "parse_error": None if ok else "agy_findings_missing",
+        "elapsed_ms": result.duration_ms,
+        "input_tokens": result.input_tokens,
+        "cached_input_tokens": result.cached_tokens,
+        "output_tokens": result.output_tokens,
+        "reasoning_tokens": result.reasoning_tokens,
+        "cost_usd": 0.0,
+        "cost_source": "subscription",
+        "raw_content": result.text,
+        "parsed": parsed if ok else None,
+        "model": model,
+        "context_source": context_source,
+    }
+
+
 _DISCIPLINE_RU = {"AR": "АР", "AI": "АИ", "EOM": "ЭОМ", "SS": "СС", "ITP": "ИТП", "OV": "ОВ", "VK": "ВК",
                   "KJ": "КЖ", "KM": "КМ", "GP": "ГП", "PS": "ПС", "PT": "ПТ", "POS": "ПОС", "TX": "ТХ"}
 _CLAUDE_LEG_ORDER = ("AR", "AI", "EOM", "SS", "ITP")
@@ -2124,6 +2207,10 @@ _LEG_RETRY_NON_RETRYABLE_MARKERS = (
     "billing",
     "unauthorized",
     "not authenticated",
+    "please sign in",
+    "authentication failed",
+    "agy_auth_required",
+    "agy_cli_not_found",
     "invalid api key",
     "model_not_found",
     "unsupported model",
@@ -2761,6 +2848,9 @@ async def run_findings_only_for_project(
     # gpt-6.1-sol с gap-search, без Claude-ноги. Топология и объединение — как
     # у прод-ансамбля; отличаются только модели и усилие. Только центр.
     use_codex_only = (not use_provider_bridge) and model == STAGE01_CODEX_ONLY_MODEL_ID
+    # Режим «только Antigravity» (docs/antigravity_only_mode.md): нога Helium High +
+    # судья Helium Medium с gap-search через standalone `agy` CLI. Только центр.
+    use_antigravity_only = (not use_provider_bridge) and model == STAGE01_ANTIGRAVITY_ONLY_MODEL_ID
     use_codex_cli = (not use_provider_bridge) and is_codex_model(model)
 
     # ── Ансамбль ПО ПЛАНУ МАРШРУТИЗАЦИИ (этап 11I) ──────────────────────────
@@ -2831,6 +2921,8 @@ async def run_findings_only_for_project(
             detector_models.append(STAGE01_THIRD_LEG_MODEL)
     elif use_claude_only:
         detector_models = [STAGE01_CLAUDE_ONLY_LEG_MODEL]
+    elif use_antigravity_only:
+        detector_models = [STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL]
     else:
         detector_models = [model]
     plan_secondary = next(
@@ -2891,6 +2983,7 @@ async def run_findings_only_for_project(
         and not use_claude_cli
         and not use_codex_cli
         and not use_claude_only
+        and not use_antigravity_only
         and (not production_pair_enabled or secondary_leg.provider == "openrouter")
     )
     if requires_openrouter:
@@ -2926,6 +3019,7 @@ async def run_findings_only_for_project(
                 "leg_name": f"detector_{index + 1}",
                 "provider": (
                     "claude" if use_claude_only
+                    else "antigravity" if use_antigravity_only
                     else "openrouter" if detector_model == DEFAULT_MODEL else "codex"
                 ),
                 "model": detector_model,
@@ -2933,6 +3027,7 @@ async def run_findings_only_for_project(
                 "retrieval_profile": PRODUCTION_RETRIEVAL_PROFILE,
                 "reasoning_effort": (
                     STAGE01_CLAUDE_ONLY_LEG_EFFORT if use_claude_only
+                    else STAGE01_ANTIGRAVITY_ONLY_LEG_EFFORT if use_antigravity_only
                     else STAGE01_CODEX_ONLY_LEG_EFFORT if use_codex_only
                     else reasoning_effort
                 ),
@@ -2943,6 +3038,14 @@ async def run_findings_only_for_project(
             "provider": "claude",
             "model": STAGE01_CLAUDE_ONLY_JUDGE_MODEL,
             "reasoning_effort": STAGE01_CLAUDE_ONLY_JUDGE_EFFORT,
+            "role": "gap_search_only",
+        })
+    if use_antigravity_only:
+        detector_telemetry.append({
+            "leg_name": "judge_gap_search",
+            "provider": "antigravity",
+            "model": STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL,
+            "reasoning_effort": STAGE01_ANTIGRAVITY_ONLY_JUDGE_EFFORT,
             "role": "gap_search_only",
         })
     if claude_leg_model:
@@ -3435,6 +3538,88 @@ async def run_findings_only_for_project(
                 combined["elapsed_ms"] += int(review.get("elapsed_ms") or 0)
                 return combined
 
+            async def _dispatch_antigravity_only() -> dict:
+                """Режим «только Antigravity»: нога Helium High + судья Helium Medium."""
+                from backend.app.pipeline.stages.block_analysis.dual_review import (
+                    SINGLE_LEG_MODE,
+                    fallback_dual_review,
+                    review_single_findings,
+                )
+                from backend.app.services.llm.agy_runner import run_agy_json_messages
+
+                leg = await _retry_leg(lambda: call_agy_for_block(
+                    block, item["enrichment"], page_text, blocks_dir,
+                    model=STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL,
+                    system_prompt=system_prompt, timeout=timeout_s,
+                    reasoning_effort=STAGE01_ANTIGRAVITY_ONLY_LEG_EFFORT,
+                    project_id=project_id, output_dir=output_dir,
+                    routed_context=routed_context,
+                    document_context=document_context,
+                    document_type=document_type,
+                    page_neighbors=page_neighbors,
+                    include_absence_caveat=include_caveat,
+                    section=section,
+                ), STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL)
+                combined = combine_detector_results(
+                    [(STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL, leg)], run_id=run_id,
+                )
+                if not combined.get("ok"):
+                    return combined
+                review_context, _ = build_effective_block_context(
+                    block,
+                    item["enrichment"],
+                    page_text,
+                    output_dir=output_dir,
+                    routed_context=routed_context,
+                    document_context=document_context,
+                    document_type=document_type,
+                    page_neighbors=page_neighbors,
+                    include_absence_caveat=include_caveat,
+                )
+
+                async def _judge_call(messages, images):
+                    return await run_agy_json_messages(
+                        messages,
+                        timeout=timeout_s,
+                        stage="block_analysis_dual_review",
+                        project_id=project_id,
+                        model=STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL,
+                        image_paths=images,
+                        reasoning_effort=STAGE01_ANTIGRAVITY_ONLY_JUDGE_EFFORT,
+                    )
+
+                findings = (combined.get("parsed") or {}).get("findings") or []
+                try:
+                    review = await review_single_findings(
+                        findings,
+                        block_id=str(block.get("block_id") or ""),
+                        page=int(block.get("page") or 0),
+                        block_context=review_context,
+                        image_path=blocks_dir / block["file"],
+                        reviewer_model=STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL,
+                        run_id=run_id,
+                        judge_call=_judge_call,
+                    )
+                except Exception as exc:  # fail-soft: находки ноги выживают
+                    review = fallback_dual_review(
+                        findings,
+                        reviewer_model=STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL,
+                        run_id=run_id,
+                        gap_search_enabled=True,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                    review["report"]["mode"] = SINGLE_LEG_MODE
+                combined["parsed"] = {"findings": review["findings"]}
+                combined["dual_review"] = review["report"]
+                combined["dual_review_raw_content"] = review.get("raw_content") or ""
+                combined["dual_review_calls"] = 1
+                combined["dual_review_input_tokens"] = int(review.get("input_tokens") or 0)
+                combined["dual_review_output_tokens"] = int(review.get("output_tokens") or 0)
+                combined["input_tokens"] += int(review.get("input_tokens") or 0)
+                combined["output_tokens"] += int(review.get("output_tokens") or 0)
+                combined["elapsed_ms"] += int(review.get("elapsed_ms") or 0)
+                return combined
+
             async def _dispatch() -> dict:
                 """Один вызов на блок по выбранному транспорту (без backstop)."""
                 if use_plan_ensemble:
@@ -3799,6 +3984,8 @@ async def run_findings_only_for_project(
                     return combined
                 if use_claude_only:
                     return await _dispatch_claude_only()
+                if use_antigravity_only:
+                    return await _dispatch_antigravity_only()
                 if use_codex_cli:
                     return await call_codex_for_block(
                         block, item["enrichment"], page_text, blocks_dir,
@@ -4144,7 +4331,7 @@ async def run_findings_only_for_project(
             analysis["finding_evidence_observer"] = res["finding_evidence_observer"]
         if isinstance(res.get("document_retrieval"), dict):
             analysis["document_retrieval"] = res["document_retrieval"]
-        if (use_dual or use_claude_only) and isinstance(res.get("dual_review"), dict):
+        if (use_dual or use_claude_only or use_antigravity_only) and isinstance(res.get("dual_review"), dict):
             analysis["dual_review"] = res["dual_review"]
         block_analyses.append(analysis)
 
@@ -4154,7 +4341,7 @@ async def run_findings_only_for_project(
         context_source_counts[source] = context_source_counts.get(source, 0) + 1
 
     dual_review_meta: dict[str, Any] | None = None
-    if use_dual or use_claude_only:
+    if use_dual or use_claude_only or use_antigravity_only:
         reports = [
             r["result"].get("dual_review")
             for r in results
@@ -4172,11 +4359,13 @@ async def run_findings_only_for_project(
                 aggregate_counts[key] += int((report.get("counts") or {}).get(key) or 0)
         dual_review_meta = {
             "schema_version": 1,
-            "enabled": bool(STAGE01_DUAL_REVIEW_ENABLED or use_claude_only),
+            "enabled": bool(STAGE01_DUAL_REVIEW_ENABLED or use_claude_only or use_antigravity_only),
             "reviewer_model": (
-                STAGE01_CLAUDE_ONLY_JUDGE_MODEL if use_claude_only else dual_reviewer_model
+                STAGE01_CLAUDE_ONLY_JUDGE_MODEL if use_claude_only
+                else STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL if use_antigravity_only
+                else dual_reviewer_model
             ),
-            "gap_search_enabled": bool(STAGE01_DUAL_GAP_SEARCH_ENABLED or use_claude_only),
+            "gap_search_enabled": bool(STAGE01_DUAL_GAP_SEARCH_ENABLED or use_claude_only or use_antigravity_only),
             "blocks_reviewed": sum(1 for report in reports if report.get("status") == "ok"),
             "blocks_fallback": sum(1 for report in reports if report.get("status") == "fallback"),
             "blocks_skipped": sum(1 for report in reports if report.get("status") == "skipped"),
@@ -4230,6 +4419,7 @@ async def run_findings_only_for_project(
     stage01_receipt = {
         "stage_01_mode": (
             "CLAUDE_ONLY" if use_claude_only
+            else "ANTIGRAVITY_ONLY" if use_antigravity_only
             else TWO_MODEL_MODE if two_model_mode else "CONFIGURED_ENSEMBLE"
         ),
         "openrouter_enabled": openrouter_state()["openrouter_enabled"],
@@ -4244,6 +4434,10 @@ async def run_findings_only_for_project(
                            if receipt_model(d) == "codex/gpt-6-astra"),
         "sol_calls": sum(1 for r in results for d in r["result"].get("detector_results", [])
                          if receipt_model(d) == "codex/gpt-5.6-sol"),
+        "antigravity_calls": sum(
+            1 for r in results for d in r["result"].get("detector_results", [])
+            if str(d.get("model") or "").startswith("agy/")
+        ) if use_antigravity_only else 0,
         "claude_leg_model": STAGE01_CLAUDE_ONLY_LEG_MODEL if use_claude_only else claude_leg_model,
         "claude_calls": (
             sum(1 for r in results for d in r["result"].get("detector_results", [])
@@ -4254,7 +4448,7 @@ async def run_findings_only_for_project(
         "claude_leg_disabled_reason": claude_leg_state["disabled_reason"],
         "judge_calls": sum(int(r["result"].get("dual_review_calls") or 0) for r in results),
         "gap_search_calls": sum(int(r["result"].get("dual_review_calls") or 0) for r in results)
-                            if (STAGE01_DUAL_GAP_SEARCH_ENABLED or use_claude_only) else 0,
+                            if (STAGE01_DUAL_GAP_SEARCH_ENABLED or use_claude_only or use_antigravity_only) else 0,
         "accounting_unit": "detector/reviewer invocations; gap search shares the Judge call",
     }
 
@@ -4378,11 +4572,11 @@ async def run_findings_only_for_project(
     paid_in = sum(
         int(r["result"].get("paid_input_tokens", r["result"].get("input_tokens") or 0))
         for r in results
-    ) if not (use_claude_cli or use_codex_cli or use_provider_bridge) else 0
+    ) if not (use_claude_cli or use_codex_cli or use_antigravity_only or use_provider_bridge) else 0
     paid_out = sum(
         int(r["result"].get("paid_output_tokens", r["result"].get("output_tokens") or 0))
         for r in results
-    ) if not (use_claude_cli or use_codex_cli or use_provider_bridge) else 0
+    ) if not (use_claude_cli or use_codex_cli or use_antigravity_only or use_provider_bridge) else 0
     cached_in = sum(
         int(r["result"].get("paid_cached_input_tokens", r["result"].get("input_tokens") or 0))
         for r in results if r["result"].get("from_cache") or r["result"].get("paid_cached_input_tokens")
@@ -4399,7 +4593,7 @@ async def run_findings_only_for_project(
         cost_total = sum((r["result"].get("cli_reported_cost_usd") or 0.0) for r in results)
         cost_in = 0.0
         cost_out = 0.0
-    elif use_codex_cli:
+    elif use_codex_cli or use_antigravity_only:
         cost_in = 0.0
         cost_out = 0.0
         cost_total = 0.0
@@ -4409,7 +4603,7 @@ async def run_findings_only_for_project(
         cost_total = cost_in + cost_out
 
     summary = {
-        **({"execution_receipt": stage01_receipt} if (use_dual or use_claude_only) else {}),
+        **({"execution_receipt": stage01_receipt} if (use_dual or use_claude_only or use_antigravity_only) else {}),
         "project_dir": str(project_dir),
         "model": model,
         "reasoning_effort": reasoning_effort,

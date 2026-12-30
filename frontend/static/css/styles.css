@@ -2515,6 +2515,10 @@ th.cv2-sort-active {
 /* Конфиг не совпал ни с одним пресетом — метка «Своя раскладка». Не бирюза
    пресета, а янтарь: состояние не штатное, но и не ошибка. Полный текст в title. */
 .model-preset-hint--custom { border-left-color: var(--amber); background: var(--amber-light); color: var(--amber); }
+.model-agy-status { margin: 0 0 8px 0; font-size: 11px; line-height: 1.45; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); }
+.model-agy-status--ok { color: #065f46; background: #ecfdf5; border-color: #a7f3d0; }
+.model-agy-status--warn { color: #92400e; background: #fffbeb; border-color: #fcd34d; }
+.model-agy-status__cmd { display: block; margin-top: 4px; padding: 3px 6px; font-size: 10px; background: rgba(0, 0, 0, 0.06); border-radius: 4px; word-break: break-all; }
 .model-config-error { margin: 0 0 8px 0; font-size: 11px; line-height: 1.4; padding: 6px 8px; color: #991b1b; background: #fee2e2; border: 1px solid #fecaca; border-radius: 6px; }
 .model-config-table-wrap { max-width: 100%; overflow-x: auto; margin-bottom: 6px; }
 .model-config-table { width: 100%; min-width: 900px; table-layout: fixed; border-collapse: collapse; }

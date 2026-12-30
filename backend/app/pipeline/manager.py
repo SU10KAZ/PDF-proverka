@@ -323,9 +323,18 @@ def _stage01_model_spends_paid_api(model: str | None) -> bool:
         return False
     if not raw:
         return True
-    from backend.app.core.config import STAGE01_CLAUDE_ONLY_MODEL_ID, STAGE01_CODEX_ONLY_MODEL_ID
-    if raw in (STAGE01_CLAUDE_ONLY_MODEL_ID, STAGE01_CODEX_ONLY_MODEL_ID):
-        return False  # только подписки Claude / Codex
+    from backend.app.core.config import (
+        STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
+        STAGE01_CLAUDE_ONLY_MODEL_ID,
+        STAGE01_CODEX_ONLY_MODEL_ID,
+        is_antigravity_model,
+    )
+    if raw in (
+        STAGE01_CLAUDE_ONLY_MODEL_ID,
+        STAGE01_CODEX_ONLY_MODEL_ID,
+        STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
+    ) or is_antigravity_model(raw):
+        return False  # только подписки Claude / Codex / Antigravity
     if raw == "ensemble/gpt-codex":
         from backend.app.pipeline.stages.block_analysis.secondary_leg import (
             resolve_secondary_leg,
@@ -2774,11 +2783,21 @@ class PipelineManager:
         if input_tokens <= 0 and output_tokens <= 0 and cost <= 0:
             return
 
-        from backend.app.core.config import STAGE01_CLAUDE_ONLY_MODEL_ID, STAGE01_CODEX_ONLY_MODEL_ID
-        # Режимы «только Claude» и «только Codex» целиком на подписках: денег не тратят.
+        from backend.app.core.config import (
+            STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
+            STAGE01_CLAUDE_ONLY_MODEL_ID,
+            STAGE01_CODEX_ONLY_MODEL_ID,
+            is_antigravity_model,
+        )
+        # Режимы «только Claude», «только Codex» и «только Antigravity» целиком на подписках.
         is_cli = bool(model) and (
             (model.startswith("claude-") and "/" not in model)
-            or model in (STAGE01_CLAUDE_ONLY_MODEL_ID, STAGE01_CODEX_ONLY_MODEL_ID)
+            or model in (
+                STAGE01_CLAUDE_ONLY_MODEL_ID,
+                STAGE01_CODEX_ONLY_MODEL_ID,
+                STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
+            )
+            or is_antigravity_model(model)
         )
         actual_cost = 0.0 if is_cli else cost
         notional_cost = cost if is_cli else 0.0

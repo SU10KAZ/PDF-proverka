@@ -10,16 +10,32 @@ const appJs = fs.readFileSync(path.join(frontendRoot, 'static/js/app.js'), 'utf8
 const css = fs.readFileSync(path.join(frontendRoot, 'static/css/styles.css'), 'utf8');
 
 describe('compact model configuration presets', () => {
-  it('renders only the Claude-only and Codex-only presets', () => {
+  it('renders Claude-only, Codex-only and Antigravity-only presets', () => {
     // «Claude+GPT +Codex» и «Full Codex» удалены 24.10.2026 (docs/codex_only_mode.md).
     const claude = html.indexOf('>Только Claude</button>');
     const codex = html.indexOf('>Только Codex</button>');
+    const agy = html.indexOf('>Только Antigravity</button>');
     expect(claude).toBeGreaterThan(-1);
     expect(codex).toBeGreaterThan(claude);
+    expect(agy).toBeGreaterThan(codex);
     expect(html).not.toContain('>Full Codex</button>');
     expect(html).not.toContain('>Claude+GPT +Codex</button>');
     expect(appJs).not.toContain('claude_gpt_codex: {');
     expect(appJs).not.toContain('codex_exec: {');
+  });
+
+  it('maps Antigravity-only to agy models, ensembles and shows auth banner', () => {
+    const preset = appJs.match(/antigravity_only:\s*\{[\s\S]*?\n\s*\},/)?.[0] || '';
+    expect(preset).toContain('label: "Только Antigravity"');
+    expect(preset).toContain('block_batch:            BLOCK_ANTIGRAVITY_ONLY_MODEL');
+    expect(preset).toContain('optimization:           OPT_ANTIGRAVITY_ONLY_MODEL');
+    expect(preset).toContain('text_analysis:          "agy/gemini-4-neon-medium"');
+    expect(preset).not.toContain('claude-');
+    expect(preset).not.toContain('codex/');
+    expect(html).toContain('model-agy-status');
+    expect(html).toContain('antigravityStatus.login_command');
+    expect(appJs).toContain("api('/audit/antigravity/status')");
+    expect(appJs).toContain("model?.provider !== 'antigravity_cli'");
   });
 
   it('maps Codex-only to its ensembles and Codex models', () => {

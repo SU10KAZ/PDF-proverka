@@ -27,9 +27,13 @@ from backend.app.core.config import (
     BLOCK_BATCH_MODE_FINDINGS_ONLY,
     CLAUDE_BLOCK_BATCH_CLEAN_CWD,
     CODEX_STAGE_MODEL_ID,
+    STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
+    STAGE01_ANTIGRAVITY_PARALLELISM,
+    STAGE01_ANTIGRAVITY_TIMEOUT_S,
     STAGE01_CLAUDE_ONLY_MODEL_ID,
     STAGE01_CODEX_ONLY_MODEL_ID,
     STAGE01_CODEX_PARALLELISM,
+    STAGE01_REQUIRE_COMPLETE_BLOCKS,
     STAGE02_DUAL_MODEL_ID,
     get_stage_model,
 )
@@ -89,6 +93,9 @@ def _stage01_model_name(model: str) -> str:
         return "Luna"
     if "terra" in low or "tera" in low:
         return "Terra"
+    if low.startswith("agy/"):
+        bare = s.removeprefix("agy/")
+        return bare.replace("-", " ").title()
     if low.startswith("claude-"):
         return "Opus" if "opus" in low else "Sonnet" if "sonnet" in low else "Claude"
     if low.startswith("codex/") or low.startswith("codex-"):
@@ -630,6 +637,7 @@ async def run_block_analysis_findings_only(
         STAGE02_DUAL_MODEL_ID,
         STAGE01_CLAUDE_ONLY_MODEL_ID,
         STAGE01_CODEX_ONLY_MODEL_ID,
+        STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
     }
     # Мост воркера (этап 11F). Когда он активен, модель выбирает ЛОКАЛЬНАЯ
     # политика воркера по способности, а не `stage_models.json`: строка отсюда
@@ -679,13 +687,20 @@ async def run_block_analysis_findings_only(
         except Exception:                            # noqa: BLE001 — fail-soft
             _plan_ensemble = False
     detector_default_parallelism = (
-        STAGE01_CODEX_PARALLELISM
+        STAGE01_ANTIGRAVITY_PARALLELISM
+        if model == STAGE01_ANTIGRAVITY_ONLY_MODEL_ID
+        else STAGE01_CODEX_PARALLELISM
         if (model in {CODEX_STAGE_MODEL_ID, STAGE02_DUAL_MODEL_ID, STAGE01_CLAUDE_ONLY_MODEL_ID,
                       STAGE01_CODEX_ONLY_MODEL_ID}
             or _plan_ensemble)
         else DEFAULT_PARALLELISM
     )
     parallelism = smoke.get("max_parallel", detector_default_parallelism)
+    stage01_timeout_s = (
+        STAGE01_ANTIGRAVITY_TIMEOUT_S
+        if model == STAGE01_ANTIGRAVITY_ONLY_MODEL_ID
+        else 200
+    )
     blocks_filter: list[str] | None = None
     if smoke.get("max_blocks"):
         # blocks_filter = первые N block_id из stage02 index. План остаётся
@@ -826,6 +841,24 @@ async def run_block_analysis_findings_only(
                 loop,
             )
 
+    if (
+        model == STAGE01_ANTIGRAVITY_ONLY_MODEL_ID
+        and not provider_mode
+        and os.environ.get("AUDIT_SKIP_AGY_AUTH_PREFLIGHT", "") != "1"
+    ):
+        from backend.app.services.llm.agy_runner import check_agy_auth_status
+
+        agy_status = await asyncio.to_thread(check_agy_auth_status)
+        if not agy_status.get("authenticated"):
+            error = (
+                "Antigravity CLI не авторизован или недоступен: "
+                f"{agy_status.get('error') or 'требуется вход'}. "
+                f"Выполните в терминале: {agy_status.get('login_command')}"
+            )
+            ctx.update_pipeline_log("block_analysis", "error", error=error)
+            await ctx.log(f"  ✖ {error}", "error")
+            return StageResult.fail(f"Stage 01: {error}")
+
     try:
         result = await run_findings_only_for_project(
             project_dir,
@@ -833,6 +866,7 @@ async def run_block_analysis_findings_only(
             model=model,
             reasoning_effort=effort,
             parallelism=parallelism,
+            timeout_s=stage01_timeout_s,
             blocks_filter=blocks_filter,
             claude_clean_cwd=CLAUDE_BLOCK_BATCH_CLEAN_CWD,
             on_progress=_on_progress,
@@ -954,6 +988,36 @@ async def run_block_analysis_findings_only(
             "проанализированы. Частичный визуальный аудит не выдаётся за полный"
         )
         ctx.update_pipeline_log("block_analysis", "error", error=error)
+        return StageResult.fail(f"Stage 01: {error}")
+
+    # Stage 01 completeness health-gate: после инцидента GP (молчаливый переход
+    # к этапу 02 с пустым 01_blocks_analysis.json) для Antigravity-режима и при
+    # STAGE01_REQUIRE_COMPLETE_BLOCKS=true неполный анализ блокирует переход далее.
+    output_block_analyses = (result.get("output_doc") or {}).get("block_analyses") or []
+    not_analyzed_count = sum(
+        1 for b in output_block_analyses
+        if isinstance(b, dict) and b.get("analysis_status") != "analyzed"
+    )
+    require_complete = (
+        model == STAGE01_ANTIGRAVITY_ONLY_MODEL_ID or STAGE01_REQUIRE_COMPLETE_BLOCKS
+    )
+    if require_complete and (
+        summary["blocks_failed"] > 0
+        or not_analyzed_count > 0
+        or (summary["blocks_total"] > 0 and summary["blocks_ok"] < summary["blocks_total"])
+    ):
+        error = (
+            f"неполный анализ этапа 01: ok={summary['blocks_ok']}/{summary['blocks_total']}, "
+            f"failed={summary['blocks_failed']}, not_analyzed={not_analyzed_count}. "
+            "Переход к этапу 02 заблокирован."
+        )
+        ctx.update_pipeline_log("block_analysis", "error", error=error)
+        await ctx.log(f"  ✖ {error}", "error")
+        if ctx.record_block_analysis_usage:
+            try:
+                ctx.record_block_analysis_usage(summary)
+            except Exception as exc:  # noqa: BLE001
+                await ctx.log(f"  usage не записан: {exc}", "warn")
         return StageResult.fail(f"Stage 01: {error}")
 
     msg = (

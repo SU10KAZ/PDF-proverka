@@ -557,6 +557,45 @@ OPTIMIZATION_CODEX_ONLY_PRIMARY_MODEL = (
 OPTIMIZATION_CODEX_ONLY_PRIMARY_EFFORT = (
     os.environ.get("AUDIT_OPTIMIZATION_CODEX_ONLY_PRIMARY_EFFORT", "high").strip().lower() or "high"
 )
+# Режим «только Antigravity» (docs/antigravity_only_mode.md, бенчмарк Alia-10 2026-12):
+# 100% внутри подписки Antigravity (`agy` CLI), 0 вызовов Claude/Codex/OpenRouter.
+STAGE01_ANTIGRAVITY_ONLY_MODEL_ID = "ensemble/antigravity-only"
+STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL = (
+    os.environ.get("STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL", "agy/gemini-helium-high").strip()
+    or "agy/gemini-helium-high"
+)
+STAGE01_ANTIGRAVITY_ONLY_LEG_EFFORT = (
+    os.environ.get("STAGE01_ANTIGRAVITY_ONLY_LEG_EFFORT", "high").strip().lower() or "high"
+)
+STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL = (
+    os.environ.get("STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL", "agy/gemini-helium-medium").strip()
+    or "agy/gemini-helium-medium"
+)
+STAGE01_ANTIGRAVITY_ONLY_JUDGE_EFFORT = (
+    os.environ.get("STAGE01_ANTIGRAVITY_ONLY_JUDGE_EFFORT", "medium").strip().lower() or "medium"
+)
+try:
+    STAGE01_ANTIGRAVITY_PARALLELISM = max(
+        1, int(os.environ.get("STAGE01_ANTIGRAVITY_PARALLELISM", "3") or "3")
+    )
+except ValueError:
+    STAGE01_ANTIGRAVITY_PARALLELISM = 3
+try:
+    STAGE01_ANTIGRAVITY_TIMEOUT_S = max(
+        60, int(os.environ.get("STAGE01_ANTIGRAVITY_TIMEOUT_S", "600") or "600")
+    )
+except ValueError:
+    STAGE01_ANTIGRAVITY_TIMEOUT_S = 600
+STAGE01_REQUIRE_COMPLETE_BLOCKS = _env_bool("STAGE01_REQUIRE_COMPLETE_BLOCKS", False)
+OPTIMIZATION_ANTIGRAVITY_ONLY_MODEL_ID = "ensemble/antigravity-opt"
+OPTIMIZATION_ANTIGRAVITY_PRIMARY_MODEL = (
+    os.environ.get("AUDIT_OPTIMIZATION_ANTIGRAVITY_PRIMARY_MODEL", "agy/gemini-4-neon-medium").strip()
+    or "agy/gemini-4-neon-medium"
+)
+OPTIMIZATION_ANTIGRAVITY_VISUAL_MODEL = (
+    os.environ.get("AUDIT_OPTIMIZATION_ANTIGRAVITY_VISUAL_MODEL", "agy/gemini-helium-high").strip()
+    or "agy/gemini-helium-high"
+)
 OPTIMIZATION_ENSEMBLE_CLAUDE_MODEL = (
     os.environ.get("AUDIT_OPTIMIZATION_ENSEMBLE_CLAUDE_MODEL", "claude-opus-5-5").strip()
     or "claude-opus-5-5"
@@ -729,6 +768,13 @@ AVAILABLE_MODELS = [
     {"id": "codex/gpt-6.1-sol",           "label": "Codex gpt-6.1-sol",      "provider": "codex_cli"},
     {"id": STAGE01_CODEX_ONLY_MODEL_ID,    "label": "Astra + Sol, судья 6.1-sol", "provider": "ensemble"},
     {"id": OPTIMIZATION_CODEX_ONLY_MODEL_ID, "label": "6.1-sol + Sol (OPT)", "provider": "optimization_ensemble"},
+    # Режим «только Antigravity» (docs/antigravity_only_mode.md).
+    {"id": "agy/gemini-helium-high",       "label": "Gemini Helium High",     "provider": "antigravity_cli"},
+    {"id": "agy/gemini-helium-medium",     "label": "Gemini Helium Medium",   "provider": "antigravity_cli"},
+    {"id": "agy/gemini-4-neon-medium",     "label": "Gemini 4 Neon Medium",   "provider": "antigravity_cli"},
+    {"id": "agy/gemini-4-neon-low",        "label": "Gemini 4 Neon Low",      "provider": "antigravity_cli"},
+    {"id": STAGE01_ANTIGRAVITY_ONLY_MODEL_ID, "label": "Helium High + судья Helium Medium", "provider": "ensemble"},
+    {"id": OPTIMIZATION_ANTIGRAVITY_ONLY_MODEL_ID, "label": "Neon Medium + Helium High (OPT)", "provider": "optimization_ensemble"},
 ]
 
 STAGE_MODEL_RESTRICTIONS = {
@@ -738,6 +784,7 @@ STAGE_MODEL_RESTRICTIONS = {
         STAGE02_DUAL_MODEL_ID,
         STAGE01_CLAUDE_ONLY_MODEL_ID,
         STAGE01_CODEX_ONLY_MODEL_ID,
+        STAGE01_ANTIGRAVITY_ONLY_MODEL_ID,
     ],
     "optimization": [
         "claude-opus-5-5",
@@ -746,6 +793,9 @@ STAGE_MODEL_RESTRICTIONS = {
         CODEX_STAGE_MODEL_ID,
         OPTIMIZATION_DUAL_MODEL_ID,
         OPTIMIZATION_CODEX_ONLY_MODEL_ID,
+        "agy/gemini-4-neon-medium",
+        "agy/gemini-helium-high",
+        OPTIMIZATION_ANTIGRAVITY_ONLY_MODEL_ID,
     ],
 }
 
@@ -850,8 +900,27 @@ def is_codex_model(model: str | None) -> bool:
 
 
 def is_optimization_ensemble_model(model: str | None) -> bool:
-    """True для параллельного режима этапа OPT (Claude + Codex или только Codex)."""
-    return (model or "").strip() in (OPTIMIZATION_DUAL_MODEL_ID, OPTIMIZATION_CODEX_ONLY_MODEL_ID)
+    """True для параллельного режима этапа OPT (Claude + Codex, только Codex или только Antigravity)."""
+    return (model or "").strip() in (
+        OPTIMIZATION_DUAL_MODEL_ID,
+        OPTIMIZATION_CODEX_ONLY_MODEL_ID,
+        OPTIMIZATION_ANTIGRAVITY_ONLY_MODEL_ID,
+    )
+
+
+def is_antigravity_model(model: str | None) -> bool:
+    """True для модели, запускаемой через standalone Antigravity CLI (`agy`)."""
+    return bool((model or "").strip().startswith("agy/"))
+
+
+def is_antigravity_stage(stage: str) -> bool:
+    """Проверить, должен ли этап выполняться через Antigravity CLI."""
+    return is_antigravity_model(get_stage_model(stage))
+
+
+def antigravity_only_mode_active() -> bool:
+    """Таблица моделей в режиме «только Antigravity»: этап 01 на `ensemble/antigravity-only`."""
+    return (get_stage_model("block_batch") or "").strip() == STAGE01_ANTIGRAVITY_ONLY_MODEL_ID
 
 
 def codex_only_mode_active() -> bool:

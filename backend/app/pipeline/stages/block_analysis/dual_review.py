@@ -589,7 +589,6 @@ async def review_single_findings(
     оставляет находки детектора как есть (fail-soft).
     """
     working = ensure_detector_refs([dict(item) for item in findings if isinstance(item, dict)])
-    comparison_models = _comparison_sides(working, comparison_models)
     try:
         max_context_chars = max(
             1000,

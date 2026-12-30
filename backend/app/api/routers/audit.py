@@ -205,6 +205,14 @@ async def preview_stage_routing(body: dict):
     return _describe_routing_safe(merged)
 
 
+@router.get("/antigravity/status")
+async def get_antigravity_status():
+    """Статус авторизации и остаток квот standalone Antigravity CLI (`agy`)."""
+    from backend.app.services.llm.agy_runner import check_agy_auth_status
+
+    return await asyncio.to_thread(check_agy_auth_status)
+
+
 @router.post("/model/stages")
 async def set_stage_model_config(request: dict):
     """Установить модели для всех этапов (bulk update).

@@ -228,6 +228,34 @@ def _compile_block_batch(inputs: CompilerInputs, selector: presets.ModelSelector
             ],
             note="только Codex: исполняется на центре",
         )
+    if selector.ensemble == presets.ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY:
+        return _stage(
+            "block_batch",
+            [
+                RoutingAction(
+                    action_id="detector_antigravity_only",
+                    role=registry.ROLE_DETECTOR,
+                    provider=registry.PROVIDER_ANTIGRAVITY,
+                    capability=registry.CAP_BLOCK_DETECTOR,
+                    reasoning_effort=registry.EFFORT_HIGH,
+                    parallel_group=None,
+                    multiplicity=RoutingMultiplicity.per_graphic_block(),
+                    note="одна нога Gemini Helium High (parallelism=3, timeout=600s)",
+                ),
+                RoutingAction(
+                    action_id="judge_antigravity_only",
+                    role=registry.ROLE_JUDGE_GAP_SEARCH,
+                    provider=registry.PROVIDER_ANTIGRAVITY,
+                    capability=registry.CAP_BLOCK_JUDGE,
+                    reasoning_effort=registry.EFFORT_MEDIUM,
+                    depends_on=("detector_antigravity_only",),
+                    condition=RoutingCondition.of(registry.COND_DETECTORS_COMPLETE),
+                    multiplicity=RoutingMultiplicity.per_graphic_block(),
+                    note="только gap-search по изображению поверх находок ноги",
+                ),
+            ],
+            note="только Antigravity: исполняется на центре, проверка полноты блоков обязательна",
+        )
     if not selector.is_ensemble:
         # Одиночный детектор: разрешённая, но не пресетная раскладка.
         if selector.provider is None or selector.capability is None:
@@ -380,7 +408,7 @@ def _compile_text_analysis(
     capability = selector.capability
     if provider is None or capability is None:
         raise RoutingPlanError("text_analysis: селектор не разобран")
-    codex = provider == registry.PROVIDER_CODEX
+    codex_or_agy = provider in (registry.PROVIDER_CODEX, registry.PROVIDER_ANTIGRAVITY)
     return _stage(
         "text_analysis",
         [
@@ -390,15 +418,14 @@ def _compile_text_analysis(
                 provider=provider,
                 capability=capability,
                 multiplicity=(
-                    # Codex-путь режет MD по листам, когда промпт не влезает в
-                    # бюджет входа; Claude-путь не режет никогда.
+                    # Codex и Antigravity режут MD по листам при превышении бюджета входа.
                     RoutingMultiplicity.per_chunk(chunk_source="md_pages")
-                    if codex else RoutingMultiplicity.per_document()
+                    if codex_or_agy else RoutingMultiplicity.per_document()
                 ),
                 note=(
                     "JSON-режим, нарезка по листам при превышении бюджета входа; "
                     "падение любого чанка — отказ этапа"
-                    if codex else
+                    if codex_or_agy else
                     "агентный режим с файловыми инструментами, один вызов"
                 ),
             ),
@@ -522,11 +549,16 @@ def _compile_findings_corrector(inputs: CompilerInputs) -> RoutingStage:
     `ensemble/codex-only`) страж идёт через `codex exec` моделью строки
     `findings_corrector` (`absence_guard.run_codex_verification`).
     """
-    codex_only = (
-        str(inputs.stage_models.get("block_batch") or "") == presets.ENSEMBLE_BLOCK_CODEX_ONLY
+    block_sel = str(inputs.stage_models.get("block_batch") or "")
+    codex_only = block_sel == presets.ENSEMBLE_BLOCK_CODEX_ONLY
+    agy_only = block_sel == presets.ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY
+    guard_provider = (
+        registry.PROVIDER_CODEX if codex_only
+        else registry.PROVIDER_ANTIGRAVITY if agy_only
+        else registry.PROVIDER_CLAUDE
     )
     capability = (
-        registry.CAP_STRONG_AUDIT if codex_only else registry.CLASS_TO_CAPABILITY.get(
+        registry.CAP_STRONG_AUDIT if (codex_only or agy_only) else registry.CLASS_TO_CAPABILITY.get(
             inputs.claude_default_model_class, registry.CAP_CHEAP_REVIEW
         )
     )
@@ -551,15 +583,17 @@ def _compile_findings_corrector(inputs: CompilerInputs) -> RoutingStage:
             RoutingAction(
                 action_id="absence_guard",
                 role=registry.ROLE_ABSENCE_GUARD,
-                provider=registry.PROVIDER_CODEX if codex_only else registry.PROVIDER_CLAUDE,
+                provider=guard_provider,
                 capability=capability,
-                reasoning_effort=registry.EFFORT_MEDIUM if codex_only else None,
+                reasoning_effort=registry.EFFORT_MEDIUM if (codex_only or agy_only) else None,
                 depends_on=("apply_verdicts",),
                 condition=RoutingCondition.of(registry.COND_HAS_ABSENCE_CANDIDATES),
                 multiplicity=RoutingMultiplicity.per_chunk(chunk_source="md_chars"),
                 note=(
                     "режим «только Codex»: codex exec моделью строки таблицы"
                     if codex_only else
+                    "режим «только Antigravity»: agy CLI моделью строки таблицы"
+                    if agy_only else
                     "модель берётся из глобальной ручки центра, а НЕ из строки "
                     "таблицы: в «Full Codex» это тоже Claude"
                 ),
@@ -685,6 +719,45 @@ def _compile_optimization(
             note="ансамбль не выбран — вторая нога и детерминированный мерж отсутствуют",
         )
     images = _flag(inputs.feature_flags, "AUDIT_CODEX_OPTIMIZATION_IMAGES", True)
+    if selector.ensemble == presets.ENSEMBLE_OPTIMIZATION_ANTIGRAVITY_ONLY:
+        return _stage(
+            "optimization",
+            [
+                RoutingAction(
+                    action_id="optimization_primary_agy",
+                    role=registry.ROLE_OPTIMIZATION_PRIMARY,
+                    provider=registry.PROVIDER_ANTIGRAVITY,
+                    capability=registry.CAP_STRONG_AUDIT,
+                    reasoning_effort=registry.EFFORT_MEDIUM,
+                    parallel_group="optimization_legs",
+                    multiplicity=RoutingMultiplicity.per_document(),
+                    note="режим «только Antigravity»: текстовая ветка без изображений + антишум",
+                ),
+                RoutingAction(
+                    action_id="optimization_visual_agy",
+                    role=registry.ROLE_OPTIMIZATION_VISUAL,
+                    provider=registry.PROVIDER_ANTIGRAVITY,
+                    capability=registry.CAP_VISUAL_REASONING,
+                    reasoning_effort=registry.EFFORT_HIGH,
+                    parallel_group="optimization_legs",
+                    multiplicity=RoutingMultiplicity.per_document(),
+                    note=(
+                        "с PNG графических блоков + антишум"
+                        if images else
+                        "визуальный контекст выключен флагом — нога работает как текстовая"
+                    ),
+                ),
+                RoutingAction(
+                    action_id="optimization_merge",
+                    role=registry.ROLE_OPTIMIZATION_MERGE,
+                    kind=registry.KIND_DETERMINISTIC,
+                    depends_on=("optimization_legs",),
+                    multiplicity=RoutingMultiplicity.per_document(),
+                    note="merge_optimization_documents: консервативный дедуп, 0 вызовов",
+                ),
+            ],
+            note="только Antigravity: две Gemini-ветки параллельно",
+        )
     codex_only = selector.ensemble == presets.ENSEMBLE_OPTIMIZATION_CODEX_ONLY
     primary = (
         RoutingAction(

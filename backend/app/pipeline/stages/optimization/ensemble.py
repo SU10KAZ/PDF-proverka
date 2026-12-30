@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from backend.app.core.config import (
+    OPTIMIZATION_ANTIGRAVITY_ONLY_MODEL_ID,
+    OPTIMIZATION_ANTIGRAVITY_PRIMARY_MODEL,
+    OPTIMIZATION_ANTIGRAVITY_VISUAL_MODEL,
     OPTIMIZATION_CODEX_ONLY_MODEL_ID,
     OPTIMIZATION_CODEX_ONLY_PRIMARY_EFFORT,
     OPTIMIZATION_CODEX_ONLY_PRIMARY_MODEL,
@@ -222,9 +225,13 @@ def _richness(item: dict[str, Any]) -> float:
 
 
 def _merge_duplicate(
-    claude_item: dict[str, Any], codex_item: dict[str, Any], *, primary_provider: str = "claude",
+    claude_item: dict[str, Any],
+    codex_item: dict[str, Any],
+    *,
+    primary_provider: str = "claude",
+    secondary_provider: str = "codex",
 ) -> dict[str, Any]:
-    # Prefer the better grounded formulation; close scores keep Claude wording.
+    # Prefer the better grounded formulation; close scores keep primary wording.
     c_score = _richness(claude_item)
     x_score = _richness(codex_item)
     primary, secondary = (
@@ -243,7 +250,7 @@ def _merge_duplicate(
         for detection in (item.get("provenance") or {}).get("detections") or []:
             if isinstance(detection, dict) and detection not in detections:
                 detections.append(dict(detection))
-    found_by = list(dict.fromkeys([primary_provider, "codex"]))
+    found_by = list(dict.fromkeys([primary_provider, secondary_provider]))
     summary = "_".join(found_by)
     merged["provenance"] = {
         "found_by": found_by,
@@ -303,6 +310,7 @@ def merge_optimization_documents(
     claude_model: str = OPTIMIZATION_ENSEMBLE_CLAUDE_MODEL,
     codex_model: str = OPTIMIZATION_ENSEMBLE_CODEX_MODEL,
     primary_provider: str = "claude",
+    secondary_provider: str = "codex",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Merge independent provider outputs, collapsing only strong duplicates.
 
@@ -315,7 +323,7 @@ def merge_optimization_documents(
         for item in (claude_doc or {}).get("items", [])
     ]
     codex_items = [
-        _provider_item(item, provider="codex", model=codex_model, run_id=run_id)
+        _provider_item(item, provider=secondary_provider, model=codex_model, run_id=run_id)
         for item in (codex_doc or {}).get("items", [])
     ]
     merged_items = list(claude_items)
@@ -339,7 +347,9 @@ def merge_optimization_documents(
             continue
         _, codex_index, evidence = max(duplicates, key=lambda row: row[0])
         merged_items[claude_index] = _merge_duplicate(
-            claude_item, codex_items[codex_index], primary_provider=primary_provider,
+            claude_item, codex_items[codex_index],
+            primary_provider=primary_provider,
+            secondary_provider=secondary_provider,
         )
         unmatched_codex.remove(codex_index)
         matches.append({
@@ -363,7 +373,7 @@ def merge_optimization_documents(
         "meta": _meta_for_items(
             base_meta, merged_items, run_id=run_id, status=status,
             source_counts=source_counts, duplicate_count=len(matches),
-            mode=f"{primary_provider}_codex",
+            mode=f"{primary_provider}_{secondary_provider}",
         ),
         "items": merged_items,
     }
@@ -460,6 +470,7 @@ async def _run_provider(
     provider_dir: Path, source_output_dir: Path, version_dir: Path,
     version_id: str | None, log: Callable[..., Awaitable[None]],
     reasoning_effort: str | None = None, log_label: str | None = None,
+    include_visual_images: bool | None = None,
 ) -> ProviderRun:
     result = ProviderRun(provider=provider, model=model, output_dir=provider_dir)
     try:
@@ -475,6 +486,7 @@ async def _run_provider(
             model_override=model,
             visual_output_dir=source_output_dir,
             reasoning_effort_override=reasoning_effort,
+            include_visual_images=include_visual_images,
         )
         result.exit_code = exit_code
         result.output = output or ""
@@ -520,14 +532,26 @@ async def run_optimization_ensemble(
 
     # Режим «только Codex» (docs/codex_only_mode.md): первая ветка — Codex
     # gpt-6.1-sol high вместо Claude; слот и файлы сохраняют имя «claude».
-    codex_only = get_stage_model("optimization") == OPTIMIZATION_CODEX_ONLY_MODEL_ID
+    # Режим «только Antigravity» (docs/antigravity_only_mode.md): текстовая ветка
+    # Neon Medium (без PNG) + визуальная ветка Helium High (с PNG).
+    opt_model = get_stage_model("optimization")
+    codex_only = opt_model == OPTIMIZATION_CODEX_ONLY_MODEL_ID
+    agy_only = opt_model == OPTIMIZATION_ANTIGRAVITY_ONLY_MODEL_ID
     primary_model = (
-        OPTIMIZATION_CODEX_ONLY_PRIMARY_MODEL if codex_only else OPTIMIZATION_ENSEMBLE_CLAUDE_MODEL
+        OPTIMIZATION_ANTIGRAVITY_PRIMARY_MODEL if agy_only
+        else OPTIMIZATION_CODEX_ONLY_PRIMARY_MODEL if codex_only
+        else OPTIMIZATION_ENSEMBLE_CLAUDE_MODEL
+    )
+    secondary_model = (
+        OPTIMIZATION_ANTIGRAVITY_VISUAL_MODEL if agy_only
+        else OPTIMIZATION_ENSEMBLE_CODEX_MODEL
     )
     primary_effort = OPTIMIZATION_CODEX_ONLY_PRIMARY_EFFORT if codex_only else None
-    primary_provider = "codex" if codex_only else "claude"
+    secondary_effort = None if agy_only else OPTIMIZATION_ENSEMBLE_CODEX_REASONING_EFFORT
+    primary_provider = "antigravity" if agy_only else ("codex" if codex_only else "claude")
+    secondary_provider = "antigravity" if agy_only else "codex"
     await log(
-        f"OPT ensemble: {primary_model} и {OPTIMIZATION_ENSEMBLE_CODEX_MODEL} запущены "
+        f"OPT ensemble: {primary_model} и {secondary_model} запущены "
         "параллельно на одном снимке входных данных"
     )
     providers = await asyncio.gather(
@@ -536,14 +560,21 @@ async def run_optimization_ensemble(
             project_info=project_info, project_id=project_id, provider_dir=claude_dir,
             source_output_dir=output_dir, version_dir=version_dir,
             version_id=version_id, log=log, reasoning_effort=primary_effort,
-            log_label=primary_model.removeprefix("codex/") if codex_only else None,
+            log_label=(
+                primary_model.removeprefix("agy/") if agy_only
+                else primary_model.removeprefix("codex/") if codex_only
+                else None
+            ),
+            include_visual_images=False if agy_only else None,
         ),
         _run_provider(
-            provider="codex", model=OPTIMIZATION_ENSEMBLE_CODEX_MODEL,
+            provider="codex", model=secondary_model,
             project_info=project_info, project_id=project_id, provider_dir=codex_dir,
             source_output_dir=output_dir, version_dir=version_dir,
             version_id=version_id, log=log,
-            reasoning_effort=OPTIMIZATION_ENSEMBLE_CODEX_REASONING_EFFORT,
+            reasoning_effort=secondary_effort,
+            log_label=secondary_model.removeprefix("agy/") if agy_only else None,
+            include_visual_images=True if agy_only else None,
         ),
     )
 
@@ -577,15 +608,22 @@ async def run_optimization_ensemble(
 
     merged, report = merge_optimization_documents(
         docs.get("claude"), docs.get("codex"), run_id=run_id,
-        claude_model=primary_model, primary_provider=primary_provider,
+        claude_model=primary_model, codex_model=secondary_model,
+        primary_provider=primary_provider,
+        secondary_provider=secondary_provider,
     )
     report["providers"] = provider_status
     _atomic_write_json(output_dir / "optimization.json", merged)
     _atomic_write_json(output_dir / "optimization_merge_report.json", report)
     status = str(report["status"])
-    primary_label = primary_model.removeprefix("codex/") if codex_only else "Claude"
+    primary_label = (
+        primary_model.removeprefix("agy/") if agy_only
+        else primary_model.removeprefix("codex/") if codex_only
+        else "Claude"
+    )
+    secondary_label = secondary_model.removeprefix("agy/") if agy_only else "Codex"
     await log(
-        f"OPT ensemble: {report['inputs']['claude']} {primary_label} + {report['inputs']['codex']} Codex "
+        f"OPT ensemble: {report['inputs']['claude']} {primary_label} + {report['inputs']['codex']} {secondary_label} "
         f"-> {report['output_items']} итоговых; дублей объединено {report['duplicates_merged']}"
     )
     return EnsembleRunResult(

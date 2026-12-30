@@ -626,6 +626,8 @@ def test_preset_reference_matches_frontend_definition():
         "BLOCK_CLAUDE_ONLY_MODEL": presets.ENSEMBLE_BLOCK_CLAUDE_ONLY,
         "BLOCK_CODEX_ONLY_MODEL": presets.ENSEMBLE_BLOCK_CODEX_ONLY,
         "OPT_CODEX_ONLY_MODEL": presets.ENSEMBLE_OPTIMIZATION_CODEX_ONLY,
+        "BLOCK_ANTIGRAVITY_ONLY_MODEL": presets.ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY,
+        "OPT_ANTIGRAVITY_ONLY_MODEL": presets.ENSEMBLE_OPTIMIZATION_ANTIGRAVITY_ONLY,
     }
 
     def parse_block(head: str, source_text: str) -> dict[str, str]:
@@ -649,7 +651,11 @@ def test_preset_reference_matches_frontend_definition():
     base = parse_block("const BASE_STAGE_MODEL_CONFIG = {", text)
     presets_block = text[text.index("const modelPresets = {"):]
 
-    for preset_id in (presets.PRESET_CLAUDE_ONLY, presets.PRESET_CODEX_ONLY):
+    for preset_id in (
+        presets.PRESET_CLAUDE_ONLY,
+        presets.PRESET_CODEX_ONLY,
+        presets.PRESET_ANTIGRAVITY_ONLY,
+    ):
         chunk = parse_block(f"{preset_id}: {{", presets_block)
         # `...BASE_STAGE_MODEL_CONFIG` во фронтенде — расширение базовой раскладки.
         spread_head = f"{preset_id}: {{"

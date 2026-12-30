@@ -44,6 +44,10 @@ _ACTION_LABELS: dict[str, str] = {
     "detector_codex_only_sol": "Детектор 2",
     "judge_codex_only": "Судья: сверка ног и поиск пропусков",
     "optimization_primary_codex": "Основная ветка",
+    "detector_antigravity_only": "Детектор",
+    "judge_antigravity_only": "Судья: поиск пропусков",
+    "optimization_primary_agy": "Текстовая ветка",
+    "optimization_visual_agy": "Ветка с чертежами",
     "text_audit": "Анализ текста",
     "merge_base": "Базовый свод",
     "structural_checks": "Структурные проверки",
@@ -99,11 +103,19 @@ def model_label(model_id: str) -> str:
         "codex/gpt-6-sol": "Codex gpt-6-sol",
         "codex/gpt-6.1-sol": "Codex gpt-6.1-sol",
         "openai/gpt-5.4": "GPT-5.4",
+        "agy/gemini-helium-high": "Gemini Helium High",
+        "agy/gemini-helium-medium": "Gemini Helium Medium",
+        "agy/gemini-helium-low": "Gemini Helium Low",
+        "agy/gemini-4-neon-medium": "Gemini 4 Neon Medium",
+        "agy/gemini-4-neon-low": "Gemini 4 Neon Low",
+        "agy/gemini-4-neon-high": "Gemini 4 Neon High",
     }
     if value in known:
         return known[value]
     if value.startswith("codex/"):
         return "Codex " + value.removeprefix("codex/")
+    if value.startswith("agy/"):
+        return "Antigravity " + value.removeprefix("agy/")
     return value
 
 
@@ -128,6 +140,14 @@ def _action_model(action: RoutingAction, cfg: Any, row_model: str = "") -> str:
         return str(cfg.STAGE01_CODEX_ONLY_JUDGE_MODEL)
     if aid == "optimization_primary_codex":
         return str(cfg.OPTIMIZATION_CODEX_ONLY_PRIMARY_MODEL)
+    if aid == "detector_antigravity_only":
+        return str(cfg.STAGE01_ANTIGRAVITY_ONLY_LEG_MODEL)
+    if aid == "judge_antigravity_only":
+        return str(cfg.STAGE01_ANTIGRAVITY_ONLY_JUDGE_MODEL)
+    if aid == "optimization_primary_agy":
+        return str(cfg.OPTIMIZATION_ANTIGRAVITY_PRIMARY_MODEL)
+    if aid == "optimization_visual_agy":
+        return str(cfg.OPTIMIZATION_ANTIGRAVITY_VISUAL_MODEL)
     if aid in ("detector_codex_standard",):
         return str(cfg.CODEX_STAGE_MODEL_ID)
     if aid == "detector_codex_strong":
@@ -154,6 +174,8 @@ def _action_model(action: RoutingAction, cfg: Any, row_model: str = "") -> str:
     if action.provider == registry.PROVIDER_CODEX and str(row_model).startswith("codex/"):
         # Центр исполняет строку таблицы как есть; `model_for` знает одну
         # Codex-модель на все способности и показал бы Astra вместо gpt-6-sol.
+        return str(row_model)
+    if action.provider == registry.PROVIDER_ANTIGRAVITY and str(row_model).startswith("agy/"):
         return str(row_model)
     return center_models.model_for(action.provider, action.capability)
 
@@ -202,6 +224,12 @@ def _action_effort(
         return "", EFFORT_SOURCE_CLI
     if action.provider == registry.PROVIDER_CODEX:
         return codex_model_default_effort(model, codex_default), EFFORT_SOURCE_CLI
+    if action.provider == registry.PROVIDER_ANTIGRAVITY:
+        low = str(model or "").lower()
+        for eff in ("xhigh", "high", "medium", "low"):
+            if low.endswith(f"-{eff}"):
+                return eff, EFFORT_SOURCE_PIPELINE
+        return "medium", EFFORT_SOURCE_PIPELINE
     return "", ""
 
 

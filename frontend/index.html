@@ -2068,9 +2068,26 @@
                             :class="{ active: activePreset === 'codex_only' }"
                             @click="applyPreset('codex_only')"
                             title="Ни одного вызова Claude: блоки — Astra + gpt-6-sol с судьёй gpt-6.1-sol, текст и страж отсутствия — gpt-6.1-sol, свод и критик — gpt-6-sol, нормы — Astra, оптимизация — gpt-6.1-sol high + gpt-6-sol xhigh. Только на центре. Точный состав — в колонке «Фактически работает».">Только Codex</button>
+                    <button class="btn btn-preset"
+                            :class="{ active: activePreset === 'antigravity_only' }"
+                            @click="applyPreset('antigravity_only')"
+                            title="100% внутри подписки Antigravity (agy CLI) с антишумом и калибровкой критичности: блоки — Helium High + судья Helium Medium (parallelism=3, timeout=600s, обязательная проверка полноты), текст и нормы — Neon Medium, свод и страж — Helium Medium, оптимизация — Neon Medium + Helium High. Только на центре. Точный состав — в колонке «Фактически работает».">Только Antigravity</button>
                 </div>
                 <p v-if="activePresetHint" class="model-preset-hint" :title="activePresetHint"
                    :class="{ 'model-preset-hint--custom': isCustomStageConfig }">{{ activePresetHint }}</p>
+                <div v-if="isAntigravitySelected && antigravityStatus"
+                     class="model-agy-status"
+                     :class="antigravityStatus.authenticated ? 'model-agy-status--ok' : 'model-agy-status--warn'">
+                    <template v-if="antigravityStatus.authenticated">
+                        <strong>Antigravity CLI подключён</strong>
+                        <span v-if="antigravityQuotaSummary"> · {{ antigravityQuotaSummary }}</span>
+                    </template>
+                    <template v-else>
+                        <strong>Antigravity CLI не авторизован:</strong>
+                        <span>{{ antigravityStatus.error || 'требуется вход' }}</span>
+                        <code v-if="antigravityStatus.login_command" class="model-agy-status__cmd">{{ antigravityStatus.login_command }}</code>
+                    </template>
+                </div>
                 <p v-if="stageModelSaveError" class="model-config-error">{{ stageModelSaveError }}</p>
                 <div class="model-config-table-wrap">
                 <table class="model-config-table">

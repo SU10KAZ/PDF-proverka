@@ -39,6 +39,9 @@ PRESET_CLAUDE_ONLY = "claude_only"
 #: Все этапы на Codex, ни одного вызова Claude (docs/codex_only_mode.md,
 #: замер 23–24.10.2026). Только центр, как и «только Claude».
 PRESET_CODEX_ONLY = "codex_only"
+#: Все этапы на подписке Antigravity (`agy` CLI), с антишумом и калибровкой
+#: критичности (docs/antigravity_only_mode.md, бенчмарк Alia-10 2026-12).
+PRESET_ANTIGRAVITY_ONLY = "antigravity_only"
 #: Раскладка, не совпавшая ни с одним эталоном. Не ошибка: оператор вправе
 #: задать модели вручную. Но и молчать об этом нельзя — план обязан честно
 #: назвать себя «своей раскладкой», иначе отчёт будет утверждать, что прогон
@@ -48,6 +51,7 @@ PRESET_CUSTOM = "custom"
 KNOWN_PRESETS: tuple[str, ...] = (
     PRESET_CLAUDE_ONLY,
     PRESET_CODEX_ONLY,
+    PRESET_ANTIGRAVITY_ONLY,
     PRESET_CUSTOM,
 )
 
@@ -76,9 +80,14 @@ ENSEMBLE_BLOCK_CLAUDE_ONLY = "ensemble/claude-opus-sonnet"
 #: gpt-6.1-sol high + gpt-6-sol xhigh.
 ENSEMBLE_BLOCK_CODEX_ONLY = "ensemble/codex-only"
 ENSEMBLE_OPTIMIZATION_CODEX_ONLY = "ensemble/codex-codex-opt"
+#: «Только Antigravity»: этап 01 — Gemini Helium High + судья Helium Medium;
+#: OPT — Gemini 4 Neon Medium (текст) + Gemini Helium High (чертежи).
+ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY = "ensemble/antigravity-only"
+ENSEMBLE_OPTIMIZATION_ANTIGRAVITY_ONLY = "ensemble/antigravity-opt"
 ENSEMBLE_SELECTORS: tuple[str, ...] = (
     ENSEMBLE_BLOCK, ENSEMBLE_OPTIMIZATION, ENSEMBLE_BLOCK_CLAUDE_ONLY,
     ENSEMBLE_BLOCK_CODEX_ONLY, ENSEMBLE_OPTIMIZATION_CODEX_ONLY,
+    ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY, ENSEMBLE_OPTIMIZATION_ANTIGRAVITY_ONLY,
 )
 
 #: Где ансамбль вообще допустим. Ансамбль оптимизации на этапе текста означал
@@ -89,6 +98,8 @@ ENSEMBLE_ALLOWED_ON: dict[str, str] = {
     ENSEMBLE_BLOCK_CLAUDE_ONLY: "block_batch",
     ENSEMBLE_BLOCK_CODEX_ONLY: "block_batch",
     ENSEMBLE_OPTIMIZATION_CODEX_ONLY: "optimization",
+    ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY: "block_batch",
+    ENSEMBLE_OPTIMIZATION_ANTIGRAVITY_ONLY: "optimization",
 }
 
 
@@ -155,6 +166,13 @@ def parse_selector(raw: Any, *, stage_key: str = "") -> ModelSelector:
 
     if value.startswith("codex/"):
         return ModelSelector(value, registry.PROVIDER_CODEX, registry.MODEL_CLASS_STRONG)
+
+    if value.startswith("agy/"):
+        low = value.lower()
+        model_class = (
+            registry.MODEL_CLASS_CHEAP if low.endswith("-low") else registry.MODEL_CLASS_STRONG
+        )
+        return ModelSelector(value, registry.PROVIDER_ANTIGRAVITY, model_class)
 
     if value.startswith("openai/") or value.startswith("anthropic/") or "/" in value:
         # Всё, что идёт через внешний шлюз, — OpenRouter. Отдельный провайдер, а
@@ -243,12 +261,26 @@ def reference_config(preset_id: str, *, codex_model_id: str = "") -> dict[str, s
             "optimization_critic": "codex/gpt-6-sol",
             "optimization_corrector": "codex/gpt-6-sol",
         }
+    if preset_id == PRESET_ANTIGRAVITY_ONLY:
+        return {
+            "text_analysis": "agy/gemini-4-neon-medium",
+            "block_batch": ENSEMBLE_BLOCK_ANTIGRAVITY_ONLY,
+            "findings_merge": "agy/gemini-helium-medium",
+            "findings_critic": "agy/gemini-helium-medium",
+            "findings_corrector": "agy/gemini-helium-medium",
+            "norm_verify": "agy/gemini-4-neon-medium",
+            "norm_fix": "agy/gemini-helium-medium",
+            "norm_requote": "agy/gemini-helium-medium",
+            "optimization": ENSEMBLE_OPTIMIZATION_ANTIGRAVITY_ONLY,
+            "optimization_critic": "agy/gemini-4-neon-low",
+            "optimization_corrector": "agy/gemini-4-neon-low",
+        }
     raise RoutingPlanError(f"эталона для пресета {preset_id!r} нет")
 
 
 def detect_preset(config: Mapping[str, Any], *, codex_model_id: str) -> str:
     """Какому пресету соответствует сохранённая таблица. Иначе — `custom`."""
-    for preset_id in (PRESET_CLAUDE_ONLY, PRESET_CODEX_ONLY):
+    for preset_id in (PRESET_CLAUDE_ONLY, PRESET_CODEX_ONLY, PRESET_ANTIGRAVITY_ONLY):
         expected = reference_config(preset_id, codex_model_id=codex_model_id)
         if all(str(config.get(k, "")) == v for k, v in expected.items()):
             return preset_id

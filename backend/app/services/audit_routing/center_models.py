@@ -88,6 +88,16 @@ def model_for(provider: Optional[str], capability: Optional[str]) -> str:
         if cap == registry.CAP_CHEAP_REVIEW:
             return OPENROUTER_CHEAP_MODEL
         return ""
+    if name == registry.PROVIDER_ANTIGRAVITY:
+        if cap == registry.CAP_CHEAP_REVIEW:
+            return "agy/gemini-4-neon-low"
+        if cap in (registry.CAP_BLOCK_DETECTOR, registry.CAP_VISUAL_REASONING):
+            return "agy/gemini-helium-high"
+        if cap == registry.CAP_BLOCK_JUDGE:
+            return "agy/gemini-helium-medium"
+        if cap == registry.CAP_STRONG_AUDIT:
+            return "agy/gemini-4-neon-medium"
+        return ""
     return ""
 
 

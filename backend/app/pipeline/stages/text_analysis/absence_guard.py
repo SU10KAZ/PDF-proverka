@@ -300,10 +300,12 @@ def run_claude_verification(
     if verdicts is not None:
         return verdicts
 
-    from backend.app.core.config import codex_only_mode_active
+    from backend.app.core.config import antigravity_only_mode_active, codex_only_mode_active
 
     if codex_only_mode_active():
         return run_codex_verification(md_text, candidates, timeout_sec=timeout_sec)
+    if antigravity_only_mode_active():
+        return run_agy_verification(md_text, candidates, timeout_sec=timeout_sec)
 
     cli = get_claude_cli()
     if not cli:
@@ -331,6 +333,36 @@ def run_claude_verification(
     except (json.JSONDecodeError, KeyError, TypeError):
         result_text = proc.stdout
     m = re.search(r"\{.*\}", result_text or "", re.DOTALL)
+    if not m:
+        return {}
+    try:
+        return parse_verification_response(json.loads(m.group(0)))
+    except json.JSONDecodeError:
+        return {}
+
+
+def run_agy_verification(
+    md_text: str, candidates: list[dict], *, timeout_sec: int = 180
+) -> dict:
+    """Тот же верификатор на standalone `agy` CLI — режим «только Antigravity»."""
+    from backend.app.core.config import get_stage_model, is_antigravity_model
+    from backend.app.services.llm.agy_runner import run_agy_json_sync
+
+    stage_model = get_stage_model("findings_corrector") or ""
+    if not is_antigravity_model(stage_model):
+        stage_model = "agy/gemini-helium-medium"
+    prompt = build_verification_prompt(md_text, candidates)
+    res = run_agy_json_sync(
+        [{"role": "user", "content": prompt}],
+        model=stage_model,
+        timeout=timeout_sec,
+        stage="absence_guard",
+    )
+    if res.is_error:
+        return {}
+    if isinstance(res.json_data, dict):
+        return parse_verification_response(res.json_data)
+    m = re.search(r"\{.*\}", res.text or "", re.DOTALL)
     if not m:
         return {}
     try:

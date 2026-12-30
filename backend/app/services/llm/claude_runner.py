@@ -53,7 +53,8 @@ from backend.app.core.config import (
     CLAUDE_TEXT_ANALYSIS_TIMEOUT, CLAUDE_FINDINGS_MERGE_TIMEOUT,
     CLAUDE_NORM_VERIFY_TIMEOUT, CLAUDE_NORM_FIX_TIMEOUT, CLAUDE_NORM_REQUOTE_TIMEOUT,
     CLAUDE_OPTIMIZATION_TIMEOUT,
-    get_stage_model, is_claude_stage, is_codex_model, is_codex_stage,
+    get_stage_model, is_antigravity_model, is_antigravity_stage,
+    is_claude_stage, is_codex_model, is_codex_stage,
 )
 
 from backend.app.services.common import audit_scope, resource_budget
@@ -87,7 +88,7 @@ AnyResult = Union[CLIResult, LLMResult]
 
 def _is_agent_cli_stage(stage: str) -> bool:
     """True when a stage should run through an agent CLI transport."""
-    return is_claude_stage(stage) or is_codex_stage(stage)
+    return is_claude_stage(stage) or is_codex_stage(stage) or is_antigravity_stage(stage)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -585,7 +586,11 @@ async def _run_codex_json_stage(
     same messages through a clean ``claude -p`` call (``claude_json_runner``),
     with ``output_schema`` enforced by the CLI.
     """
-    if str(model or "").startswith("claude-"):
+    if is_antigravity_model(model):
+        from backend.app.services.llm.agy_runner import (
+            run_agy_json_messages as run_json_messages,
+        )
+    elif str(model or "").startswith("claude-"):
         from backend.app.services.llm.claude_json_runner import (
             run_claude_json_messages as run_json_messages,
         )
@@ -1275,8 +1280,14 @@ async def run_text_analysis(
     # против 32 у Astra, docs/claude_only_mode.md); прежний агентный путь Claude
     # (модель сама читает файлы и пишет артефакт) не проверялся и снят.
     is_claude_text = str(model or "").startswith("claude-")
-    if is_codex_model(model) or is_claude_text:
+    is_agy_text = is_antigravity_model(model)
+    if is_codex_model(model) or is_claude_text or is_agy_text:
         import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
+        from backend.app.pipeline.stages.prepare.antinoise_prompts import (
+            ANTINOISE_S02_BLOCK,
+            antinoise_prompts_active,
+            append_prompt_block,
+        )
         from backend.app.pipeline.stages.text_analysis.md_chunker import (
             CODEX_TEXT_INPUT_BUDGET,
         )
@@ -1288,9 +1299,12 @@ async def run_text_analysis(
             message_sets, plan_meta = prompt_builder.build_text_analysis_message_sets(
                 project_info, project_id, budget=CODEX_TEXT_INPUT_BUDGET,
             )
-        # Без схемы Claude на длинном ответе изредка отвечал не чистым JSON
-        # (1 документ из 27 у Sonnet и у Opus, 22.10.2026).
-        text_schema = text_analysis_output_schema() if is_claude_text else None
+        if antinoise_prompts_active(model):
+            message_sets = [
+                append_prompt_block(ms, ANTINOISE_S02_BLOCK) for ms in message_sets
+            ]
+        # Без схемы Claude/Antigravity на длинном ответе изредка отвечали не чистым JSON.
+        text_schema = text_analysis_output_schema() if (is_claude_text or is_agy_text) else None
 
         # single-pass (обычные проекты + Tier 1) — как раньше, один вызов пишет
         # канонический 02_text_analysis.json.
@@ -1316,7 +1330,7 @@ async def run_text_analysis(
                 on_output=on_output, output_dir=output_dir,
                 output_schema=text_schema,
             )
-        if is_claude_text and outcome[0] == 0:
+        if (is_claude_text or is_agy_text) and outcome[0] == 0:
             _backfill_text_service_fields(project_id, output_dir)
         return outcome
 
@@ -2083,14 +2097,46 @@ async def run_findings_merge(
 
     model = get_stage_model("findings_merge")
 
-    if is_codex_model(model):
+    if is_antigravity_model(model):
         import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
+        from backend.app.pipeline.stages.prepare.antinoise_prompts import (
+            ANTINOISE_S03_BLOCK,
+            antinoise_prompts_active,
+            append_prompt_block,
+        )
+        from backend.app.services.llm.llm_runner import load_schema
 
         with _scoped_audit_paths(
             output_dir=output_dir, version_dir=version_dir,
             project_id=project_id, version_id=version_id,
         ):
             messages = prompt_builder.build_findings_merge_messages(project_info, project_id)
+        if antinoise_prompts_active(model):
+            messages = append_prompt_block(messages, ANTINOISE_S03_BLOCK)
+        findings_schema = load_schema("findings")
+        return await _run_codex_json_stage(
+            stage="findings_merge", messages=messages, model=model,
+            timeout=CLAUDE_FINDINGS_MERGE_TIMEOUT, project_id=project_id,
+            on_output=on_output, output_filename="03_findings.json",
+            audit_stage="03_findings_merge", output_dir=output_dir,
+            output_schema=findings_schema,
+        )
+
+    if is_codex_model(model):
+        import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
+        from backend.app.pipeline.stages.prepare.antinoise_prompts import (
+            ANTINOISE_S03_BLOCK,
+            antinoise_prompts_active,
+            append_prompt_block,
+        )
+
+        with _scoped_audit_paths(
+            output_dir=output_dir, version_dir=version_dir,
+            project_id=project_id, version_id=version_id,
+        ):
+            messages = prompt_builder.build_findings_merge_messages(project_info, project_id)
+        if antinoise_prompts_active(model):
+            messages = append_prompt_block(messages, ANTINOISE_S03_BLOCK)
         exit_code, text, result = await _run_codex_json_stage(
             stage="findings_merge", messages=messages, model=model,
             timeout=CLAUDE_FINDINGS_MERGE_TIMEOUT, project_id=project_id,
@@ -2269,6 +2315,23 @@ async def run_norm_fix(
     """Запустить пересмотр замечаний с учётом актуальных норм (динамический выбор провайдера)."""
     model = get_stage_model("norm_fix")
 
+    if is_antigravity_model(model):
+        import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
+
+        with _scoped_audit_paths(
+            output_dir=output_dir, version_dir=version_dir,
+            project_id=project_id, version_id=version_id,
+        ):
+            messages = prompt_builder.build_norm_fix_messages(
+                findings_to_fix_text, project_id, project_info,
+            )
+        return await _run_codex_json_stage(
+            stage="norm_fix", messages=messages, model=model,
+            timeout=CLAUDE_NORM_FIX_TIMEOUT, project_id=project_id,
+            on_output=on_output, output_filename="03_findings.json",
+            audit_stage="04b_norm_fix", output_dir=output_dir,
+        )
+
     if is_codex_model(model):
         with _scoped_audit_paths(
             output_dir=output_dir, version_dir=version_dir,
@@ -2387,6 +2450,16 @@ async def run_optimization_norm_fix(
                 project_info=project_info,
             )
 
+    if is_antigravity_model(model):
+        return await _run_codex_json_stage(
+            stage="norm_fix",
+            messages=[{"role": "user", "content": _task()}],
+            model=model,
+            timeout=CLAUDE_NORM_FIX_TIMEOUT, project_id=project_id,
+            on_output=on_output, output_filename="optimization.json",
+            audit_stage="05b_optimization_norm_fix", output_dir=output_dir,
+        )
+
     if is_codex_model(model):
         task_text = (
             "## Codex exec mode override\n\n"
@@ -2460,10 +2533,10 @@ async def run_norm_requote(
 ) -> tuple[int, str, "AnyResult"]:
     """Уточнить цитаты норм для замечаний с [ручная сверка] через MCP semantic search."""
     model = get_stage_model("norm_requote")
-    if is_codex_model(model):
+    if is_codex_model(model) or is_antigravity_model(model):
         msg = (
-            "norm_requote Codex fallback skipped: native Python requote failed, "
-            "and Codex filesystem/MCP agent mode is disabled"
+            "norm_requote CLI fallback skipped: native Python requote failed, "
+            "and filesystem/MCP agent mode is disabled for this provider"
         )
         await send_output(on_output, msg)
         return 1, msg, CLIResult(result_text=msg, is_error=True)
@@ -2499,6 +2572,7 @@ async def run_optimization(
     model_override: str | None = None,
     visual_output_dir: str | Path | None = None,
     reasoning_effort_override: str | None = None,
+    include_visual_images: bool | None = None,
 ) -> tuple[int, str, AnyResult]:
     """Запустить анализ оптимизации -> optimization.json (динамический выбор провайдера)."""
     # Мост воркера (этап 11F). Развилка стоит ВЫШЕ выбора codex/claude/OpenRouter
@@ -2529,6 +2603,55 @@ async def run_optimization(
         )
 
     model = model_override or get_stage_model("optimization")
+
+    if is_antigravity_model(model):
+        import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
+        from backend.app.pipeline.stages.optimization.visual_context import (
+            collect_optimization_visual_context,
+        )
+        from backend.app.pipeline.stages.prepare.antinoise_prompts import (
+            ANTINOISE_S05_BLOCK,
+            antinoise_prompts_active,
+            append_prompt_block,
+        )
+        from backend.app.services.llm.llm_runner import load_schema
+
+        with _scoped_audit_paths(
+            output_dir=output_dir, version_dir=version_dir,
+            project_id=project_id, version_id=version_id,
+        ):
+            messages = prompt_builder.build_optimization_messages(project_info, project_id)
+
+        image_paths: list[Path] = []
+        if include_visual_images is not False and _codex_optimization_images_enabled():
+            resolved_output_dir = _resolve_output_dir(
+                project_id,
+                output_dir=visual_output_dir if visual_output_dir is not None else output_dir,
+            )
+            visual_context = collect_optimization_visual_context(
+                resolved_output_dir,
+                discipline=str((project_info or {}).get("section") or ""),
+            )
+            image_paths = list(visual_context.image_paths or [])
+            if visual_context.prompt_section:
+                messages = append_prompt_block(messages, visual_context.prompt_section)
+            if image_paths:
+                await send_output(
+                    on_output,
+                    f"Antigravity optimization vision: attached {len(image_paths)} drawing block image(s)",
+                )
+        if antinoise_prompts_active(model):
+            messages = append_prompt_block(messages, ANTINOISE_S05_BLOCK)
+        opt_schema = load_schema("optimization")
+        return await _run_codex_json_stage(
+            stage="optimization_visual" if image_paths else "optimization_text",
+            messages=messages, model=model,
+            timeout=CLAUDE_OPTIMIZATION_TIMEOUT, project_id=project_id,
+            on_output=on_output, output_filename="optimization.json",
+            audit_stage="05_optimization", output_dir=output_dir,
+            image_paths=tuple(image_paths),
+            output_schema=opt_schema,
+        )
 
     if is_codex_model(model):
         from backend.app.pipeline.stages.optimization.visual_context import (
@@ -2775,7 +2898,7 @@ async def run_optimization_critic(
 
     model = get_stage_model("optimization_critic")
 
-    if is_codex_model(model):
+    if is_codex_model(model) or is_antigravity_model(model):
         import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
 
         with _scoped_audit_paths(
@@ -2872,7 +2995,7 @@ async def run_optimization_corrector(
 
     model = get_stage_model("optimization_corrector")
 
-    if is_codex_model(model):
+    if is_codex_model(model) or is_antigravity_model(model):
         import backend.app.pipeline.stages.prepare.prompt_builder as prompt_builder
 
         with _scoped_audit_paths(
