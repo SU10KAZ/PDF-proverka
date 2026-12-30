@@ -19,7 +19,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional, Sequence
 
@@ -27,6 +29,14 @@ from backend.app.models.usage import LLMResult
 from backend.app.services.llm.llm_runner import _try_parse_json_content
 
 CLI_DATA_DIR = Path.home() / ".gemini" / "antigravity-cli"
+_AGY_SPAWN_MIN_INTERVAL_S = 0.4
+_AGY_AUTH_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0)
+_AGY_AUTH_STATUS_RETRY_DELAY_S = 1.5
+_SPAWN_STATE_LOCK = threading.Lock()
+_LAST_SPAWN_MONOTONIC = 0.0
+_ASYNC_SPAWN_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 LOGIN_COMMAND = (
     'env -i HOME="$HOME" USER="$USER" '
     'PATH="$HOME/.gemini/bin:/usr/local/bin:/usr/bin:/bin" '
@@ -132,6 +142,59 @@ def clean_agy_env() -> dict[str, str]:
     }
 
 
+def _clear_keyring_unavailable_marker() -> bool:
+    """Remove `agy` negative-cache keyring timeout marker so the next spawn retries keyring."""
+    marker = CLI_DATA_DIR / "cache" / "antigravity-keyring-unavailable"
+    try:
+        if marker.exists() or marker.is_symlink():
+            marker.unlink(missing_ok=True)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _get_async_spawn_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _ASYNC_SPAWN_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _ASYNC_SPAWN_LOCKS[loop] = lock
+    return lock
+
+
+async def _pace_agy_spawn_async() -> None:
+    """Clear stale keyring marker and stagger `agy` spawns so gnome-keyring isn't stampeded."""
+    global _LAST_SPAWN_MONOTONIC
+    _clear_keyring_unavailable_marker()
+    if _AGY_SPAWN_MIN_INTERVAL_S <= 0:
+        return
+    async with _get_async_spawn_lock():
+        _clear_keyring_unavailable_marker()
+        with _SPAWN_STATE_LOCK:
+            now = time.monotonic()
+            wait_s = (_LAST_SPAWN_MONOTONIC + _AGY_SPAWN_MIN_INTERVAL_S) - now
+            target = now + wait_s if wait_s > 0 else now
+            _LAST_SPAWN_MONOTONIC = target
+        if wait_s > 0:
+            await asyncio.sleep(wait_s)
+
+
+def _pace_agy_spawn_sync() -> None:
+    """Sync variant of `_pace_agy_spawn_async` for subprocess callers."""
+    global _LAST_SPAWN_MONOTONIC
+    _clear_keyring_unavailable_marker()
+    if _AGY_SPAWN_MIN_INTERVAL_S <= 0:
+        return
+    with _SPAWN_STATE_LOCK:
+        now = time.monotonic()
+        wait_s = (_LAST_SPAWN_MONOTONIC + _AGY_SPAWN_MIN_INTERVAL_S) - now
+        target = now + wait_s if wait_s > 0 else now
+        _LAST_SPAWN_MONOTONIC = target
+    if wait_s > 0:
+        time.sleep(wait_s)
+
+
 def is_auth_error(text: str) -> bool:
     low = (text or "").lower()
     return any(m in low for m in _AUTH_ERROR_MARKERS)
@@ -166,6 +229,7 @@ def read_agy_quota(timeout: int = 30) -> dict[str, dict[str, Any]]:
         raise FileNotFoundError("agy CLI binary not found")
     last_exc: Exception | None = None
     for attempt in (1, 2, 3):
+        _clear_keyring_unavailable_marker()
         try:
             proc = subprocess.run(
                 [cli, "usage", "--json"],
@@ -180,6 +244,10 @@ def read_agy_quota(timeout: int = 30) -> dict[str, dict[str, Any]]:
             if proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout or "").strip()[:300]
                 if is_auth_error(detail):
+                    _clear_keyring_unavailable_marker()
+                    if attempt < 3:
+                        time.sleep(2 * attempt)
+                        continue
                     raise AgyAuthRequiredError(
                         f"agy_auth_required: требуется вход в agy CLI ({detail})"
                     )
@@ -205,37 +273,46 @@ def check_agy_auth_status(timeout: int = 15) -> dict[str, Any]:
             "login_command": LOGIN_COMMAND,
             "buckets": {},
         }
-    try:
-        proc = subprocess.run(
-            [cli, "usage", "--json"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=clean_agy_env(),
-            cwd=str(Path.home()),
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return {
-            "authenticated": False,
-            "cli_found": True,
-            "cli_path": cli,
-            "error": f"Таймаут проверки agy usage ({timeout} с).",
-            "login_command": LOGIN_COMMAND,
-            "buckets": {},
-        }
-    except OSError as exc:
-        return {
-            "authenticated": False,
-            "cli_found": True,
-            "cli_path": cli,
-            "error": f"Не удалось запустить agy CLI: {exc}",
-            "login_command": LOGIN_COMMAND,
-            "buckets": {},
-        }
-    if proc.returncode != 0:
+    proc: subprocess.CompletedProcess[str] | None = None
+    for attempt in (1, 2):
+        _clear_keyring_unavailable_marker()
+        try:
+            proc = subprocess.run(
+                [cli, "usage", "--json"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=clean_agy_env(),
+                cwd=str(Path.home()),
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "authenticated": False,
+                "cli_found": True,
+                "cli_path": cli,
+                "error": f"Таймаут проверки agy usage ({timeout} с).",
+                "login_command": LOGIN_COMMAND,
+                "buckets": {},
+            }
+        except OSError as exc:
+            return {
+                "authenticated": False,
+                "cli_found": True,
+                "cli_path": cli,
+                "error": f"Не удалось запустить agy CLI: {exc}",
+                "login_command": LOGIN_COMMAND,
+                "buckets": {},
+            }
+        if proc.returncode == 0:
+            break
         detail = (proc.stderr or proc.stdout or f"rc={proc.returncode}").strip()[:300]
+        if is_auth_error(detail) and attempt == 1:
+            _clear_keyring_unavailable_marker()
+            if _AGY_AUTH_STATUS_RETRY_DELAY_S > 0:
+                time.sleep(_AGY_AUTH_STATUS_RETRY_DELAY_S)
+            continue
         return {
             "authenticated": False,
             "cli_found": True,
@@ -244,6 +321,7 @@ def check_agy_auth_status(timeout: int = 15) -> dict[str, Any]:
             "login_command": LOGIN_COMMAND,
             "buckets": {},
         }
+    assert proc is not None
     try:
         buckets = _parse_usage_buckets(proc.stdout)
     except (ValueError, TypeError) as exc:
@@ -697,13 +775,15 @@ async def run_agy_json_messages(
     total_in = total_out = total_cached = total_think = 0
     started_all = time.monotonic()
     last_error = ""
+    content_attempt = 1
+    auth_retries = 0
 
-    for attempt in (1, 2):
+    while True:
         folder = Path(tempfile.mkdtemp(prefix=f"agy_{stage or 'json'}_"))
         cid = ""
         try:
             user_prompt = _build_user_prompt(
-                attempt=attempt,
+                attempt=content_attempt,
                 use_data_files=use_data_files,
                 data_parts_count=len(data_parts),
                 image_names=image_names,
@@ -719,6 +799,7 @@ async def run_agy_json_messages(
                 output_schema=output_schema,
                 user_prompt=user_prompt,
             )
+            await _pace_agy_spawn_async()
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(folder),
@@ -767,14 +848,26 @@ async def run_agy_json_messages(
                     cost_source="subscription",
                     response_id=cid,
                     finish_reason=(
-                        f"attempt={attempt};imgs_read={res['imgs_read']}/{res['imgs_expected']};"
+                        f"attempt={content_attempt};imgs_read={res['imgs_read']}/{res['imgs_expected']};"
                         f"resized={resized_count}"
                     ),
                 )
 
             last_error = res["error"]
+            if last_error.startswith("agy_auth_required:"):
+                _clear_keyring_unavailable_marker()
+                if auth_retries < len(_AGY_AUTH_RETRY_DELAYS):
+                    delay = _AGY_AUTH_RETRY_DELAYS[auth_retries]
+                    auth_retries += 1
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    continue
+                break
             if res["fatal"]:
                 break
+            if content_attempt >= 2:
+                break
+            content_attempt += 1
         finally:
             if cid:
                 _cleanup_conversation(cid)
@@ -821,50 +914,72 @@ def run_agy_json_sync(
     use_data_files = len(payload_text.encode("utf-8")) > INLINE_TEXT_LIMIT_BYTES
     data_parts = _split_text_lossless(payload_text) if use_data_files else []
     started = time.monotonic()
-    folder = Path(tempfile.mkdtemp(prefix=f"agy_sync_{stage or 'json'}_"))
-    cid = ""
-    try:
-        user_prompt = _build_user_prompt(
-            attempt=1,
-            use_data_files=use_data_files,
-            data_parts_count=len(data_parts),
-            image_names=[],
-            payload_text=payload_text,
-        )
-        cmd, stdin_bytes, expected_data_lines = _prepare_sandbox_command(
-            cli=cli,
-            folder=folder,
-            resolved_model=resolved_model,
-            image_names=[],
-            encoded_images=[],
-            data_parts=data_parts,
-            output_schema=output_schema,
-            user_prompt=user_prompt,
-        )
-        proc = subprocess.run(
-            cmd,
-            cwd=str(folder),
-            input=stdin_bytes,
-            capture_output=True,
-            timeout=timeout,
-            env=clean_agy_env(),
-            check=False,
-        )
-        res = _evaluate_attempt_output(
-            stdout=(proc.stdout or b"").decode("utf-8", errors="replace"),
-            stderr=(proc.stderr or b"").decode("utf-8", errors="replace"),
-            returncode=proc.returncode,
-            folder=folder,
-            resolved_model=resolved_model,
-            image_names=[],
-            expected_data_lines=expected_data_lines,
-        )
-        cid = res["cid"]
-        duration_ms = int((time.monotonic() - started) * 1000)
-        if res["ok"]:
+    last_error = ""
+    for auth_attempt in (1, 2):
+        folder = Path(tempfile.mkdtemp(prefix=f"agy_sync_{stage or 'json'}_"))
+        cid = ""
+        try:
+            user_prompt = _build_user_prompt(
+                attempt=1,
+                use_data_files=use_data_files,
+                data_parts_count=len(data_parts),
+                image_names=[],
+                payload_text=payload_text,
+            )
+            cmd, stdin_bytes, expected_data_lines = _prepare_sandbox_command(
+                cli=cli,
+                folder=folder,
+                resolved_model=resolved_model,
+                image_names=[],
+                encoded_images=[],
+                data_parts=data_parts,
+                output_schema=output_schema,
+                user_prompt=user_prompt,
+            )
+            _pace_agy_spawn_sync()
+            proc = subprocess.run(
+                cmd,
+                cwd=str(folder),
+                input=stdin_bytes,
+                capture_output=True,
+                timeout=timeout,
+                env=clean_agy_env(),
+                check=False,
+            )
+            res = _evaluate_attempt_output(
+                stdout=(proc.stdout or b"").decode("utf-8", errors="replace"),
+                stderr=(proc.stderr or b"").decode("utf-8", errors="replace"),
+                returncode=proc.returncode,
+                folder=folder,
+                resolved_model=resolved_model,
+                image_names=[],
+                expected_data_lines=expected_data_lines,
+            )
+            cid = res["cid"]
+            duration_ms = int((time.monotonic() - started) * 1000)
+            if res["ok"]:
+                return LLMResult(
+                    text=json.dumps(res["json_data"], ensure_ascii=False),
+                    json_data=res["json_data"],
+                    model=label,
+                    duration_ms=duration_ms,
+                    input_tokens=res["in_tok"],
+                    output_tokens=res["out_tok"],
+                    cached_tokens=res["cached"],
+                    reasoning_tokens=res["think_tok"],
+                    cost_source="subscription",
+                    response_id=cid,
+                    finish_reason="attempt=1",
+                )
+            last_error = res["error"]
+            if last_error.startswith("agy_auth_required:") and auth_attempt == 1:
+                _clear_keyring_unavailable_marker()
+                delay = _AGY_AUTH_RETRY_DELAYS[0] if _AGY_AUTH_RETRY_DELAYS else 0.0
+                if delay > 0:
+                    time.sleep(delay)
+                continue
             return LLMResult(
-                text=json.dumps(res["json_data"], ensure_ascii=False),
-                json_data=res["json_data"],
+                text=last_error,
                 model=label,
                 duration_ms=duration_ms,
                 input_tokens=res["in_tok"],
@@ -872,35 +987,27 @@ def run_agy_json_sync(
                 cached_tokens=res["cached"],
                 reasoning_tokens=res["think_tok"],
                 cost_source="subscription",
-                response_id=cid,
-                finish_reason="attempt=1",
+                is_error=True,
+                error_message=last_error,
+                finish_reason="error",
             )
-        return LLMResult(
-            text=res["error"],
-            model=label,
-            duration_ms=duration_ms,
-            input_tokens=res["in_tok"],
-            output_tokens=res["out_tok"],
-            cached_tokens=res["cached"],
-            reasoning_tokens=res["think_tok"],
-            cost_source="subscription",
-            is_error=True,
-            error_message=res["error"],
-            finish_reason="error",
-        )
-    except subprocess.TimeoutExpired:
-        msg = f"agy_timeout_after_{timeout}s"
-        return LLMResult(
-            text=msg, model=label, duration_ms=int((time.monotonic() - started) * 1000),
-            cost_source="subscription", is_error=True, error_message=msg, finish_reason="error",
-        )
-    except OSError as exc:
-        msg = f"agy_os_error:{exc}"
-        return LLMResult(
-            text=msg, model=label, duration_ms=int((time.monotonic() - started) * 1000),
-            cost_source="subscription", is_error=True, error_message=msg, finish_reason="error",
-        )
-    finally:
-        if cid:
-            _cleanup_conversation(cid)
-        shutil.rmtree(folder, ignore_errors=True)
+        except subprocess.TimeoutExpired:
+            msg = f"agy_timeout_after_{timeout}s"
+            return LLMResult(
+                text=msg, model=label, duration_ms=int((time.monotonic() - started) * 1000),
+                cost_source="subscription", is_error=True, error_message=msg, finish_reason="error",
+            )
+        except OSError as exc:
+            msg = f"agy_os_error:{exc}"
+            return LLMResult(
+                text=msg, model=label, duration_ms=int((time.monotonic() - started) * 1000),
+                cost_source="subscription", is_error=True, error_message=msg, finish_reason="error",
+            )
+        finally:
+            if cid:
+                _cleanup_conversation(cid)
+            shutil.rmtree(folder, ignore_errors=True)
+    return LLMResult(
+        text=last_error, model=label, duration_ms=int((time.monotonic() - started) * 1000),
+        cost_source="subscription", is_error=True, error_message=last_error, finish_reason="error",
+    )
